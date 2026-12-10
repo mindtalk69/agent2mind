@@ -1,0 +1,58 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-evidence-digest",
+  "base": "d34bc9b19ca539a341789a04b1c5c0935358480c",
+  "head": "224a0412c9e3bf7406010f2a5f8002c774e79188",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1054,
+      "summary": "Digest keeps matched leaderboard rows in full ({ ...row, rank }); only row membership is bounded, not row size.",
+      "details": "The < 10 KB bound holds for the fixtures (verified: digest 4,787 bytes; stored step 7,202; event data 7,311), but a production leaderboard row matched to a shortlisted model can carry large description/metric fields, so the persisted step or event can still exceed 10 KB in the field. This is exactly what the brief specifies (keep the rows whose model matches, plus rank) and tasks/reports/ql-perf-evidence-digest.md discloses it under 'Verification and scope'. Recorded as a known residual risk, not a defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-evidence-digest.md",
+      "line": 72,
+      "summary": "The report's 'npm test: 2,657 passed, zero failed' could not be reproduced in this environment.",
+      "details": "Full-suite runs here (temp HOME and AGENT2MIND_STATE, three attempts) give 2,657 tests, 2,656 pass, 1 fail: 'legacy binding migration is pure, idempotent and preserves explicit pairs' (test/provider-registry.test.mjs:512, error 'path escapes target home' from src/provider-registry.mjs:62). The same failure reproduces at the base commit d34bc9b (worktree run: 2,625 tests, 2 fail, one of them the same test plus a flaky stall-timing test), and the provider-registry file passes when run alone on head. It is pre-existing and ordering/environment-dependent, unrelated to this diff; all five new digest tests pass."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1054,
+      "summary": "Digest rank silently overwrites a source row's own rank field if one exists.",
+      "details": "Verified ad hoc: a source row { id: 'v/model-x', rank: 999 } is stored with rank 0. No current consumer reads a ranking row's source rank before this change (orderEvidenceShortlist uses findIndex), so the original index is what matters and the overwrite is the intended semantics. Noted only because the spread also drops any other same-named key without distinction."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1048,
+      "summary": "Record-level answer is retained unbounded while ranking-level answer is scalar-filtered.",
+      "details": "gatherEvidence copies r.answer (modelgrep body.answer ?? null) into each per-lane ranking record, and digestEvidence keeps records' answer unchanged because interpretationText JSON.stringify()s it (line 1098). If a source ever returns a large object answer, it is persisted once per candidate record with no size bound. With today's string answers this is harmless; worth a length guard if the source contract ever changes. Non-blocking for this diff, which follows the brief."
+    }
+  ],
+  "checks": [
+    "git diff d34bc9b..224a041 touches exactly the three allowlisted files (src/assessment.mjs +32, test/evidence-digest.test.mjs +233, tasks/reports/ql-perf-evidence-digest.md +91); no new dependency, node:crypto already imported",
+    "node --check src/assessment.mjs -> passed; node --check test/evidence-digest.test.mjs -> passed",
+    "node --test test/evidence-digest.test.mjs -> 5/5 passed (440 ms); diagnostics match the report's numbers exactly (fixture full=599589 digest=4787; runJob full evidence=484626 stored=7202, old event data=484180 event data=7311, entire event=8027; per candidate codex:2169 pi:2144 goose:2195); both acceptance payloads < 10 KB",
+    "npm test (temp HOME + AGENT2MIND_STATE) -> 2,657 tests, 2,656 pass, 1 fail; the failure reproduces identically at base d34bc9b in a detached worktree and passes file-alone on head, so it is pre-existing and unrelated (finding N2)",
+    "Independent edge re-derivation in node: (A) a collection whose rows match no shortlisted lane becomes data: []/total>0 in the digest, orderEvidenceShortlist then treats it as unusable — proven ordering-equivalent because every lane has position -1 there; (B) duplicates kept in original order with original zero-based ranks, first-match ordering identical; (C) rank overwrite behavior; (D) payloadHash deterministic for identical gathers and distinct for different gathers, /^[a-f0-9]{64}$/; (E) digestEvidence does not mutate gathered (structuredClone deep-equal)",
+    "Consumer audit: interpretTask/interpretationText (status, source, reason, requested.wanted/model, matched.slug, collection, answer, count, fetchedAt, metrics already sliced to 4 at line 1082), assessmentSummary (line 2734), coordination.mjs:759 event normalization (source, status, requested.model, matched.slug||id, fetchedAt, cached), hermes-runtime.mjs:44 and scripts/jev-input-probe.mjs:83 — all read only fields the digest retains; src/capability-registry.mjs gathers its own evidence via aaEvidence/modelgrepEvidence and never reads persisted assessment records, so the matched {slug,id} slimming cannot affect it",
+    "Resume/legacy: orderEvidenceShortlist's usable filter (r.ok && r.count>0 && r.data?.length) and first-match findIndex behave identically on digest rankings; legacy full-evidence jobs reuse via the unchanged evidence.for === selection check; usable/unavailable branching on digest.records.status is byte-identical to gathered.records.status",
+    "Scope/constraints: lane selection code path unchanged (gatherEvidence untouched, orderEvidenceShortlist call unchanged at line 1605); test fixtures and stores use os.tmpdir()/mkdtemp with explicit file paths, no ~/.config/agent2mind access; review runs used temp HOME/AGENT2MIND_STATE",
+    "Report cross-check: every size, test count and claim in tasks/reports/ql-perf-evidence-digest.md that is reproducible reproduced exactly; its honest disclosure of the unmet optional 2 KB per-record-set target and the unbounded-row caveat matches the code"
+  ],
+  "unverified": [
+    "Real modelgrep/AA payload shapes in production (fixtures are synthetic); whether real matched leaderboard rows stay small enough for the 10 KB target",
+    "Root cause of the pre-existing provider-registry full-suite failure (reproduces at base, passes file-alone; not investigated beyond attribution)",
+    "Dashboard rendering of the new payloadHash field (no consumer found in public/; assumed inert)"
+  ],
+  "notes": "The diff implements the brief faithfully and surgically: one new pure function digestEvidence next to gatherEvidence, one swapped call site in runJob, plus focused tests and an honest report. The core invariant (orderEvidenceShortlist over digest rankings equals over full rankings) holds for a reason that is easy to miss and that I verified independently: filtering preserves relative order and keeps every matching row, and a collection whose digest data becomes empty contributed no ordering in the full payload either. Consumers were traced rather than assumed: every reader of persisted records or event data uses retained fields, and the capability registry builds profiles from its own gathers, so the matched slimming is safe. Accept."
+}

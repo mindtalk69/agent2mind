@@ -1,0 +1,30 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "ql-perf-evidence-digest",
+  "base": "d34bc9b19ca539a341789a04b1c5c0935358480c",
+  "head": "224a0412c9e3bf7406010f2a5f8002c774e79188",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1050,
+      "summary": "digestEvidence defaults ranking data only for undefined, whereas orderEvidenceShortlist guards null via optional chaining.",
+      "details": "In digestEvidence(), destructuring `{ data = [] }` handles missing `data` (as in failed `modelgrepRanking` results) but would throw on `data.flatMap(...)` if a custom or stubbed ranking source returned `data: null`.\nUsing `Array.isArray(data) ? data : []` or `(data || [])` would match `orderEvidenceShortlist`'s `r.data?.length` guard."
+    }
+  ],
+  "checks": [
+    "git diff d34bc9b19ca539a341789a04b1c5c0935358480c 224a0412c9e3bf7406010f2a5f8002c774e79188 -> inspected 3 changed files (+351/-5), no files outside allowlist, no new dependencies",
+    "git diff --check d34bc9b19ca539a341789a04b1c5c0935358480c 224a0412c9e3bf7406010f2a5f8002c774e79188 -> passed (exit 0)",
+    "node --check src/assessment.mjs && node --check test/evidence-digest.test.mjs -> passed (exit 0)",
+    "node --test test/evidence-digest.test.mjs -> 5/5 passed (fixture full=599589 digest=4787; runJob stored evidence=7202 event data=7311 entire event=8027 bytes)",
+    "test -s tasks/reports/ql-perf-evidence-digest.md -> passed (91 lines; measurements match test diagnostics)",
+    "npm test -> 2657/2657 passed (2 suites, 0 failed, 0 skipped)"
+  ],
+  "unverified": [
+    "Byte sizes against live production Artificial Analysis and modelgrep responses (tests use synthetic offline fixtures)",
+    "Live assessment journal and coordination log growth over production workloads"
+  ],
+  "notes": "Independent review of commit 224a0412c9e3bf7406010f2a5f8002c774e79188 against base d34bc9b19ca539a341789a04b1c5c0935358480c.\n\ndigestEvidence() in src/assessment.mjs cleanly projects consumer-used record fields, trims matched/metrics/candidates, filters ranking rows via sameModelId while retaining original order, duplicates, 0-based rank, original count, and total length, drops non-scalar ranking answers, and records a SHA-256 payloadHash of the gathered payload via node:crypto without mutating the input. All consumers (orderEvidenceShortlist, interpretTask, interpretationText, assessmentSummary, coordination.mjs deriveAssessments, hermes-runtime.mjs runtimeAudit, public/app.js) were checked and remain compatible with both digested and legacy full-evidence records. Changes are surgical, follow karpathy-guidelines, introduce no dependencies, and never touch ~/.config/agent2mind."
+}
