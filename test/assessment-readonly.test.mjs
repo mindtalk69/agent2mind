@@ -37,7 +37,49 @@ test('readonly list reflects appended records', (t) => {
   assert.deepEqual(store.listReadonly().map(({ id }) => id), ['first', 'second']);
 });
 
-test('qualified reassessment refusal clones the readonly job before blocking it', async (t) => {
+test('put clones a record built from a frozen cached job before returning it', (t) => {
+  const { file, store } = fixture(t);
+  fs.writeFileSync(file, line({
+    id: 'frozen-put', state: 'queued', run: 1,
+    steps: { nested: { status: 'queued' } }
+  }));
+
+  const cached = store.listReadonly()[0];
+  assert.ok(Object.isFrozen(cached.steps.nested));
+
+  const saved = store.put({ ...cached, state: 'running' });
+  assert.equal(saved.state, 'running');
+  assert.doesNotThrow(() => { saved.steps.nested.status = 'mutated after return'; });
+
+  const persisted = store.get('frozen-put');
+  assert.equal(persisted.state, 'running');
+  assert.equal(persisted.steps.nested.status, 'queued');
+});
+
+test('submit clones a frozen incoming task', (t) => {
+  const { file, store } = fixture(t);
+  const task = {
+    id: 'frozen-submit', project: 'test', projectRoot: path.dirname(file),
+    objective: 'submit frozen task', deliverable: 'module', acceptance: ['works'],
+    files: ['src/task.mjs'], verify: 'npm test', taskType: 'core',
+    capabilities: ['core'], tools: [], constraints: [], dependsOn: [], permissions: [],
+    impact: 'routine', impactLevel: 'moderate', routine: true,
+    authorization: { by: 'claude', dispatch: false, recovery: { maxAttempts: null } }
+  };
+  fs.writeFileSync(file, line({ id: 'seed', state: 'accepted', task, steps: {} }));
+
+  const frozenTask = store.listReadonly()[0].task;
+  assert.ok(Object.isFrozen(frozenTask.acceptance));
+
+  const submitted = store.submit(frozenTask);
+  assert.equal(submitted.duplicate, false);
+  assert.doesNotThrow(() => { submitted.job.task.acceptance.push('mutated after return'); });
+
+  const persisted = store.get(submitted.job.id);
+  assert.deepEqual(persisted.task.acceptance, ['works']);
+});
+
+test('qualified reassessment refusal relies on store writers to clone readonly jobs', async (t) => {
   const { file, store } = fixture(t);
   const projectRoot = path.dirname(file);
   const task = {
@@ -71,6 +113,46 @@ test('qualified reassessment refusal clones the readonly job before blocking it'
   assert.deepEqual(persisted.requires, ['orchestrator-decision']);
   assert.equal(persisted.task.id, 'untrusted');
   assert.ok(persisted.reportedAt);
+});
+
+test('research review-gate tick with an existing gate works from readonly jobs', async (t) => {
+  const { file, store } = fixture(t);
+  const projectRoot = path.dirname(file);
+  const task = {
+    id: 'research-gate', project: 'test', projectRoot, objective: 'research task',
+    deliverable: 'report', acceptance: ['reviewed'], files: ['docs/report.md'],
+    verify: 'npm test', taskType: 'research', impact: 'routine', impactLevel: 'moderate',
+    authorization: { by: 'claude', dispatch: false }
+  };
+  const job = {
+    schema: 1, id: 'asm-research-gate', taskId: task.id, project: task.project, revision: 'test',
+    correlationId: 'test', state: 'verifying', run: 1, task,
+    steps: {
+      reviewGate: {
+        hold: true, reasons: ['research reviewer unavailable'], jobs: [], reviewers: [],
+        advisoryJobs: [], advisory: [], policy: 'advisory'
+      }
+    },
+    createdAt: new Date().toISOString()
+  };
+  fs.writeFileSync(file, line(job));
+
+  const cached = store.listReadonly()[0];
+  assert.ok(Object.isFrozen(cached));
+  assert.ok(Object.isFrozen(cached.steps.reviewGate));
+
+  const assessor = createAssessor({
+    store, planIntake: false,
+    readRoles: () => ({ roles: { reviewer: { reviewerPolicy: 'advisory' } } }),
+    readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [] }),
+    readRegistryVersion: () => null, readEvents: () => [], record: () => ({}), inbox: () => {}
+  });
+  await assessor.tick();
+
+  const persisted = store.get(job.id);
+  assert.equal(persisted.state, 'awaiting-orchestrator');
+  assert.match(persisted.summary, /research reviewer unavailable/);
+  assert.deepEqual(persisted.requires, ['orchestrator-decision']);
 });
 
 test('readonly list is at least 10x faster than cloning a large cache', (t) => {
