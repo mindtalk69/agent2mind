@@ -4639,6 +4639,7 @@ html[data-theme="light"] .geo-telemetry-chip{background:rgba(255,255,255,.90);co
 .dash-map-details summary::-webkit-details-marker{display:none}
 .dash-map-details summary::before{content:"▸";color:var(--faint);font-size:12px;transition:transform var(--dur-fast) var(--ease-out)}
 .dash-map-details[open] summary::before{transform:rotate(90deg)}
+.dash-map-details summary h2{display:inline;font-size:inherit;font-weight:inherit;margin:0}
 .dash-map-details .geo-head{margin-bottom:10px}
 @media(max-width:900px){
   #tab-dashboard .needs-op{margin:14px 12px 0}
