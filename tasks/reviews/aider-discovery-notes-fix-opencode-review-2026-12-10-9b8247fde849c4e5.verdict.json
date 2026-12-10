@@ -1,0 +1,29 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "aider-discovery-notes-fix",
+  "base": "9dab2aac8535bfd2e5b9667959176e120a3d0737",
+  "head": "d87398764ac94959707f8266f529134d959f7d3b",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/discovery.test.mjs",
+      "line": 121,
+      "summary": "The flagNote assertion now checks the static DISCOVERABLE entry instead of the discovered candidate's output, so this test no longer exercises what discovery returns for flagNote.",
+      "details": "This is by design, not a defect: candidateOf (src/discovery.mjs:69-71) unconditionally rewrites flagNote to 'discovered --model; verify the default model' when the probe verifies a model flag, so a discovered candidate can never carry the detailed Azure note. Asserting the static DISCOVERABLE entry is the only way to pin the note's content from this test. A future test that asserts the discovered candidate's rewritten flagNote ('discovered --model; verify the default model') would add coverage of the rewrite path itself."
+    }
+  ],
+  "checks": [
+    "git diff 9dab2aac8535bfd2e5b9667959176e120a3d0737 d87398764ac94959707f8266f529134d959f7d3b -> exactly one line changed in test/discovery.test.mjs, within the declared Files scope",
+    "node --test test/discovery.test.mjs -> 10/10 pass, 0 fail",
+    "npm test -> 2626 tests, 2626 pass, 0 fail",
+    "Read src/discovery.mjs:62-99 (candidateOf + discoverAgents): confirmed candidateOf overwrites flagNote when the probe verifies a model flag, so the base assertion on out[0].flagNote could never match /openai\\.azure\\.com/; the fix reads the source of the detailed note",
+    "Read test/discovery.test.mjs:108-129: the test's probeFn returns modelFlag: '--model', triggering the rewrite; the orNote assertion on out[0] stays valid because candidateOf preserves orNote via the ...k spread"
+  ],
+  "unverified": [
+    "Factual accuracy of the DISCOVERABLE flagNote text itself (litellm Azure base-URL format AZURE_API_BASE=https://<resource>.openai.azure.com, AZURE_API_VERSION=2024-12-01-preview) against current Azure/litellm documentation; that content predates this diff and was not in scope for this one-line test change",
+    "Behavior with a real aider binary installed (the test stubs whichFn/probeFn); no live aider scan was run"
+  ],
+  "notes": "Single-line test fix that makes the flagNote assertion read the DISCOVERABLE entry. Verified the root cause before judging: candidateOf rewrites flagNote for verified probes, so the previous assertion on out[0].flagNote was structurally unpassable and the fix is the correct, minimal repair. All acceptance criteria pass (discovery 10/10, npm test green). No merge or push performed."
+}
