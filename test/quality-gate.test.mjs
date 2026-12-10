@@ -13,11 +13,13 @@ after(() => fs.rmSync(state, { recursive: true, force: true }));
 process.env.AGENT2MIND_AGENT_HOME = state;
 process.env.AGENT2MIND_STATE = state;
 process.env.AGENT2MIND_DATA = state;
+process.env.A2M_GATE_CARGO_DIR = path.join(state, 'cargo-target');
 const { createAssessor, createAssessmentStore } = await import('../src/assessment.mjs');
-const { gateTmpDir } = await import('../src/quality-gate.mjs');
+const { gateTmpDir, gateCargoDir, gateCargoMaxBytes, GATE_CARGO_MAX_BYTES_DEFAULT, dirSizeBytes } =
+  await import('../src/quality-gate.mjs');
 const execGit = promisify(execFile);
 
-function fixture(t, { conflict = false, answer = () => ({ stdout: '# tests 10\n' }) } = {}) {
+function fixture(t, { conflict = false, cargo = false, answer = () => ({ stdout: '# tests 10\n' }) } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-quality-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const repoRoot = path.join(dir, 'repo');
@@ -40,6 +42,7 @@ function fixture(t, { conflict = false, answer = () => ({ stdout: '# tests 10\n'
   const base = commit();
   git(repoRoot, 'checkout', '-b', 'worker');
   write('worker.txt', 'head');
+  if (cargo) write('Cargo.toml', '[workspace]\n');
   const head = commit();
   git(repoRoot, 'checkout', 'main');
   write('target.txt', 'target');
@@ -125,20 +128,17 @@ function setEnv(t, name, value) {
   else process.env[name] = value;
 }
 
-test('all rung commands share a Cargo target that survives git clean and is removed afterward', async (t) => {
+test('all rung commands share the per-repo Cargo target, which outlives the gate', async (t) => {
   setEnv(t, 'CARGO_TARGET_DIR', undefined);
   const f = fixture(t);
-  let targetDir;
-  const result = await f.run({ exec: (bin, args, options) => {
+  const targetDir = path.join(f.dir, 'cargo');
+  const result = await f.run({ cargoDir: targetDir, exec: (bin, args, options) => {
     if (bin === 'bash') {
-      const expected = path.join(path.dirname(options.cwd), 'cargo-target');
-      assert.equal(options.env.CARGO_TARGET_DIR, expected);
-      if (!targetDir) {
-        targetDir = expected;
-        fs.mkdirSync(targetDir);
+      assert.equal(options.env.CARGO_TARGET_DIR, targetDir);
+      if (!fs.existsSync(path.join(targetDir, 'artifact'))) {
+        fs.mkdirSync(targetDir, { recursive: true });
         fs.writeFileSync(path.join(targetDir, 'artifact'), 'built by verify');
       }
-      assert.equal(expected, targetDir);
       assert.equal(fs.readFileSync(path.join(targetDir, 'artifact'), 'utf8'), 'built by verify');
     }
     return f.exec(bin, args, options);
@@ -146,7 +146,7 @@ test('all rung commands share a Cargo target that survives git clean and is remo
 
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(f.calls.length, 4);
-  assert.equal(fs.existsSync(targetDir), false);
+  assert.equal(fs.readFileSync(path.join(targetDir, 'artifact'), 'utf8'), 'built by verify');
   f.cleaned();
 });
 
@@ -165,8 +165,10 @@ test('the operator and inline commands can override the Cargo target', async (t)
 test('gateTmpDir uses the home cache by default and the gate creates a private configured root', async (t) => {
   const f = fixture(t);
   const home = path.join(f.dir, 'fake-home');
+  const cargoRoot = path.join(f.dir, 'cargo-cache');
   setEnv(t, 'A2M_GATE_TMPDIR', undefined);
   setEnv(t, 'CARGO_TARGET_DIR', undefined);
+  setEnv(t, 'A2M_GATE_CARGO_DIR', cargoRoot);
   assert.equal(gateTmpDir(home), path.join(home, '.cache', 'agent2mind', 'gates'));
 
   const tmpDir = path.join(f.dir, 'custom', 'gates');
@@ -176,11 +178,127 @@ test('gateTmpDir uses the home cache by default and the gate creates a private c
     verify: 'printf "%s\\n" "$CARGO_TARGET_DIR"' });
 
   assert.equal(result.ok, true, JSON.stringify(result));
-  const targetDir = result.rungs[0].tail;
-  assert.equal(path.basename(targetDir), 'cargo-target');
-  assert.equal(path.dirname(path.dirname(targetDir)), tmpDir);
+  assert.equal(result.rungs[0].tail, gateCargoDir(f.repoRoot));
+  assert.equal(path.dirname(result.rungs[0].tail), cargoRoot);
   assert.equal(fs.statSync(tmpDir).mode & 0o777, 0o700);
   assert.deepEqual(fs.readdirSync(tmpDir), []);
+  f.cleaned();
+});
+
+test('gateCargoDir is stable per repo and honours A2M_GATE_CARGO_DIR', (t) => {
+  const f = fixture(t);
+  const other = path.join(f.dir, 'other-repo');
+  const root = path.join(f.dir, 'cargo-root');
+  setEnv(t, 'A2M_GATE_CARGO_DIR', root);
+  const target = gateCargoDir(f.repoRoot);
+  assert.equal(gateCargoDir(f.repoRoot), target);
+  assert.equal(path.dirname(target), root);
+  assert.match(path.basename(target), new RegExp(`^${path.basename(f.repoRoot)}-[0-9a-f]{8}$`));
+  assert.notEqual(gateCargoDir(other), target);
+  const moved = path.join(f.dir, 'moved-cargo-root');
+  process.env.A2M_GATE_CARGO_DIR = moved;
+  assert.equal(path.dirname(gateCargoDir(f.repoRoot)), moved);
+  process.env.A2M_GATE_CARGO_DIR = root;
+});
+
+test('dirSizeBytes sums regular files without following symlinks', (t) => {
+  const f = fixture(t);
+  const dir = path.join(f.dir, 'target');
+  const nested = path.join(dir, 'nested');
+  fs.mkdirSync(nested, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'file'), 'y'.repeat(10));
+  fs.writeFileSync(path.join(nested, 'file'), 'z'.repeat(5));
+  const outsideDir = path.join(f.dir, 'outside-dir');
+  fs.mkdirSync(outsideDir);
+  fs.writeFileSync(path.join(outsideDir, 'big'), 'x'.repeat(100));
+  fs.symlinkSync(outsideDir, path.join(dir, 'dir-link'));
+  fs.symlinkSync(path.join(outsideDir, 'big'), path.join(dir, 'file-link'));
+  assert.equal(dirSizeBytes(dir), 15);
+  assert.equal(dirSizeBytes(path.join(f.dir, 'missing')), 0);
+});
+
+test('a failing cargo clean warns and the gate continues', async (t) => {
+  setEnv(t, 'CARGO_TARGET_DIR', undefined);
+  setEnv(t, 'A2M_GATE_CARGO_MAX_GB', '0.000001');
+  const f = fixture(t, { cargo: true });
+  const cargoDir = path.join(f.dir, 'cargo');
+  fs.mkdirSync(cargoDir, { recursive: true });
+  fs.writeFileSync(path.join(cargoDir, 'big'), 'x'.repeat(2048));
+  const result = await f.run({ cargoDir, exec: (bin, args, options) => {
+    if (bin === 'bash' && args[1].startsWith('cargo clean')) return { stdout: 'cargo clean failed', exitCode: 3 };
+    return f.exec(bin, args, options);
+  } });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.ok(result.warnings.some((warning) => warning.includes('cargo clean failed')));
+  assert.ok(result.warnings.some((warning) => warning.startsWith('pruned Cargo target')));
+  assert.equal(f.calls.length, 4);
+  f.cleaned();
+});
+
+test('an oversized Cargo target is pruned with cargo clean before verify', async (t) => {
+  setEnv(t, 'CARGO_TARGET_DIR', undefined);
+  setEnv(t, 'A2M_GATE_CARGO_MAX_GB', '0.000001');
+  const f = fixture(t, { cargo: true });
+  const cargoDir = path.join(f.dir, 'cargo');
+  fs.mkdirSync(cargoDir, { recursive: true });
+  fs.writeFileSync(path.join(cargoDir, 'big'), 'x'.repeat(2048));
+  const bash = [];
+  const result = await f.run({ cargoDir, exec: (bin, args, options) => {
+    if (bin === 'bash') bash.push({ cmd: args[1], cwd: options.cwd, env: options.env });
+    return f.exec(bin, args, options);
+  } });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(bash.length, 5);
+  assert.equal(bash[0].cmd, 'cargo clean --target-dir "$A2M_CARGO_DIR"');
+  assert.equal(bash[0].env.A2M_CARGO_DIR, cargoDir);
+  assert.equal(bash[0].cwd, bash[1].cwd);
+  assert.equal(bash[1].cmd, f.verify);
+  assert.equal(bash[1].env.CARGO_TARGET_DIR, cargoDir);
+  assert.ok(result.warnings.some((warning) => warning.startsWith('pruned Cargo target')));
+  f.cleaned();
+});
+
+test('a Cargo target under the cap is not pruned', async (t) => {
+  setEnv(t, 'CARGO_TARGET_DIR', undefined);
+  setEnv(t, 'A2M_GATE_CARGO_MAX_GB', undefined);
+  assert.equal(gateCargoMaxBytes(), GATE_CARGO_MAX_BYTES_DEFAULT);
+  const f = fixture(t, { cargo: true });
+  const cargoDir = path.join(f.dir, 'cargo');
+  fs.mkdirSync(cargoDir, { recursive: true });
+  fs.writeFileSync(path.join(cargoDir, 'small'), 'x'.repeat(2048));
+  const cleans = [];
+  const result = await f.run({ cargoDir, exec: (bin, args, options) => {
+    if (bin === 'bash' && args[1].startsWith('cargo clean')) cleans.push(args[1]);
+    return f.exec(bin, args, options);
+  } });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(cleans, []);
+  assert.equal(result.warnings, undefined);
+  f.cleaned();
+});
+
+test('an env CARGO_TARGET_DIR overrides the per-repo target and skips pruning', async (t) => {
+  setEnv(t, 'A2M_GATE_CARGO_MAX_GB', '0.000001');
+  const f = fixture(t, { cargo: true });
+  const targetDir = path.join(f.dir, 'operator-target');
+  setEnv(t, 'CARGO_TARGET_DIR', targetDir);
+  const cargoDir = path.join(f.dir, 'cargo');
+  fs.mkdirSync(cargoDir, { recursive: true });
+  fs.writeFileSync(path.join(cargoDir, 'big'), 'x'.repeat(2048));
+  const bash = [];
+  const result = await f.run({ cargoDir, exec: (bin, args, options) => {
+    if (bin === 'bash') bash.push({ cmd: args[1], env: options.env });
+    return f.exec(bin, args, options);
+  } });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(bash[0].cmd, f.verify);
+  assert.equal(bash[0].env.CARGO_TARGET_DIR, targetDir);
+  assert.ok(bash.every(({ cmd }) => !cmd.startsWith('cargo clean')));
+  assert.equal(result.warnings, undefined);
   f.cleaned();
 });
 

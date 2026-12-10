@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -109,8 +110,29 @@ export function gateTmpDir(home = os.homedir()) {
   return process.env.A2M_GATE_TMPDIR || path.join(home, '.cache', 'agent2mind', 'gates');
 }
 
+export function gateCargoDir(repoRoot, home = os.homedir()) {
+  const root = process.env.A2M_GATE_CARGO_DIR || path.join(home, '.cache', 'agent2mind', 'cargo-target');
+  const id = createHash('sha256').update(path.resolve(repoRoot)).digest('hex').slice(0, 8);
+  return path.join(root, `${path.basename(path.resolve(repoRoot))}-${id}`);
+}
+
+export const GATE_CARGO_MAX_BYTES_DEFAULT = 20 * 1024 ** 3;
+
+export function gateCargoMaxBytes() {
+  const gb = Number(process.env.A2M_GATE_CARGO_MAX_GB);
+  return Number.isFinite(gb) && gb > 0 ? gb * 1024 ** 3 : GATE_CARGO_MAX_BYTES_DEFAULT;
+}
+
+export function dirSizeBytes(dir) {
+  let stat;
+  try { stat = lstatSync(dir); }
+  catch (error) { if (error.code === 'ENOENT') return 0; throw error; }
+  if (!stat.isDirectory()) return stat.isFile() ? stat.size : 0;
+  return readdirSync(dir).reduce((sum, entry) => sum + dirSizeBytes(path.join(dir, entry)), 0);
+}
+
 export async function runQualityGate({ repoRoot, base, head, target, verify, config,
-  exec = execute, tmpDir = gateTmpDir(), timeoutMs }) {
+  exec = execute, tmpDir = gateTmpDir(), cargoDir = gateCargoDir(repoRoot), timeoutMs }) {
   const rungs = [];
   const warnings = [];
   const counts = { base: null, head: null, merged: null };
@@ -158,8 +180,7 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
     const countPattern = suite ? new RegExp(testCountPattern, 'm') : null;
     const run = async (cwd, count) => {
       const { id, cmd, started } = currentRung;
-      const gateDir = await ensureGateDir();
-      const env = { ...process.env, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? path.join(gateDir, 'cargo-target') };
+      const env = { ...process.env, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? cargoDir };
       const { stdout, stderr, exitCode = 0 } = await exec('bash', ['-lc', cmd],
         { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer, env });
       const output = [stdout, stderr].filter(Boolean).join('\n');
@@ -173,6 +194,27 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
     };
 
     const headTree = await worktree('head', head);
+
+    if (!process.env.CARGO_TARGET_DIR && existsSync(path.join(headTree, 'Cargo.toml'))) {
+      await fs.mkdir(cargoDir, { recursive: true, mode: 0o700 });
+      const cap = gateCargoMaxBytes();
+      const bytes = dirSizeBytes(cargoDir);
+      if (bytes > cap) {
+        try {
+          const { stdout, stderr, exitCode = 0 } = await exec('bash', ['-lc', 'cargo clean --target-dir "$A2M_CARGO_DIR"'],
+            { cwd: headTree, encoding: 'utf8', timeout: timeoutMs, maxBuffer,
+              env: { ...process.env, A2M_CARGO_DIR: cargoDir } });
+          if (exitCode !== 0) {
+            const output = [stdout, stderr, `exit code ${exitCode}`].filter(Boolean).join('\n');
+            warnings.push(`cargo clean --target-dir ${cargoDir}: ${outputTail(output)}`);
+          }
+        } catch (error) {
+          warnings.push(`cargo clean --target-dir ${cargoDir}: ${failure(error).output}`);
+        }
+        const over = ((bytes - cap) / 1024 ** 3).toFixed(2);
+        warnings.push(`pruned Cargo target ${cargoDir} (${over} GB over the ${cap / 1024 ** 3} GB cap)`);
+      }
+    }
     const { stdout } = await git(headTree, 'rev-parse', '--verify', 'HEAD');
     const pinnedHead = stdout.trim();
     startRung('verify', verify);
