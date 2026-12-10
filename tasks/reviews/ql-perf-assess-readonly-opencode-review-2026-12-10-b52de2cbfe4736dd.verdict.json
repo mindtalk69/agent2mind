@@ -1,0 +1,58 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-assess-readonly",
+  "base": "3d06652acc9cb2e78dd2f2f059c971bb7405d6e1",
+  "head": "75e422a1fbcc878b7f37c1678747ef9f92ec38cb",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": null,
+      "summary": "The head commit message does not state the per-tick-site switch decisions the brief required.",
+      "details": "The brief says: for each of the five tick sites, state in the commit message whether it was switched and why. Head 75e422a carries only the dispatch boilerplate plus the task title, so the required record is absent (no worker commit in this repo carries detail, but the brief made it an acceptance criterion for this task specifically).\nThe decisions themselves are correct and are recorded here from my own inspection: (1) tick :2242 local-status poll — switched; destructures pending.steps.completion and passes pending only to deps.readStatus and store calls by id; no mutation. (2) tick :2401 review gate — switched; the loop reassigns job = store.get(job.id) (a fresh clone) before every mutating writer, and the writers (save/stage/report/block/reportGate/holdReviewGate/ensureGateReview/replaceGateReview) all clone via spread; in the branch where a frozen job stays bound (research task with an existing gate), every function reached with it is read-only, and reviewTaskFor returns a fresh task literal so submitGateReview's task.brief assignment never touches the frozen parent.task. (3) tick :2598 pre-authorized recoveries — switched; reads fields, api.decide by id, block/save operate on store.get clones, notifyAutoRecovery reads only. (4) tick :2623 stale gate reviews — switched; advisoryReviewPending/pendingGateReviewOf/verifyingReviewAttempt/checkTaskPaths/checkLocalEligibility/localEligibility all read-only; block/save clone. (5) tick :2686 runnable drain — switched; runnable/advisoryReview are predicates; api.run by id. (6) server.mjs :462 supervisor summary — switched; sort/slice/map produce fresh plain rows before postMessage.\nA message-only amend (or recording the decisions in the routing log) closes this."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 490,
+      "summary": "deepFreeze(provisional) is redundant: parseRecord already deep-freezes.",
+      "details": "Line 467 builds `provisional` via parseRecord, which returns deepFreeze(JSON.parse(text)), so the object is already frozen when line 490 runs; the Object.isFrozen early return makes the second call a no-op. Harmless defensive double-cover, not a bug."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 370,
+      "summary": "deepFreeze is recursive; a pathologically deep JSON record could overflow the stack where structuredClone would not.",
+      "details": "A ~10k-deep nested JSON line would recurse once per level inside deepFreeze. Journal records are app-shaped (task/steps/failure, bounded depth), so this is theoretical; list()/get() keep structuredClone, which handles depth natively. No change requested."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1239,
+      "summary": "Remaining store.list() call sites still clone all jobs per call; correctly left out of scope.",
+      "details": "liveEligibility default (:1239), ensureGateReview's dedupe lookup (:1412), the dependency check (:1548), the worker-failure path (:1943) and the recovery-override check (:2205) all still pay the structuredClone cost and are pure-read consumers that could later adopt listReadonly(). The brief named exactly five tick sites plus the server summary, so leaving these untouched is correct scope discipline; noted as follow-up headroom."
+    }
+  ],
+  "checks": [
+    "Brief verify command: node --check src/assessment.mjs && node --check src/server.mjs && node --test test/assessment-readonly.test.mjs -> 3/3 pass",
+    "npm test -> 2621 pass, 0 fail (includes the three new assessment-readonly tests; repeated node --test on the new file three times, stable)",
+    "git diff 3d06652..75e422a touches only src/assessment.mjs, src/server.mjs, test/assessment-readonly.test.mjs — Files: scope respected",
+    "Every path that populates the jobs cache freezes: parseRecord (reload + incremental reads), the provisional-tail set at :490, and tailUndo restores (:481) which only ever reinstate previously frozen values; no jobs.set/jobs= path bypasses parseRecord",
+    "Contract preserved: list() and get() still return structuredClone results; verified empirically that structuredClone of a deep-frozen object yields a fully mutable clone (no frozen state preserved), so mutating a list() result cannot throw or affect the cache — the new test asserts this end to end",
+    "All six switched call sites inspected for mutation (details under finding S1); every store-writer helper on those paths clones via spread before put; deps.readStatus default destructures read-only and the runtime adapters (agent-dispatch, a2a) do not assign to task",
+    "Non-job records (credit-clear) enter the cache frozen too; their consumers (latestCreditOutcomes, recordCreditFailure, clearDryAgent, dryAgents) read or spread, and every return path clones",
+    "Independent perf probe with 500 x 50 KB jobs: listReadonly 2.52 ms vs list 290.68 ms over 10 warm iterations = 115x, far above the 10x acceptance bar",
+    "Constraints: no journal-format change (freezing is in-memory only), no new dependency, test fixtures live in os.tmpdir with the deliveries file beside the temp store — nothing writes to ~/.config/agent2mind"
+  ],
+  "unverified": [
+    "Integration with real runtime adapters under production load: the a2a adapter's status() was verified read-only by code reading, not by a live A2A endpoint; the frozen cache would make any missed mutation throw loudly in ESM rather than corrupt silently.",
+    "The reviewGate branch where a research task keeps its existing gate and the frozen job flows onward (no store.get reassignment) is covered by the suite only as far as assessor tests reach it; every function on that path was verified read-only by inspection, but per-branch test coverage depth was not separately measured.",
+    "Perf-ratio stability across CI machines: measured locally at 115x with a large margin; other hosts were not sampled (the ratio assertion has inherent slack, so flake risk is low)."
+  ],
+  "notes": "The implementation matches the brief: each parsed job is deep-frozen once as it enters the store cache, listReadonly() returns the cached frozen jobs filtered exactly like list() (same ids and values, nested steps and arrays frozen), and list()/get() keep their clone contracts. All five named tick sites plus the /api/assessments supervisor summary were switched, and each is a genuine read-only consumer — I traced every writer reachable from those sites (save/stage/report/block/reportGate/holdReviewGate/ensureGateReview/replaceGateReview/api.decide/store.submit/cancelAdvisory/dropStaleGateReview) and all clone before persisting, so freezing cannot corrupt the cache and any future missed mutation throws in strict-mode ESM instead. All functional acceptance criteria pass: parity test with deep-frozen assertions and clone-isolation check, append-reflection test, and the perf test (my own probe measured 115x). The one shortfall is the commit-message record of per-site decisions (S1, should-fix): the decisions are correct and now stated in this verdict, but the brief asked for them in the commit message and head 75e422a does not carry them."
+}

@@ -1,0 +1,46 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-flaky-timing-tests",
+  "base": "e203c3d264a3240c250e4e2008a2ba8d822e1df8",
+  "head": "92660462199a119664cf76626c47d1c409a05805",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/exec-file.test.mjs",
+      "line": 26,
+      "summary": "The descendant now outlives the test by roughly 5 seconds (8000 ms hold vs a ~3005 ms settle), leaving a few idle node processes behind during concurrent runs.",
+      "details": "The test settles at timeout + GRACE_MS (~3005 ms observed) while the unref'd descendant holds the pipes until 8000 ms. The stray processes are idle timers, so the CPU cost is negligible and npm test stays green, but up to a handful can coexist under the suite's concurrency. Acceptable tradeoff for the load headroom the brief asked for; no change required."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/exec-file.test.mjs",
+      "line": 42,
+      "summary": "The new `elapsed < descendantHoldMs` assertion is nearly redundant with the `timeout + GRACE_MS + 1500` bound.",
+      "details": "Any implementation that waits for the descendant's pipes until its 8000 ms exit also breaches the 4500 ms bound, so the second assertion rarely fails alone. It is harmless, documents the intent (bounded, not waiting for the descendant), and the brief explicitly requested both bounds. Kept as is."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/startup-responsive.test.mjs",
+      "line": 181,
+      "summary": "The 1000 ms roles-latency bound leaves a 500 ms margin below the 1500 ms fake listing delay, so an extreme host load could in principle breach it without a regression.",
+      "details": "A blocked server would wait ~1500 ms (async) or ~2000 ms (sync fallback, which also trips the doesNotMatch sync assertion), so the test still discriminates the guarded regressions. The original failure was at 537 ms and the brief prescribed exactly this 1000 ms constant with the tying comment, so the margin is the intended tradeoff."
+    }
+  ],
+  "checks": [
+    "git diff --stat e203c3d2..92660462 -> only test/exec-file.test.mjs (8 lines) and test/startup-responsive.test.mjs (7 lines); Files allowlist respected, no production code touched",
+    "Semantic assertions preserved: exec-file still expects {code:7, killed:true, signal:null, stdout:/parent-output/}; startup-responsive keeps the async-marker and no-sync-fallback assertions, only budgets changed; no test deleted or skipped; no new dependency",
+    "Brief conformance: descendant hold 2500->8000 ms, timeout 200->2000 ms, bound timeout+GRACE_MS+1500 plus elapsed<descendantHoldMs; roles bound 500->1000 ms via named maxRolesLatencyMs with the tying comment; no other test in exec-file.test.mjs has a 200 ms timeout that needs the child to finish first (the timeout-firing test is untouched, per brief)",
+    "Regression-guard analysis against src/exec-file.mjs: settle occurs at max(child close, timeout+GRACE_MS) = ~3000 ms; a regressed unbounded wait follows the descendant's 8000 ms exit and fails both bounds; a sync or async-wait roles regression shows ~1500-2000 ms latency and fails the 1000 ms bound plus the sync-marker assertion",
+    "for i in 1..5: node --test test/exec-file.test.mjs test/startup-responsive.test.mjs -> 5 consecutive full passes (13/13 each), descendant-pipes test settling at 3004-3005 ms against the 4500 ms bound",
+    "npm test -> 2616 pass, 0 fail, 0 skipped"
+  ],
+  "unverified": [
+    "Behavior under the original failure conditions (load average 76 on 24 cores) - not reproducible on this host; the 5x pass and the ~1500/500 ms budget margins are the evidence available",
+    "The guarded regressions were verified by timing analysis of src/exec-file.mjs and the preload mock, not by mutating production code (reviewers do not edit implementation files)"
+  ],
+  "notes": "The diff is a faithful, minimal implementation of tasks/ql-flaky-timing-tests.md: only the two allowed test files change, semantic assertions and the exact rejection expectations are untouched, and each widened budget is paired with an assertion that still fails if the wait becomes unbounded or synchronous. Both acceptance-criteria commands pass (5 consecutive file runs and the full suite). The three note findings are observations, not requested changes."
+}
