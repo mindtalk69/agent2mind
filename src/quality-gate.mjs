@@ -64,6 +64,47 @@ function execute(file, args, options) {
 
 const outputTail = (output) => output.trimEnd().split(/\r?\n/).slice(-40).join('\n');
 
+export function tapFailures(output) {
+  const failures = [];
+  const subtests = [];
+  const lines = output.split(/\r?\n/);
+  for (let index = 0; index < lines.length && failures.length < 20; index++) {
+    const match = /^([ \t]*)(# Subtest:|(?:not )?ok \d+ -) (.+)$/.exec(lines[index]);
+    if (!match) continue;
+    const [, padding, kind, label] = match;
+    const indent = padding.length;
+    const name = label.trim();
+    while (subtests.at(-1)?.indent > indent) subtests.pop();
+    const subtest = subtests.at(-1)?.indent === indent ? subtests.pop() : null;
+    if (kind === '# Subtest:') {
+      subtests.push({ indent, name, failedChild: false });
+      continue;
+    }
+
+    const parent = subtests.at(-1);
+    const failed = kind.startsWith('not ok') && !/(?:^|\s)#\s*(?:TODO|SKIP)(?:\s|$)/i.test(label);
+    if (failed && parent) parent.failedChild = true;
+    // Node emits a parent's result after its children. Keep the leaf diagnostics.
+    const record = failed && !subtest?.failedChild;
+    const detail = [];
+    const block = /^([ \t]+)---[ \t]*$/.exec(lines[index + 1]);
+    if (block && block[1].length > indent) {
+      const blockPadding = block[1];
+      index++;
+      while (index + 1 < lines.length) {
+        const line = lines[index + 1];
+        const trimmed = line.trim();
+        if (trimmed && !line.startsWith(blockPadding)) break;
+        index++;
+        if (line.trimEnd() === blockPadding + '...') break;
+        if (record && detail.length < 12) detail.push(trimmed.slice(0, 300));
+      }
+    }
+    if (record) failures.push({ name: parent ? parent.name + ' > ' + name : name, detail: detail.join('\n') });
+  }
+  return failures;
+}
+
 export function gateTmpDir(home = os.homedir()) {
   return process.env.A2M_GATE_TMPDIR || path.join(home, '.cache', 'agent2mind', 'gates');
 }
@@ -99,7 +140,9 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
     return tree;
   };
   const add = (id, cmd, ms, { exitCode = null, output = '', skipped, ok = exitCode === 0 || !!skipped } = {}) => {
+    const failures = tapFailures(output);
     const rung = { id, ok, cmd, exitCode, ms, tail: outputTail(output),
+      ...(failures.length && { failures }),
       ...(skipped && { skipped }) };
     rungs.push(rung);
     return rung.ok;
