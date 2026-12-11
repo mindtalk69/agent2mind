@@ -43,7 +43,6 @@ export const ACTIVE = new Set(Object.keys(LIFECYCLE).filter((key) => LIFECYCLE[k
 export const REVIEW_STATES = new Set(['awaiting_review', 'awaiting_orchestrator', 'awaiting_human']);
 const ATTEMPT_CAP = 20;
 const TASK_CAP = 400;
-const COORDINATION_REFRESH_MS = Number(process.env.A2M_LIVE_COORDINATION_REFRESH_MS || 30_000);
 const coordinationSignatures = new WeakMap();
 const messageJson = new WeakMap();
 
@@ -609,12 +608,7 @@ export function normalizeGates(gates) {
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
 function taskSignature(task) {
-  return JSON.stringify([
-    task.lifecycle, task.agent, task.attemptId, task.attempt, task.reason, task.exit, task.commits,
-    task.accepted, task.verification, task.review && task.review.state, task.uncertain,
-    task.endedAt, task.updatedAt, task.log && task.log.bytes,
-    task.log && task.log.phase, task.statusRaw
-  ]);
+  return JSON.stringify(task);
 }
 
 function publicSnapshot(feed, extra = {}) {
@@ -658,6 +652,7 @@ export function createLiveFeed({
   replayLimit = 200,
   replayBytes = 4 * 1024 * 1024,
   maxBackoffMs = 30000,
+  coordinationRefreshMs = Number(process.env.A2M_LIVE_COORDINATION_REFRESH_MS) || 30_000,
   bootId = randomUUID(),
   now = () => new Date()
 } = {}) {
@@ -674,7 +669,7 @@ export function createLiveFeed({
     inflight: false, failures: 0, staleSince: null,
     nowIso: () => now().toISOString(),
     pollMs: source === 'orca' ? orcaPollMs : pollMs,
-    heartbeatMs, replayLimit, replayBytes, maxBackoffMs
+    heartbeatMs, replayLimit, replayBytes, maxBackoffMs, coordinationRefreshMs
   };
 
   const emit = (message) => {
@@ -727,7 +722,7 @@ export function createLiveFeed({
         if (!before || feed.signatures.get(task.id) !== taskSignature(task)) changed.push(task);
       }
       for (const task of feed.tasks) if (!nextById.has(task.id)) removed.push(task.id);
-      feed.availability = raw.availability || feed.availability || [];
+      feed.availability = raw.availability === undefined ? (feed.availability || []) : raw.availability;
       feed.gates = normalizeGates(raw.gates || []);
       feed.context = raw.context !== undefined ? raw.context : feed.context;
       feed.dispatcher = raw.dispatcher !== undefined ? raw.dispatcher : feed.dispatcher;
@@ -764,7 +759,7 @@ export function createLiveFeed({
         feed.sectionSignatures.set('agents', JSON.stringify(feed.agents));
         feed.sectionSignatures.set('review', JSON.stringify(feed.review));
         feed.sectionSignatures.set('counts', JSON.stringify(feed.counts));
-        feed.coordinationSentAt = Date.now();
+        feed.coordinationSentAt = now().getTime();
         return { ok: true, initial: true };
       }
       const connectionChanged = recovered
@@ -795,7 +790,7 @@ export function createLiveFeed({
       const agentsChanged = sectionChanged('agents', feed.agents);
       const reviewChanged = sectionChanged('review', feed.review);
       const countsChanged = sectionChanged('counts', feed.counts);
-      const refreshCoordination = feed.coordination && Date.now() - feed.coordinationSentAt >= COORDINATION_REFRESH_MS;
+      const refreshCoordination = feed.coordination && now().getTime() - feed.coordinationSentAt >= feed.coordinationRefreshMs;
       const sendCoordination = wasInitialized && (coordinationChanged || refreshCoordination);
       if (!changed.length && !removed.length && !connectionChanged && !agentsChanged && !reviewChanged && !countsChanged && !sendCoordination) {
         if (!feed.connection.since) feed.connection.since = feed.lastSyncAt;
@@ -819,7 +814,7 @@ export function createLiveFeed({
         ...(sendCoordination ? { coordination: feed.coordination } : {}),
         ...(connectionChanged ? { connection: { ...feed.connection } } : {})
       };
-      if (sendCoordination) feed.coordinationSentAt = Date.now();
+      if (sendCoordination) feed.coordinationSentAt = now().getTime();
       remember(message);
       emit(message);
       return { ok: true, changed: true, seq: feed.seq };

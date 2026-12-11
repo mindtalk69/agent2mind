@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import { createLiveFeed } from '../src/live-state.mjs';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const task = (state = 'queued') => ({ id: 't1', lifecycle: state, state, agent: 'goose', attemptId: 'a1', attempt: 1 });
-const availability = [{ agent: 'goose', ready: true }];
+const task = (state = 'queued', extra = {}) => ({ id: 't1', lifecycle: state, state, agent: 'goose', attemptId: 'a1', attempt: 1, ...extra });
+const availability = [{ id: 'goose', availability: 'ready', readiness: 'ready' }];
 
 test('coordination ignores ageMs until refresh and sends semantic changes immediately', async () => {
   let coordination = { active: true, recent: [{ id: 'one', ageMs: 1 }] };
-  const feed = createLiveFeed({ collect: async () => ({ tasks: [task()], availability, coordination }), pollMs: 60_000 });
+  const feed = createLiveFeed({
+    collect: async () => ({ tasks: [task()], availability, coordination }),
+    coordinationRefreshMs: 200,
+    pollMs: 60_000
+  });
   const messages = [];
   feed.subscribe((message) => messages.push(message));
   await feed.ready();
@@ -28,21 +32,25 @@ test('coordination ignores ageMs until refresh and sends semantic changes immedi
 });
 
 test('task-only patches omit unchanged sections and changed agents are included', async () => {
-  let tasks = [task()];
-  let agents = availability;
+  let tasks = [task('unknown', { sourceNote: 'before', agent: null })];
+  let agents = [];
   const feed = createLiveFeed({ collect: async () => ({ tasks, availability: agents }), pollMs: 60_000 });
   const messages = [];
   feed.subscribe((message) => messages.push(message));
   await feed.ready();
   messages.length = 0;
-  tasks = [task('running')];
+  tasks = [task('unknown', { sourceNote: 'after', agent: null })];
   await feed.refresh();
   let patch = messages.filter((m) => m.type === 'patch' && m.tasks).pop();
   assert.ok(patch.tasks);
   assert.equal('agents' in patch, false);
   assert.equal('review' in patch, false);
   assert.equal('counts' in patch, false);
-  agents = [{ agent: 'goose', ready: false }];
+  tasks = [task('running', { agent: null })];
+  await feed.refresh();
+  patch = messages.filter((m) => m.type === 'patch' && m.tasks).pop();
+  assert.ok(patch.counts);
+  agents = [{ id: 'goose', availability: 'ready', readiness: 'ready' }];
   await feed.refresh();
   patch = messages.filter((m) => m.type === 'patch').pop();
   assert.ok(patch.agents);
