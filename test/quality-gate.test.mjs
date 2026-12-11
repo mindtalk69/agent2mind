@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { qualityConfig, runQualityGate } from '../src/quality-gate.mjs';
+import { qualityConfig, runQualityGate, sweepRustcTmp } from '../src/quality-gate.mjs';
 
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-quality-state-'));
 after(() => fs.rmSync(state, { recursive: true, force: true }));
@@ -135,6 +135,7 @@ test('all rung commands share the per-repo Cargo target, which outlives the gate
   const result = await f.run({ cargoDir: targetDir, exec: (bin, args, options) => {
     if (bin === 'bash') {
       assert.equal(options.env.CARGO_TARGET_DIR, targetDir);
+      assert.equal(options.env.CARGO_PROFILE_DEV_DEBUG, 'line-tables-only');
       if (!fs.existsSync(path.join(targetDir, 'artifact'))) {
         fs.mkdirSync(targetDir, { recursive: true });
         fs.writeFileSync(path.join(targetDir, 'artifact'), 'built by verify');
@@ -154,11 +155,13 @@ test('the operator and inline commands can override the Cargo target', async (t)
   const f = fixture(t);
   const targetDir = path.join(f.dir, 'operator-target');
   setEnv(t, 'CARGO_TARGET_DIR', targetDir);
+  setEnv(t, 'CARGO_PROFILE_DEV_DEBUG', 'full');
   const result = await f.run({ exec: undefined, config: qualityConfig(),
     verify: `printf '%s\n' "$CARGO_TARGET_DIR"; CARGO_TARGET_DIR=inline bash -c 'printf "%s\n" "$CARGO_TARGET_DIR"'` });
 
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.rungs[0].tail, `${targetDir}\ninline`);
+  assert.equal(process.env.CARGO_PROFILE_DEV_DEBUG, 'full');
   f.cleaned();
 });
 
@@ -199,6 +202,30 @@ test('gateCargoDir is stable per repo and honours A2M_GATE_CARGO_DIR', (t) => {
   process.env.A2M_GATE_CARGO_DIR = moved;
   assert.equal(path.dirname(gateCargoDir(f.repoRoot)), moved);
   process.env.A2M_GATE_CARGO_DIR = root;
+});
+
+test('sweepRustcTmp removes only stale rustc temp files', async (t) => {
+  const f = fixture(t);
+  const dir = path.join(f.dir, 'target', 'debug', 'build', 'app', '303f94a82f6027fe', 'out');
+  fs.mkdirSync(dir, { recursive: true });
+  const old = ['assessments-303f94a82f6027fe.tmpe3d5016', 'app.tmp64f14b6',
+    'assessments-303f94a82f6027fe', 'notes.tmp'];
+  for (const name of old) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, 'old');
+    fs.utimesSync(file, new Date(Date.now() - 2 * 60 * 60 * 1000), new Date(Date.now() - 2 * 60 * 60 * 1000));
+  }
+  const fresh = path.join(dir, 'theme-a3c786e2b7b24aac.tmpa9d1062');
+  fs.writeFileSync(fresh, 'fresh');
+
+  const result = await sweepRustcTmp(path.join(f.dir, 'target'));
+  assert.equal(result.files, 2);
+  assert.equal(fs.existsSync(path.join(dir, 'assessments-303f94a82f6027fe.tmpe3d5016')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'app.tmp64f14b6')), false);
+  assert.equal(fs.existsSync(fresh), true);
+  assert.equal(fs.existsSync(path.join(dir, 'assessments-303f94a82f6027fe')), true);
+  assert.equal(fs.existsSync(path.join(dir, 'notes.tmp')), true);
+  assert.deepEqual(await sweepRustcTmp(path.join(f.dir, 'missing')), { files: 0, bytes: 0 });
 });
 
 test('dirSizeBytes sums regular files without following symlinks', async (t) => {
@@ -271,6 +298,9 @@ test('an oversized Cargo target is pruned with cargo clean before verify', async
   const cargoDir = path.join(f.dir, 'cargo');
   fs.mkdirSync(cargoDir, { recursive: true });
   fs.writeFileSync(path.join(cargoDir, 'big'), 'x'.repeat(2048));
+  const stale = path.join(cargoDir, 'app.tmp64f14b6');
+  fs.writeFileSync(stale, 'stale');
+  fs.utimesSync(stale, new Date(Date.now() - 2 * 60 * 60 * 1000), new Date(Date.now() - 2 * 60 * 60 * 1000));
   const bash = [];
   const result = await f.run({ cargoDir, exec: (bin, args, options) => {
     if (bin === 'bash') bash.push({ cmd: args[1], cwd: options.cwd, env: options.env });
@@ -285,6 +315,8 @@ test('an oversized Cargo target is pruned with cargo clean before verify', async
   assert.equal(bash[1].cmd, f.verify);
   assert.equal(bash[1].env.CARGO_TARGET_DIR, cargoDir);
   assert.ok(result.warnings.some((warning) => warning.startsWith('pruned Cargo target')));
+  assert.ok(result.warnings.some((warning) => warning.startsWith('removed 1 stale rustc temp files')));
+  assert.equal(fs.existsSync(stale), false);
   assert.equal(fs.readFileSync(path.join(cargoDir, 'CACHEDIR.TAG'), 'utf8'), CARGO_CACHEDIR_TAG);
   f.cleaned();
 });

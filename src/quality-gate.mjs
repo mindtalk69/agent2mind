@@ -117,6 +117,8 @@ export function gateCargoDir(repoRoot, home = os.homedir()) {
 }
 
 export const GATE_CARGO_MAX_BYTES_DEFAULT = 20 * 1024 ** 3;
+export const RUSTC_TMP_PATTERN = /^[A-Za-z0-9_]+(?:-[0-9a-f]{16})?\.tmp[0-9a-z]{6,}$/;
+export const RUSTC_TMP_MIN_AGE_MS = 60 * 60 * 1000;
 export const CARGO_CACHEDIR_TAG = 'Signature: 8a477f597d28d172789f06886806bc55\n'
   + '# This file is a cache directory tag created by cargo.\n'
   + '# For information about cache directory tags see https://bford.info/cachedir/\n';
@@ -124,6 +126,38 @@ export const CARGO_CACHEDIR_TAG = 'Signature: 8a477f597d28d172789f06886806bc55\n
 export function gateCargoMaxBytes() {
   const gb = Number(process.env.A2M_GATE_CARGO_MAX_GB);
   return Number.isFinite(gb) && gb > 0 ? gb * 1024 ** 3 : GATE_CARGO_MAX_BYTES_DEFAULT;
+}
+
+export async function sweepRustcTmp(dir, { now = Date.now(), minAgeMs = RUSTC_TMP_MIN_AGE_MS } = {}) {
+  const result = { files: 0, bytes: 0 };
+  let entries;
+  try {
+    if (!(await fs.lstat(dir)).isDirectory()) return result;
+    entries = await fs.readdir(dir);
+  } catch (error) {
+    if (error.code === 'ENOENT') return result;
+    throw error;
+  }
+  for (const entry of entries) {
+    const file = path.join(dir, entry);
+    let stat;
+    try { stat = await fs.lstat(file); }
+    catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    if (stat.isDirectory()) {
+      // eslint-disable-next-line no-await-in-loop
+      const nested = await sweepRustcTmp(file, { now, minAgeMs });
+      result.files += nested.files;
+      result.bytes += nested.bytes;
+    } else if (stat.isFile() && RUSTC_TMP_PATTERN.test(entry) && stat.mtimeMs <= now - minAgeMs) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        await fs.rm(file);
+        result.files++;
+        result.bytes += stat.blocks * 512;
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+  }
+  return result;
 }
 
 export async function dirSizeBytes(dir, limit = Infinity, inodes = new Set()) {
@@ -196,7 +230,8 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
     const countPattern = suite ? new RegExp(testCountPattern, 'm') : null;
     const run = async (cwd, count) => {
       const { id, cmd, started } = currentRung;
-      const env = { ...process.env, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? cargoDir };
+      const env = { ...process.env, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? cargoDir,
+        CARGO_PROFILE_DEV_DEBUG: process.env.CARGO_PROFILE_DEV_DEBUG ?? 'line-tables-only' };
       const { stdout, stderr, exitCode = 0 } = await exec('bash', ['-lc', cmd],
         { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer, env });
       const output = [stdout, stderr].filter(Boolean).join('\n');
@@ -217,6 +252,12 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
         await fs.writeFile(path.join(cargoDir, 'CACHEDIR.TAG'), CARGO_CACHEDIR_TAG, { flag: 'wx', mode: 0o644 });
       } catch (error) {
         if (error.code !== 'EEXIST') throw error;
+      }
+      try {
+        const { files, bytes } = await sweepRustcTmp(cargoDir);
+        if (files > 0) warnings.push(`removed ${files} stale rustc temp files (${(bytes / 1024 ** 3).toFixed(1)} GB) from ${cargoDir}`);
+      } catch (error) {
+        warnings.push(`sweep stale rustc temp files from ${cargoDir}: ${error.message}`);
       }
       const cap = gateCargoMaxBytes();
       const bytes = await dirSizeBytes(cargoDir, cap);
