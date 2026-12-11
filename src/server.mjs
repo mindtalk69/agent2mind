@@ -380,8 +380,16 @@ function collectCoordinationLive() {
 
 // Claude Code sessions ride the coordination record, so they share its
 // snapshot/patch ordering and need no second stream.
+const COORDINATION_WITH_CLAUDE_CACHE = { coordination: null, claudeSignature: '', value: null };
 function collectCoordinationWithClaude() {
-  return { ...collectCoordinationLive(), claude: CLAUDE.summary() };
+  const coordination = collectCoordinationLive();
+  const claude = CLAUDE.summary();
+  const claudeSignature = JSON.stringify(claude);
+  if (COORDINATION_WITH_CLAUDE_CACHE.value && COORDINATION_WITH_CLAUDE_CACHE.coordination === coordination && COORDINATION_WITH_CLAUDE_CACHE.claudeSignature === claudeSignature) return COORDINATION_WITH_CLAUDE_CACHE.value;
+  COORDINATION_WITH_CLAUDE_CACHE.coordination = coordination;
+  COORDINATION_WITH_CLAUDE_CACHE.claudeSignature = claudeSignature;
+  COORDINATION_WITH_CLAUDE_CACHE.value = { ...coordination, claude };
+  return COORDINATION_WITH_CLAUDE_CACHE.value;
 }
 
 // Interactive sessions: one tracker for the process, sampled by the dispatch

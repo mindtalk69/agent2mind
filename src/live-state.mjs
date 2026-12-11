@@ -55,11 +55,11 @@ export function serializeLiveMessage(message) {
   return json;
 }
 
-function coordinationSignature(value) {
+export function coordinationSignature(value) {
   if (!value || typeof value !== 'object') return value == null ? null : JSON.stringify(value);
   let signature = coordinationSignatures.get(value);
   if (signature === undefined) {
-    signature = JSON.stringify(value, (key, child) => key === 'generatedAt' || /(?:ageMs|AgeMs)$/.test(key) ? undefined : child);
+    signature = JSON.stringify(value, (key, child) => key === 'generatedAt' || key === 'ageMs' || /AgeMs$/.test(key) ? undefined : child);
     coordinationSignatures.set(value, signature);
   }
   return signature;

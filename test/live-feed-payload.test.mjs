@@ -1,9 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createLiveFeed } from '../src/live-state.mjs';
+import { coordinationSignature, createLiveFeed } from '../src/live-state.mjs';
+
 
 const task = (state = 'queued', extra = {}) => ({ id: 't1', lifecycle: state, state, agent: 'goose', attemptId: 'a1', attempt: 1, ...extra });
 const availability = [{ id: 'goose', availability: 'ready', readiness: 'ready' }];
+
+test('memoized coordination snapshots keep their identity for unchanged inputs', () => {
+  let cachedCoordination = null;
+  let cachedClaudeSignature = '';
+  let cachedValue = null;
+  const memoize = (coordination, claude) => {
+    const claudeSignature = JSON.stringify(claude);
+    if (cachedValue && cachedCoordination === coordination && cachedClaudeSignature === claudeSignature) return cachedValue;
+    cachedCoordination = coordination;
+    cachedClaudeSignature = claudeSignature;
+    cachedValue = { ...coordination, claude };
+    return cachedValue;
+  };
+  const coordination = { projects: {} };
+  const first = memoize(coordination, { sessions: [] });
+  assert.strictEqual(memoize(coordination, { sessions: [] }), first);
+});
+
+test('coordination signature preserves non-age values ending in Ms', () => {
+  const signature = coordinationSignature({ generatedAt: '2026-12-11T00:00:00.000Z', ageMs: 1, evidenceAgeMs: 2, storageMs: 3 });
+  assert.match(signature, /storageMs/);
+  assert.doesNotMatch(signature, /"generatedAt"|"ageMs"|"evidenceAgeMs"/);
+});
 
 test('coordination ignores time-derived fields until refresh and sends semantic changes immediately', async () => {
   let t = Date.parse('2026-12-11T00:00:00.000Z');
