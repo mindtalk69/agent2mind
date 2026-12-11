@@ -1,0 +1,37 @@
+{
+  "verdict": "reject",
+  "reviewer": "codebuddy/kimi-k3.1-pro",
+  "task": "ql-perf-scan-coalesce",
+  "base": "5b1fa14ca44846fc77762027423e9d1f8ee0d1e6",
+  "head": "9478c2d8d5fc5a0b21103e3eb3ed207ce02e15e0",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "tasks/reports/ql-perf-scan-coalesce.md",
+      "line": 30,
+      "summary": "The required before/after scans-per-minute and process CPU benchmark was not performed.",
+      "details": "Acceptance requires three-minute before and after runs on a scratch dashboard at PORT=7319 with one dispatch SSE subscriber, including scans/minute from A2M_SCAN_TRACE and process CPU over the same windows.\nThe report explicitly says neither run was performed and records n/a for every measurement. The short regression test does not satisfy this required performance evidence."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/server.mjs",
+      "line": 176,
+      "summary": "A trace append failure leaves refreshInFlight rejected permanently.",
+      "details": "fs.appendFileSync executes before the existing try/finally. If the trace path is invalid or unwritable, the async function rejects without clearing refreshInFlight, so every later refresh reuses that rejected promise instead of retrying.\nAn isolated probe with a nonexistent trace parent directory returned 500 for two sequential /api/state?refresh=1 requests and logged only one state-refresh failure, confirming that the second request did not start a new attempt. Put the append inside the try/finally so the in-flight marker is always cleared."
+    }
+  ],
+  "checks": [
+    "node --check src/server.mjs -> passed",
+    "node --test test/scan-coalesce.test.mjs -> passed (2 tests)",
+    "test -s tasks/reports/ql-perf-scan-coalesce.md -> passed",
+    "npm test -> passed (2666 tests, 0 failures)",
+    "Isolated invalid-A2M_SCAN_TRACE probe -> reproduced two HTTP 500 responses and one refresh attempt across two forced requests"
+  ],
+  "unverified": [
+    "Three-minute before/after behavior and process CPU on PORT=7319; the implementation report leaves these measurements unrun.",
+    "Registry-enabled ticks and post-config-write refreshes were checked by call-site inspection, not exercised end to end."
+  ],
+  "notes": "Reviewed exactly the requested base-to-head diff. The implementation preserves the default 15 s interactive TTL, applies the 60 s background TTL to dispatch polling and registry refreshes, and leaves explicit refresh:true paths unchanged. All three post-config-write safeRefreshCapabilities callers invalidate the cache first. No dependency was added. The rejection is required by the missing benchmark; the trace-error finding was independently reproduced with temporary isolated state."
+}
