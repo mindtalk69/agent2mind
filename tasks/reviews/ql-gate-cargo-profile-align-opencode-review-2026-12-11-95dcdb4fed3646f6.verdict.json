@@ -1,0 +1,29 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-gate-cargo-profile-align",
+  "base": "73648caf754a3462ce31fffd119d5e8d28c3f4ab",
+  "head": "1cf7adc2246dd51e2ac4882f3bf7d4aa631eb47e",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/quality-gate.test.mjs",
+      "line": 159,
+      "summary": "The operator-override test does not exercise CARGO_PROFILE_TEST_DEBUG passthrough.",
+      "details": "The override test sets CARGO_PROFILE_DEV_DEBUG=full and CARGO_INCREMENTAL=1 and asserts both reach the rung, but no test asserts that an operator-set CARGO_PROFILE_TEST_DEBUG is passed through rather than overwritten. All three defaults use the identical `process.env.X ?? '0'` pattern on one line, so the risk is negligible; noting for completeness only."
+    }
+  ],
+  "checks": [
+    "node --check src/quality-gate.mjs -> passed",
+    "! grep -n line-tables-only src/quality-gate.mjs -> passed (no occurrences)",
+    "node --test test/quality-gate.test.mjs test/quality-gate-sweep.test.mjs test/quality-gate-lease.test.mjs test/quality-gate-failures.test.mjs -> 56 pass, 0 fail",
+    "npm test -> 2664 pass, 0 fail",
+    "git diff base..head touches only src/quality-gate.mjs and test/quality-gate.test.mjs",
+    "Working tree is clean at head 1cf7adc; reviewed diff is the live code"
+  ],
+  "unverified": [
+    "Real cargo build behavior (disk savings from debug=0 and incremental=0) was not measured; only the env plumbing and its yields were"
+  ],
+  "notes": "The diff is surgical and matches the deliverable exactly. run() in src/quality-gate.mjs now sets CARGO_PROFILE_DEV_DEBUG=0, CARGO_PROFILE_TEST_DEBUG=0 and CARGO_INCREMENTAL=0 via the nullish-coalescing pattern, so each yields to an operator-set environment value; the same env object is shared by all gate rungs (verify, suite-head, suite-merged, base, count), keeping one artifact set. The 'line-tables-only' default is fully removed from src/quality-gate.mjs, which also retires the cargo>=1.71 compatibility note from the earlier ql-gate-cargo-tmp-debuginfo review since '0' is valid on every toolchain. The default test clears all three variables with setEnv before asserting the '0' defaults on every bash exec; the override test verifies passthrough for two of the three variables. The cargo-clean prune path at line ~268 intentionally uses plain process.env without the profile defaults, which is fine because it only deletes, never builds. Nothing else in the gate changed and the full test suite is green."
+}
