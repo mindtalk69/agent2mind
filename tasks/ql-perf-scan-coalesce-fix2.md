@@ -1,4 +1,4 @@
-# Task: scan coalesce — make the explicit capability refresh fresh again (review S1, opencode)
+# Task: scan coalesce fix 2 — explicit refresh stays fresh, correct the base scan count, trace comment
 
 Type: core
 
@@ -9,6 +9,21 @@ That fast path is right for the 60 s registry tick. But the operator-triggered
 `POST /api/capabilities/profiles/refresh` (~line 754) also calls it, so an explicit refresh can
 now return capabilities up to 60 s old. The original brief required explicit refresh paths to stay
 unchanged.
+
+## Also from the review of the first fix (opencode, reject)
+- **B1:** the report's base row counts `node`/`git` shim hits. Those come from the ~60 s codex
+  rate-limit poll and the TokenEconomizer `ls-remote` cache, not from scans. With empty project
+  roots, `scanAllAsync` spawns neither of them. Remeasure the base with a **measurement-only**
+  copy of the base:
+  - Create a worktree under `/tmp` at `5b1fa14`.
+  - Apply the same `A2M_SCAN_TRACE` append in `refreshState()` there. Change nothing else.
+  - Run the same 3-minute window with one dispatch subscriber and the default TTLs.
+  - Do not commit anything from that worktree, and remove it afterwards.
+  Replace the base row and the shim prose in the report. Keep the after row and both CPU figures,
+  which the review called sound, or re-run them in the same session for a like-for-like pair.
+  State the project-roots setting used for both runs.
+- **N2:** add a one-line comment on the trace `catch {}`: `best-effort: a trace failure must not
+  fail the refresh`.
 
 ## Change
 - Change the signature to `safeRefreshCapabilities({ fresh = false } = {})`. When `fresh` is set, skip
@@ -32,9 +47,9 @@ unchanged.
 ## Constraints
 - Never read or write `~/.config/agent2mind`. No new dependency. No other behaviour change.
 
-Files: src/server.mjs, test/scan-coalesce.test.mjs
+Files: src/server.mjs, test/scan-coalesce.test.mjs, tasks/reports/ql-perf-scan-coalesce.md
 
 ## How to verify
 ```bash
-node --check src/server.mjs && node --test test/scan-coalesce.test.mjs && npm test
+node --check src/server.mjs && node --test test/scan-coalesce.test.mjs && ! grep -q -E 'n/a|shim' tasks/reports/ql-perf-scan-coalesce.md && npm test
 ```
