@@ -1,0 +1,42 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-assignment-dedupe",
+  "base": "bc4d2a851c6c53372ff92b9f4843efaf62218c5e",
+  "head": "b8916edfc965f6a676a3369232216221ccc133bc",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/assignment-records-dedupe.test.mjs",
+      "line": 63,
+      "summary": "Equivalence test embeds a local copy of the old O(n^2) algorithm rather than importing it from the base commit.",
+      "details": "The reference `oldDedupe` is hand-copied into the test. It matches the base implementation (`rows.filter((row, index) => rows.findIndex(...) === index)` plus the same stable `at` sort), and the copied semantics are what make the deep-equal assertion meaningful, but nothing mechanically guarantees the copy stays in sync with a future change to the old code. Since the old code is being replaced, this is acceptable; a note only."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/assignment-records-dedupe.test.mjs",
+      "line": 115,
+      "summary": "Wall-clock performance assertion relies on machine load headroom.",
+      "details": "The scale test asserts median-of-3 < 300 ms with no upper bound on absolute variance. Measured medians here were well under 300 ms (test passed three consecutive runs, consistent with the report's 21-53 ms), so the ~6x headroom makes flakiness unlikely; noting as an accepted tradeoff, not a defect."
+    }
+  ],
+  "checks": [
+    "git diff bc4d2a8..b8916ed touches only src/delegation.mjs, test/assignment-records-dedupe.test.mjs and tasks/reports/ql-perf-assignment-dedupe.md (all in the Files allowlist); src/server.mjs unchanged",
+    "No new dependency: the test uses node:test, node:assert/strict, node:fs, node:os, node:path only",
+    "node --check src/delegation.mjs -> passed",
+    "node --test test/assignment-records-dedupe.test.mjs test/delegation.test.mjs -> 47/47 pass",
+    "npm test -> 2671 tests, 0 fail",
+    "Scale test (3,000 mirrored rows, median-of-3 < 300 ms) passed three consecutive runs",
+    "Equivalence reasoning checked by hand: new single-pass Set dedupe uses the same JSON.stringify key and first-occurrence order as the old filter/findIndex, and Array.prototype.sort is stable on Node >= 20, so identical output for both the mixed fixture (mirrored duplicates, in-file repeats, equal `at`, rows without `at`) and pathological inputs reachable from JSON.parse lines",
+    "Single-file path (targets.length === 1) still returns all rows including repeats, as before",
+    "Report tasks/reports/ql-perf-assignment-dedupe.md contains raw before/after benchmark output and is non-empty",
+    "Sole caller src/server.mjs:282 uses readAssignmentRecords().slice(-20); signature, return shape and sort order unchanged, so no caller impact"
+  ],
+  "unverified": [
+    "The old O(n^2) baseline timing (~6.8 s median reported in tasks/reports/ql-perf-assignment-dedupe.md) was not re-measured against base commit bc4d2a8 directly; it is consistent with the reported profile and with O(n^2) stringify cost at n=6000, but the base-branch measurement was taken by the implementer",
+    "The bench script (/tmp/a2m-bench-dedupe.mjs) referenced in the report is not in the diff and was not inspected"
+  ],
+  "notes": "Review covered exactly the recorded base and head. The change replaces an O(n^2) filter/findIndex dedupe with a single-pass Set of serialized rows on the mirrored two-log path only, preserving the same key, first-occurrence order and the following stable `at` sort; single-file reads still keep intentional repeats. All acceptance criteria verified: deep-equal equivalence is asserted against an embedded copy of the old algorithm on a mixed fixture, single-file repeats are covered, the 3,000-row scale assertion passes with large headroom, the report holds raw output, and the full suite is green. Constraints respected: no new dependency, src/server.mjs untouched, no reads or writes of ~/.config/agent2mind were needed."
+}
