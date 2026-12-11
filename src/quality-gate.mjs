@@ -231,7 +231,9 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
     const run = async (cwd, count) => {
       const { id, cmd, started } = currentRung;
       const env = { ...process.env, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? cargoDir,
-        CARGO_PROFILE_DEV_DEBUG: process.env.CARGO_PROFILE_DEV_DEBUG ?? 'line-tables-only' };
+        CARGO_PROFILE_DEV_DEBUG: process.env.CARGO_PROFILE_DEV_DEBUG ?? '0',
+        CARGO_PROFILE_TEST_DEBUG: process.env.CARGO_PROFILE_TEST_DEBUG ?? '0',
+        CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? '0' };
       const { stdout, stderr, exitCode = 0 } = await exec('bash', ['-lc', cmd],
         { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer, env });
       const output = [stdout, stderr].filter(Boolean).join('\n');
