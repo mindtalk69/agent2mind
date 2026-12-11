@@ -81,4 +81,21 @@ describe('background state scan coalescing', () => {
       fs.rmSync(secondRoot, { recursive: true, force: true });
     }
   });
+
+  it('continues refreshing when the trace path is unwritable', async () => {
+    const secondRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-scan-bad-trace-'));
+    const missingTrace = path.join(secondRoot, 'missing', 'scan-trace.log');
+    let second;
+    try {
+      second = await startServer(isolatedEnv(secondRoot, missingTrace));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await fetch(`${second.base}/api/state?refresh=1`, { headers });
+        assert.equal(response.status, 200);
+        await response.json();
+      }
+    } finally {
+      await second?.stop();
+      fs.rmSync(secondRoot, { recursive: true, force: true });
+    }
+  });
 });

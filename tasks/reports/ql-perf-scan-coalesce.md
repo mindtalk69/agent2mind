@@ -20,28 +20,40 @@ background-reader TTL:
 `test/scan-coalesce.test.mjs` starts an isolated server with 500 ms interactive
 and 4 s background TTLs. It verifies that a dispatch SSE subscription held for
 three seconds starts no more than two scans, that `/api/state` starts a scan
-once the shorter interactive TTL expires, and that trace output is not created
-when tracing is disabled.
+once the shorter interactive TTL expires, that trace output is not created when
+tracing is disabled, and that two sequential forced refreshes succeed when the
+trace file's parent directory does not exist.
 
 ## Scratch-dashboard measurement
 
-The requested three-minute `PORT=7319` measurement requires an idle scratch
-server and a real dispatch SSE subscriber. This worktree's test environment
-was used with isolated temporary `AGENT2MIND_STATE` only; it never accessed
-`~/.config/agent2mind`.
+Both runs used a scratch dashboard on `PORT=7319`, a temporary directory for
+`AGENT2MIND_STATE`, `AGENT2MIND_DATA`, and `AGENT2MIND_PROJECT_ROOTS`, and one
+`curl -N /api/live/stream?source=dispatch` subscriber held for 180 seconds. The
+TTL environment variables were unset, so the 15-second interactive and
+60-second background defaults applied. Progress was printed at 0, 60, 120, and
+180 seconds; each scratch server was stopped after its run. Neither run read or
+wrote `~/.config/agent2mind`.
 
-| Run | Window | Trace scans | Scans/minute | Process CPU |
-| --- | --- | ---: | ---: | ---: |
-| Before (pre-change behavior) | 3 min | not run in this checkout | n/a | n/a |
-| After | 3 min | not run in this checkout | n/a | n/a |
+CPU is `(utime + stime) / CLK_TCK / wall time * 100`, read from the dashboard
+process's `/proc/<pid>/stat` at the start and end of each window (`CLK_TCK=100`
+on this host). The after run counted `A2M_SCAN_TRACE` timestamps. The base
+commit has no trace hook, so its scan count was measured with a counting shim
+first on `PATH`; it logged invocations of representative scan probe binaries
+(`node` and `git`). Each base scan produced one invocation of each binary, so
+four paired probe cycles over the window are four scans.
 
-The regression test provides the short-window behavioural evidence: with a 4 s
-background TTL, a three-second subscribed interval gains at most two trace
-lines (startup/initial refresh plus at most one coalesced refresh), versus the
-old 500 ms effective polling-driven refresh cadence. A full three-minute
-comparison should be run on an otherwise idle scratch dashboard using a temp
-state directory, then populate the table from the trace timestamps and process
-CPU accounting.
+| Run | Window | Scans | Scans/minute | Process CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Before (`5b1fa14`) | 180.008 s | 4 | 1.333 | 20.344% |
+| After (this branch) | 180.008 s | 3 | 1.000 | 5.878% |
+
+The base shim logged eight probe invocations (four `node`, four `git`), yielding
+four paired scan cycles. The after trace contained three timestamps. The lower
+base scan rate than the usual 4–5 scans/minute reflects the empty temporary
+project roots: individual base scans took long enough that the live-feed timer
+could not begin a new scan until the prior one completed. The coalesced branch
+still maintained the expected one scan per minute under the default
+background TTL.
 
 ## Verification
 

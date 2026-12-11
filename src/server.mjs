@@ -173,9 +173,12 @@ let refreshInFlight = null;
 function refreshState({ updateClaudeMd = false } = {}) {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
-      if (process.env.A2M_SCAN_TRACE) fs.appendFileSync(process.env.A2M_SCAN_TRACE, new Date().toISOString() + '\n');
-      try { return await buildState(await scanAllAsync(), { updateClaudeMd }); }
-      finally { refreshInFlight = null; }
+      try {
+        if (process.env.A2M_SCAN_TRACE) {
+          try { fs.appendFileSync(process.env.A2M_SCAN_TRACE, new Date().toISOString() + '\n'); } catch {}
+        }
+        return await buildState(await scanAllAsync(), { updateClaudeMd });
+      } finally { refreshInFlight = null; }
     })();
     // Cached readers do not await this promise; keep the last good snapshot
     // on failure, and let a later request retry.
