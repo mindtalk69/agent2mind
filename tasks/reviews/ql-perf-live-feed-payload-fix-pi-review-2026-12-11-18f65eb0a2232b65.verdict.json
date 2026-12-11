@@ -1,0 +1,40 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-perf-live-feed-payload-fix",
+  "base": "353ed8e332d496b6b281680281b8dc4687a14bd1",
+  "head": "31275db965c2584df7aaaf09a67b4908a97691c3",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "tasks/reports/ql-perf-live-feed-payload.md",
+      "line": 7,
+      "summary": "The required raw-output report was not delivered in this fix.",
+      "details": "The exact base-to-head diff changes only src/live-state.mjs and test/live-feed-payload.test.mjs. The report remains unchanged, explicitly says it contains no raw command outputs, and leaves both raw-output sections as 'Not collected in this environment.' The current assignment includes the report and specifically requests raw output; a manual procedure is not execution evidence. Update the report with the actual verification commands, raw output and exit statuses, supporting every reported measurement with raw output. Keep unavailable performance measurements explicitly unverified and return any prohibited prerequisite to the orchestrator rather than accessing the operator's configuration. The reviewer's separate checks do not replace the implementation's required report."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 13,
+      "summary": "Use the injected clock in the regression test instead of retaining the real-time wait.",
+      "details": "The implementation correctly uses now().getTime(), but this test still uses the default wall clock and await wait(230). It does not protect the injected-clock behavior or the requirement that environment defaults are read at feed creation rather than module import. A sufficiently delayed early refresh can also cross the 200 ms threshold and invalidate the no-coordination assertion. Inject a mutable Date-returning clock, advance it across the exact boundary, and create feeds after changing the environment value. My independent no-sleep probe passed these cases, but that protection is not committed."
+    }
+  ],
+  "checks": [
+    "Reviewed exactly git diff 353ed8e332d496b6b281680281b8dc4687a14bd1 31275db965c2584df7aaaf09a67b4908a97691c3; checkout HEAD matched the requested head. Read surrounding feed collection, signatures, attempt-history merge, derived sections, tests and report. git diff --check for the same range exited 0 with no output.",
+    "node --check src/live-state.mjs: exit 0; raw output was empty.",
+    "node --test test/live-feed-payload.test.mjs test/live-state.test.mjs test/live-store.test.mjs: exit 0. Raw summary:\n1..33\n# tests 33\n# suites 0\n# pass 33\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 355.036328",
+    "Independent inline assertion probe after importing createLiveFeed: created separate feeds with environment defaults 200 and 500, injected one mutable clock, checked no refresh at 199 and refresh at the respective boundaries, then changed sourceNote and asserted the updated value plus omitted agents/review/counts/coordination. Exit 0. Raw output:\nPASS: environment default read per feed creation; injected clock refreshes at 200/500 ms boundaries without sleeping\nPASS: non-derived sourceNote change reaches task-only patch with unchanged sections omitted",
+    "Initial npm test used a temporary HOME/state/data/config and a bubblewrap tmpfs hiding /home/orca/.config. Exit 1. Raw summary:\n# tests 2671\n# suites 3\n# pass 2663\n# fail 8\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 74203.670621\nThis setup interfered with roster/config fixtures, so it was retried with repository data copied into temporary storage and XDG_CONFIG_HOME unset.",
+    "Retried npm test with temporary HOME/state, a temporary copy of repository data, XDG_CONFIG_HOME unset, and /home/orca/.config still hidden by tmpfs: exit 1. Raw summary:\n1..2639\n# tests 2671\n# suites 3\n# pass 2669\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 73345.955959\nFailures: test/provider-registry.test.mjs:225, 'adapter support is explicit, not guessed' (false !== true); test/provider-registry.test.mjs:523, 'legacy binding migration is pure, idempotent and preserves explicit pairs' (path escapes target home).",
+    "Baseline control: ran node --test test/provider-registry.test.mjs under the same retry isolation, overlaying only src/live-state.mjs with its exact base-commit contents inside the mount namespace. The other changed file is the payload test, which this command does not run; no checkout file was edited. Both provider-registry failures reproduced. Exit 1. Raw summary:\n# tests 35\n# suites 0\n# pass 33\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 8822.4151"
+  ],
+  "unverified": [
+    "A green full-suite run was not obtained. The remaining two failures reproduce with the base production source under the same isolation; they are not attributed to this diff.",
+    "No live dashboard/SSE or base-versus-head CPU, RSS, patch-count or payload-size measurement was performed. No operator configuration was read or written and no live service was contacted.",
+    "No complete baseline npm test run was performed; baseline comparison was limited to the remaining failing provider-registry test file."
+  ],
+  "notes": "Independent review following the pinned karpathy-guidelines skill: traced invariants before checking behavior, kept findings scoped, and made no implementation edits. The creation-time option, injected clock and non-derived task update behaved correctly in focused checks. The rejection is for the missing required report evidence, not a demonstrated defect in those changes. Full raw test logs remain in /tmp/a2m-pi-review-fC9a7q/{focused,full,full-retry,base-provider}.log for this session. Only the assigned verdict file is added to the repository; no branch switch, merge, rebase or push was performed."
+}

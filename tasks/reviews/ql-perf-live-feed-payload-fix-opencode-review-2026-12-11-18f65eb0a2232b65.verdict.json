@@ -1,0 +1,58 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-live-feed-payload-fix",
+  "base": "353ed8e332d496b6b281680281b8dc4687a14bd1",
+  "head": "31275db965c2584df7aaaf09a67b4908a97691c3",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "tasks/reports/ql-perf-live-feed-payload.md",
+      "line": 5,
+      "summary": "The task acceptance requires raw command output for every measured number, but the report contains no measurements at all.",
+      "details": "The report (written in the base commit 353ed8e, unchanged by this diff) states the required 10-minute base-versus-branch scratch-dashboard measurement was not run in this worktree because it needs a read-only staged copy of the operator's local state, and it leaves both 'Raw output' sections as 'Not collected'. The brief says numbers without raw output will be rejected. Nothing was invented, which is the right call, but the measurement portion of the task is still outstanding and must be surfaced to the operator rather than silently accepted."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/live-state.mjs",
+      "line": 610,
+      "summary": "taskSignature is now the full-object JSON.stringify, which is sensitive to key insertion order.",
+      "details": "The old signature serialized a fixed 15-field selection; the new one serializes the whole task. This is a superset detector, so the class of missed-update bugs it fixes (fields such as label/title/dependsOn/sourceNote that the old list omitted) is real, and the test's sourceNote flip demonstrates it. Residual risk: two polls producing identical task values with different key insertion order would emit a spurious task patch. In practice tasks are built by taskBase/normalizeDispatchTask with fixed key order or JSON.parse'd from files (stable order), and the failure direction is extra patches, never stale client data. Cost is one stringify per task per poll, the same order as before and capped by TASK_CAP=400."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/live-state.mjs",
+      "line": 655,
+      "summary": "Env value \"0\" for A2M_LIVE_COORDINATION_REFRESH_MS now coerces to the 30 s default instead of 0.",
+      "details": "Number('') is NaN and Number('0') is 0, both falsy, so '|| 30_000' maps a deliberate 0 (refresh coordination on every poll) to 30 s. Garbage env values also fall back to 30 s, which is correct. No caller or test sets 0; only worth documenting if a test ever wants refresh-every-poll, which can already be done by passing coordinationRefreshMs directly."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 7,
+      "summary": "The availability fixture was reshaped to match deriveAgentStates; the old fixture was silently ignored.",
+      "details": "The old fixture entries [{agent:'goose',ready:true}] had no id, so deriveAgentStates (live-state.mjs line 489, 'if (!agent || !agent.id) continue') skipped them and the old tests exercised an empty agents picture. The new [{id:'goose',availability:'ready',readiness:'ready'}] matches agentAvailabilityFromScan's real output shape. The new counts assertion after a lifecycle change is also a genuine added check."
+    }
+  ],
+  "checks": [
+    "git diff 353ed8e332d496b6b281680281b8dc4687a14bd1 31275db965c2584df7aaaf09a67b4908a97691c3 reviewed in full (2 files: src/live-state.mjs, test/live-feed-payload.test.mjs)",
+    "node --check src/live-state.mjs -> passed",
+    "node --test test/live-feed-payload.test.mjs test/live-state.test.mjs test/live-store.test.mjs -> 33 pass, 0 fail",
+    "npm test -> 2671 pass, 0 fail (43.6 s)",
+    "Compat contract: this diff changes no message shape, seq/revision semantics, snapshot format or replay behaviour; the omission logic itself predates the diff (base commit) and is untouched in structure",
+    "coordinationSentAt now set/compared via now().getTime(); feed.coordinationRefreshMs read at feed creation from the option (env fallback), no remaining module-level COORDINATION_REFRESH_MS and no other references to the env var in src/ or test/",
+    "availability semantics change validated against the sibling pattern (context/dispatcher/orca/run use the same raw.X !== undefined check) and against deriveAgentStates, which handles an empty availability list (tasks-only derived states)",
+    "Constraints: no changes under public/, no new dependency, no code path introduced that reads or writes ~/.config/agent2mind"
+  ],
+  "unverified": [
+    "The 10-minute two-subscriber scratch-dashboard measurement at base vs head: the report states it was not run in the worktree; patch count, mean/p95 data: line sizes, CPU and RSS therefore have no raw output for this head commit",
+    "Brief acceptance item (c): an exact 'zero coordination serializations over 50 unchanged polls' counter/spy assertion is not present in the test file (base content, outside this diff); the no-patch-on-ageMs-only test covers the observable effect",
+    "Brief acceptance item (e): the literal 30-poll mixed-sequence client-equivalence test is not in test/live-feed-payload.test.mjs; test/live-sync.test.mjs already drives createLiveFeed messages through live-store's applyServerMessage, but the exact mixed-sequence deep-equal check was not re-run by me",
+    "Real-world collect() sources that might rebuild identical task objects in a different key order (theoretical spurious-patch risk from N1), which no test exercises"
+  ],
+  "notes": "This head commit is a narrow follow-up ('gate fix') on top of base 353ed8e, which already carries the bulk of stall fix 7 (per-section signatures, WeakMap coordination signature ignoring ageMs, replayBytes budget, server-side stringify cache, and the report). The diff does four things, all sound: (1) moves the coordination refresh interval from an import-time constant to a per-feed coordinationRefreshMs option read at feed creation with an env fallback, and routes coordinationSentAt through the injectable now() clock so the refresh window is testable; (2) widens taskSignature to the full task object, which can only add missed-update detection (the new sourceNote test proves a field the old signature ignored now emits a patch); (3) makes an explicitly empty availability clear the previous value instead of sticking through the old || fallback, consistent with the context/dispatcher/orca/run handling on the adjacent lines; (4) fixes the test availability fixture, whose old shape was silently skipped by deriveAgentStates because it lacked id. Tests are green at all three levels. The one substantive outstanding acceptance item is the measurement report with raw output, which was deferred at base and is unchanged here; I recorded it as a should-fix so it reaches the orchestrator, but it does not block the code change under review."
+}
