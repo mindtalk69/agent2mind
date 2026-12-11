@@ -1,0 +1,57 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-gate-cargo-tmp-debuginfo",
+  "base": "6f38abeb26832fd008325d9adc62c8984d67aea4",
+  "head": "635f2070293caf653ebc4790348a42aa23b3956a",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 120,
+      "summary": "RUSTC_TMP_PATTERN is encoded from observed filenames and may not cover every rustc temp naming shape.",
+      "details": "The pattern requires a stem of [A-Za-z0-9_]+ with an optional 16-hex suffix before .tmp, plus a lowercase-alphanumeric suffix of at least 6 characters. It matches the shapes exercised in the tests (e.g. assessments-303f94a82f6027fe.tmpe3d5016, app.tmp64f14b6), but stems containing dots or shorter/unusual suffixes would be missed, so the sweep may under-clean. Strictness here is per the brief and errs on the safe side (never deletes a file it cannot recognise), so this is acceptable."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 234,
+      "summary": "CARGO_PROFILE_DEV_DEBUG=line-tables-only requires cargo >= 1.71; older cargo would reject the profile value.",
+      "details": "line-tables-only was added as a valid debug value in Rust 1.71 (2023-06). On a machine with an older toolchain, every gate build would fail while parsing the profile environment variable. The operator can override the variable, and current toolchains accept it, so this is a compatibility note rather than a defect."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 257,
+      "summary": "A concurrent gate sharing the same per-repo cargo target could have an active rustc tmp file deleted once it exceeds 1 h.",
+      "details": "The cargo target is keyed per repo, so two gates on the same repo share it. The 1 h age threshold makes deletion of a file a build is still writing very unlikely (the file would have to be open for over an hour), and the acceptance criteria explicitly specify the >1 h rule, so the behaviour is as specified."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 258,
+      "summary": "Warning text reads 'removed 1 stale rustc temp files' (plural for a count of one).",
+      "details": "Cosmetic; the test asserts the same string, so any change must update both."
+    }
+  ],
+  "checks": [
+    "node --check src/quality-gate.mjs -> passed",
+    "! grep -nE \"lstatSync|readdirSync\" src/quality-gate.mjs -> passed (sweep uses fs/promises lstat, readdir, rm; no new sync fs calls)",
+    "node --test test/quality-gate.test.mjs test/quality-gate-sweep.test.mjs test/quality-gate-lease.test.mjs test/quality-gate-failures.test.mjs -> 56/56 pass, repeated 5 times",
+    "npm test -> 2663/2663 pass on 4 of 5 runs; one earlier run reported a single failure that did not reproduce in 4 subsequent full runs and is not attributable to this diff",
+    "Reviewed diff scope: only src/quality-gate.mjs and test/quality-gate.test.mjs; existing dirSizeBytes, prune, CACHEDIR.TAG and tag behaviour untouched",
+    "Verified sweep removes only regular files (lstat, symlinks skipped) matching the pattern and older than 1 h (mtimeMs <= now - minAgeMs), recurses nested directories, and runs before verify inside the Cargo.toml branch that is skipped when the operator sets CARGO_TARGET_DIR",
+    "Verified CARGO_PROFILE_DEV_DEBUG defaults to line-tables-only via ?? so an operator-set value passes through, applied to every gate rung",
+    "Error handling: ENOENT on lstat/readdir/rm tolerated, other errors propagate to the call-site try/catch and become a warning, never a gate crash"
+  ],
+  "unverified": [
+    "Exact rustc temp-file naming shapes beyond those encoded in the tests (pattern derived from observed filenames; not checked against rustc source)",
+    "Sweep behaviour under real concurrent gates sharing one cargo target (reasoned, not exercised)",
+    "Gate behaviour on a toolchain older than Rust 1.71 with the new default profile variable"
+  ],
+  "notes": "The diff is surgical and matches the deliverable: a strict, age-gated, async-only sweep of stale rustc tmp files ahead of verify, plus a line-tables-only debug default that the environment can override. Tests cover pattern match/miss, the 1 h age boundary, nested recursion, a missing directory, the env default and override, and the warning emitted alongside the existing prune path. No sync fs calls were added and existing prune/size/tag behaviour is unchanged."
+}
