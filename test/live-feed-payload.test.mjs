@@ -2,33 +2,69 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLiveFeed } from '../src/live-state.mjs';
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const task = (state = 'queued', extra = {}) => ({ id: 't1', lifecycle: state, state, agent: 'goose', attemptId: 'a1', attempt: 1, ...extra });
 const availability = [{ id: 'goose', availability: 'ready', readiness: 'ready' }];
 
-test('coordination ignores ageMs until refresh and sends semantic changes immediately', async () => {
-  let coordination = { active: true, recent: [{ id: 'one', ageMs: 1 }] };
+test('coordination ignores time-derived fields until refresh and sends semantic changes immediately', async () => {
+  let t = Date.parse('2026-12-11T00:00:00.000Z');
+  let coordination = {
+    generatedAt: new Date(t).toISOString(),
+    projects: { x: { generatedAt: new Date(t).toISOString(), assessments: [{ id: 'one', evidenceAgeMs: 1 }] } },
+    assessments: [{ id: 'one', evidenceAgeMs: 1 }]
+  };
   const feed = createLiveFeed({
     collect: async () => ({ tasks: [task()], availability, coordination }),
     coordinationRefreshMs: 200,
-    pollMs: 60_000
+    pollMs: 60_000,
+    now: () => new Date(t)
   });
   const messages = [];
   feed.subscribe((message) => messages.push(message));
   await feed.ready();
   messages.length = 0;
-  coordination = { active: true, recent: [{ id: 'one', ageMs: 2 }] };
+  t += 199;
+  coordination = {
+    generatedAt: new Date(t).toISOString(),
+    projects: { x: { generatedAt: new Date(t).toISOString(), assessments: [{ id: 'one', evidenceAgeMs: 2 }] } },
+    assessments: [{ id: 'one', evidenceAgeMs: 2 }]
+  };
   await feed.refresh();
   assert.equal(messages.filter((m) => m.type === 'patch' && 'coordination' in m).length, 0);
-  await wait(230);
+  t += 1;
   await feed.refresh();
   let patch = messages.filter((m) => m.type === 'patch').pop();
   assert.ok(patch.coordination);
-  coordination = { active: false, recent: [{ id: 'one', ageMs: 3 }] };
+  coordination = { ...coordination, active: false };
   await feed.refresh();
   patch = messages.filter((m) => m.type === 'patch').pop();
   assert.equal(patch.coordination.active, false);
   feed.stop();
+});
+
+test('coordination refresh interval is read when the feed is created', async () => {
+  const previous = process.env.A2M_LIVE_COORDINATION_REFRESH_MS;
+  let t = Date.parse('2026-12-11T00:00:00.000Z');
+  let coordination = { generatedAt: new Date(t).toISOString() };
+  process.env.A2M_LIVE_COORDINATION_REFRESH_MS = '200';
+  try {
+    const feed = createLiveFeed({
+      collect: async () => ({ tasks: [task()], availability, coordination }),
+      pollMs: 60_000,
+      now: () => new Date(t)
+    });
+    const messages = [];
+    feed.subscribe((message) => messages.push(message));
+    await feed.ready();
+    messages.length = 0;
+    t += 200;
+    coordination = { generatedAt: new Date(t).toISOString() };
+    await feed.refresh();
+    assert.equal(messages.filter((m) => m.type === 'patch' && 'coordination' in m).length, 1);
+    feed.stop();
+  } finally {
+    if (previous === undefined) delete process.env.A2M_LIVE_COORDINATION_REFRESH_MS;
+    else process.env.A2M_LIVE_COORDINATION_REFRESH_MS = previous;
+  }
 });
 
 test('task-only patches omit unchanged sections and changed agents are included', async () => {
