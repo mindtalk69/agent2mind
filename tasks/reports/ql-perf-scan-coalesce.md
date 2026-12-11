@@ -32,33 +32,29 @@ unavailable external evidence rather than requiring network access.
 
 ## Scratch-dashboard measurement
 
-Both runs used a scratch dashboard on `PORT=7319`, a temporary directory for
-`AGENT2MIND_STATE`, `AGENT2MIND_DATA`, and `AGENT2MIND_PROJECT_ROOTS`, and one
-`curl -N /api/live/stream?source=dispatch` subscriber held for 180 seconds. The
-TTL environment variables were unset, so the 15-second interactive and
-60-second background defaults applied. Progress was printed at 0, 60, 120, and
-180 seconds; each scratch server was stopped after its run. Neither run read or
-wrote `~/.config/agent2mind`.
+The orchestrator performed this review measurement on 2026-12-11. Scratch
+copies were created with `git archive`: `5b1fa14` with only the identical
+`A2M_SCAN_TRACE` append, and fix2 head `4ae0a82`. The copies ran in parallel on
+ports 7319 and 7320 with empty temporary `AGENT2MIND_STATE`,
+`AGENT2MIND_DATA`, and `AGENT2MIND_PROJECT_ROOTS`; default TTLs; one
+`curl -N /api/live/stream?source=dispatch` subscriber each; and
+`A2M_ASSESSMENTS`, `A2M_FLEET_AUDIT`, and `A2M_GEO_REFRESH` off with
+`AGENT2MIND_COORDINATION=off`. Neither run read or wrote
+`~/.config/agent2mind`.
 
-CPU is `(utime + stime) / CLK_TCK / wall time * 100`, read from the dashboard
-process's `/proc/<pid>/stat` at the start and end of each window (`CLK_TCK=100`
-on this host). Both runs used empty temporary `AGENT2MIND_PROJECT_ROOTS`. The
-after run counted `A2M_SCAN_TRACE` timestamps. The before run used a
-measurement-only `/tmp` worktree at `5b1fa14` with the same trace append added
-in `refreshState()`; no other change was made, and the temporary worktree was
-removed after measurement.
+The measurement window was 180.02 seconds after a two-second warm-up; the one
+startup scan in each run is excluded. CPU is `(utime + stime) / CLK_TCK / wall
+time * 100`, read from each dashboard process's `/proc/<pid>/stat` at the start
+and end of its window (`CLK_TCK=100` on this host). The two runs ran in parallel
+on a shared host, so the CPU figures are comparable to each other but not
+absolute.
 
 | Run | Window | Scans | Scans/minute | Process CPU |
 | --- | ---: | ---: | ---: | ---: |
-| Before (`5b1fa14`) | 180.008 s | 4 | 1.333 | 20.344% |
-| After (this branch) | 180.008 s | 3 | 1.000 | 5.878% |
+| Before (`5b1fa14` + trace hook) | 180.02 s | 10 | 3.33 | 22.0 % |
+| After (fix2 head `4ae0a82`) | 180.02 s | 2 | 0.67 | 7.0 % |
 
-The before trace contained four timestamps and the after trace contained three.
-The lower before scan rate than the usual 4–5 scans/minute reflects the empty
-temporary project roots: individual scans took long enough that the live-feed
-timer could not begin a new scan until the prior one completed. The coalesced
-branch still maintained the expected one scan per minute under the default
-background TTL.
+Per minute, the base made 3, 3, and 4 scans, and the fix made 0, 1, and 1.
 
 ## Verification
 
