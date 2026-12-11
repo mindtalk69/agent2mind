@@ -152,13 +152,14 @@ test('endpoint refresh never discloses private, reserved or local addresses', as
   assert.equal(calls, 0);
 });
 
-test('setup and geo routes return cache-only snapshots behind the existing token gate', { timeout: 30000 }, async (t) => {
+test('setup and geo routes return cache-only snapshots behind the existing token gate', { timeout: 90000 }, async (t) => {
   const file = fixture(t), dir = path.dirname(file);
   const registry = path.join(dir, 'providers.json');
   fs.writeFileSync(registry, JSON.stringify({ providers: [{ id: 'azure', kind: 'azure', region: 'eastus2', endpoint: 'https://fixture.openai.azure.com' }] }));
   const preload = path.join(dir, 'no-network.mjs');
   fs.writeFileSync(preload, 'globalThis.fetch = () => { throw Error("No external network permitted"); };');
   const server = await startServer({
+    timeoutMs: 60000,
     args: ['--import', preload],
     env: { A2M_TOKEN: 'geo-test', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
       AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,

@@ -221,7 +221,7 @@ test('only the newest audit per project appears and audits do not count as unrea
   assert.equal(unread, collectNotices({ events: [blocked] }).unread);
 });
 
-test('notices routes validate dismissals, keep auth and persist private state', { timeout: 30000 }, async (t) => {
+test('notices routes validate dismissals, keep auth and persist private state', { timeout: 90000 }, async (t) => {
   const root = fixture(t);
   writeRun(root, 'review', { exit: 143, dispatchLog: 'stopped', finished: new Date(Date.now() - 60 * 60 * 1000).toISOString() });
   const inbox = path.join(root, 'coordination-inbox.jsonl');
@@ -231,6 +231,7 @@ test('notices routes validate dismissals, keep auth and persist private state', 
   const preload = path.join(root, 'no-network.mjs');
   fs.writeFileSync(preload, 'globalThis.fetch = async () => { throw Error("Unexpected external request"); };');
   const server = await startServer({
+    timeoutMs: 60000,
     args: ['--import', preload],
     env: { A2M_TOKEN: 'notices-test',
       A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',

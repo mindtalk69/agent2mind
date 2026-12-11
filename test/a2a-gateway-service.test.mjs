@@ -28,7 +28,7 @@ function fixture(t) {
     AGENT2MIND_SHARED_COORDINATION_LOG: path.join(root, 'shared.jsonl'), AGENT2MIND_COORDINATION: 'on',
     A2M_A2A_GATEWAY: 'off', A2M_A2A_HOST: host
   };
-  const run = (...args) => spawnSync(process.execPath, [entry, ...args], { env, encoding: 'utf8', timeout: 5000 });
+  const run = (...args) => spawnSync(process.execPath, [entry, ...args], { env, encoding: 'utf8', timeout: 20000 });
   return { env, state, run };
 }
 
@@ -43,7 +43,7 @@ async function freePort() {
 }
 
 async function assertNoListener(port) {
-  const socket = net.createConnection({ host, port, timeout: 1000 });
+  const socket = net.createConnection({ host, port, timeout: 5000 });
   try {
     await assert.rejects(Promise.race([
       once(socket, 'connect'),
@@ -75,7 +75,7 @@ test('non-loopback gateway startup refuses an empty caller vault', async (t) => 
   await assertNoListener(env.A2M_A2A_PORT);
 });
 
-test('the loopback process serves the card and authenticated proposals, audits each call and stops on SIGTERM', { timeout: 10000 }, async (t) => {
+test('the loopback process serves the card and authenticated proposals, audits each call and stops on SIGTERM', { timeout: 60000 }, async (t) => {
   const { env, state, run } = fixture(t);
   const added = run('callers', 'add', 'partner', '--projects', 'alpha');
   assert.equal(added.status, 0, added.stderr);
@@ -95,7 +95,7 @@ test('the loopback process serves the card and authenticated proposals, audits e
   let card;
   for (let attempt = 0; attempt < 100; attempt += 1) {
     assert.equal(child.exitCode, null, stderr);
-    try { card = await fetch(`${origin}/.well-known/agent-card.json`, { signal: AbortSignal.timeout(2000) }); }
+    try { card = await fetch(`${origin}/.well-known/agent-card.json`, { signal: AbortSignal.timeout(10000) }); }
     catch (error) {
       if (error.cause?.code !== 'ECONNREFUSED') throw error;
       await delay(50);

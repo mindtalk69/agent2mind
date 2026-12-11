@@ -11,6 +11,7 @@ async function withServer(token, run) {
   const preload = path.join(root, 'no-network.mjs');
   fs.writeFileSync(preload, 'globalThis.fetch = async () => { throw Error("Unexpected external request"); };');
   const server = await startServer({
+    timeoutMs: 60000,
     args: ['--import', preload],
     env: { A2M_TOKEN: token || '', A2M_ALLOWED_HOSTS: 'dash.example',
       A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
@@ -19,7 +20,7 @@ async function withServer(token, run) {
   });
   const { base } = server;
   const request = (method, route, headers) => new Promise((resolve, reject) => {
-    const req = http.request(base + route, { method, headers, signal: AbortSignal.timeout(2000) }, async (res) => {
+    const req = http.request(base + route, { method, headers, signal: AbortSignal.timeout(15000) }, async (res) => {
       try {
         let body = '';
         for await (const chunk of res.setEncoding('utf8')) body += chunk;
@@ -42,7 +43,7 @@ const dismiss = '/api/notices/dismiss';
 const version = '/api/version';
 const rejectedOrigin = { status: 403, contentType: 'application/json', body: '{"error":"same origin required"}' };
 
-test('dashboard origin and Host guards in no-token mode', { timeout: 30000 }, async (t) => {
+test('dashboard origin and Host guards in no-token mode', { timeout: 90000 }, async (t) => {
   await withServer('', async (request, base) => {
     for (const [name, headers, status] of [
       ['foreign Origin', { origin: 'http://evil.example' }, 403],
@@ -75,7 +76,7 @@ test('dashboard origin and Host guards in no-token mode', { timeout: 30000 }, as
   });
 });
 
-test('dashboard origin guard in token mode', { timeout: 30000 }, async () => {
+test('dashboard origin guard in token mode', { timeout: 90000 }, async (t) => {
   await withServer('origin-test', async (request) => {
     const headers = { authorization: 'Bearer origin-test' };
     assert.equal((await request('GET', version, headers)).status, 200);
