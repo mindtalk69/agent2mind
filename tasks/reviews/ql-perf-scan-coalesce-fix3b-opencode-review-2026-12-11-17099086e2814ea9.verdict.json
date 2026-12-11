@@ -1,0 +1,31 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-scan-coalesce-fix3b",
+  "base": "4ae0a823f78e8f87b1a5b6daf7e25f1d1ad7a243",
+  "head": "3b04a73430dbd9c1f4005c01ce324e4c35d5d54b",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-scan-coalesce.md",
+      "line": 45,
+      "summary": "The rewritten measurement section no longer records the 60-second progress-output cadence that the old text documented.",
+      "details": "The previous text stated progress was printed at 0, 60, 120, and 180 seconds; the rewritten method description covers warm-up, window, CPU formula and parallelism but drops that detail. The task constraint (progress output every 60 s) still governed the underlying runs, so this is a documentation granularity point, not a correctness issue."
+    }
+  ],
+  "checks": [
+    "git diff 4ae0a823f78e8f87b1a5b6daf7e25f1d1ad7a243 3b04a73430dbd9c1f4005c01ce324e4c35d5d54b -> only tasks/reports/ql-perf-scan-coalesce.md changed; no code change",
+    "acceptance grep (3.33, 22.0 present; no 20.344|n/a|shim) -> passed",
+    "table numbers match the brief: before 10 scans / 180.02 s = 3.33 scans/min at 22.0% CPU; after 2 scans / 180.02 s = 0.67 scans/min at 7.0% CPU",
+    "internal arithmetic: per-minute counts 3+3+4=10 and 0+1+1=2 match the table scan totals and rates",
+    "git log confirms 5b1fa14 (briefs: stall fix 5 scan coalesce...) and 4ae0a82 (fix2) exist and play the roles the report assigns them",
+    "node --test test/scan-coalesce.test.mjs -> 4 pass, 0 fail",
+    "node --check src/server.mjs -> passed"
+  ],
+  "unverified": [
+    "The measurement itself: the report attributes the 2026-12-11 parallel runs (ports 7319/7320, /proc/<pid>/stat CPU readings) to the orchestrator; the raw runs are not reproducible from the repository, so I verified internal consistency, not the raw numbers.",
+    "Full npm test suite not re-run; the diff is docs-only and the targeted scan-coalesce suite passes."
+  ],
+  "notes": "Docs-only diff replacing the scratch-dashboard measurement section and table with the orchestrator review measurement. The table matches the brief exactly (base 3.33 scans/min / 22.0% CPU; fix 0.67 scans/min / 7.0% CPU), all stale figures (20.344%, 5.878%) and the old before-run narrative were removed, and the new method text is internally consistent: 10 scans over 180.02 s yields 3.33/min with per-minute counts 3+3+4, and 2 scans yields 0.67/min with 0+1+1. The report honestly labels the parallel-run CPU figures as comparable-only, and the claimed commit roles (5b1fa14 base + identical trace append, 4ae0a82 fix2 head) check out against git history. No code was touched; the referenced regression suite passes."
+}

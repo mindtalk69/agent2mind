@@ -1,0 +1,42 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-scan-coalesce-fix2",
+  "base": "93020681f320cc28fb5e8d56adebffa1ee181275",
+  "head": "4ae0a823f78e8f87b1a5b6daf7e25f1d1ad7a243",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-scan-coalesce.md",
+      "line": 11,
+      "summary": "Change bullet 2 still says 'the registry refresh reuses a sufficiently fresh cached capability snapshot' while bullet 3 carves out the explicit route.",
+      "details": "Read together the bullets are accurate (background registryTick calls still reuse the cache; only the explicit POST route is fresh), but the phrase 'the registry refresh' in bullet 2 now reads as a contradiction of the next bullet. A wording tweak such as 'background registry refreshes' would remove the ambiguity."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 759,
+      "summary": "A fresh:true request joins any in-flight refreshState(), so a manual refresh can complete without adding a new trace line.",
+      "details": "refreshState() coalesces callers onto one in-flight scan, and the trace fires once per actual scanAllAsync() start, not per request. This matches the trace's documented meaning ('appends an ISO timestamp immediately before an actual scanAllAsync() starts') and the test's wording ('starts a fresh scan'), so it is not a defect — noted so future readers do not treat trace count as a request counter."
+    }
+  ],
+  "checks": [
+    "node --check src/server.mjs -> passed",
+    "node --test test/scan-coalesce.test.mjs -> 4 pass, 0 fail (new registry-refresh trace test included)",
+    "! grep -q -E 'n/a|shim' tasks/reports/ql-perf-scan-coalesce.md -> passed",
+    "npm test -> 2668 pass, 0 fail, 0 skipped",
+    "git diff 9302068..4ae0a82 inspected in full; working tree clean at head 4ae0a82",
+    "git cat-file -t 5b1fa14 -> commit exists and is an ancestor of base 9302068 (the pre-coalesce briefs commit), confirming the report's measurement base is the real pre-change code",
+    "Traced callers of safeRefreshCapabilities(): only the POST /api/capabilities/profiles/refresh route passes fresh:true; the three background registryTick call sites (server.mjs 778, 813, 1208, 1944) keep cached behavior",
+    "Reviewed REGISTRY.manual() (src/capability-registry.mjs 394-401): first manual call cannot hit cooldown on a fresh server, so the test's [200, 409] status assertion cannot flake into 429",
+    "Confirmed the trace append is synchronous before scanAllAsync() inside refreshState(), so the test's beforeRefresh + 1 assertion cannot race the warm /api/state request"
+  ],
+  "unverified": [
+    "The raw scratch-dashboard measurement artifacts (trace files, /proc stat samples from the two 180 s windows) are not in the repo and the /tmp measurement worktree was removed, so the report's scan counts and CPU percentages are taken from the report; internal consistency was checked (4 timestamps -> 1.333 scans/min, 3 -> 1.000) but the numbers themselves were not reproduced.",
+    "The report's claim that the measurement worktree added only the trace append at 5b1fa14 is taken from the report's prose; the worktree is gone so the exact uncommitted delta could not be inspected.",
+    "Registry refresh behavior with real network evidence sources (the test deliberately runs behind the no-network preload)."
+  ],
+  "notes": "All three deliverables of the task are present and coherent. The explicit POST /api/capabilities/profiles/refresh route now passes { fresh: true } so it bypasses the 60 s background cache while the background registryTick callers keep cached behavior; the new test proves this with an exact one-line trace delta on a warm cache at the default 60 s background TTL. The report's base row is now attributed to the trace hook measured on a pre-coalesce worktree, the shim prose is gone, and no 'n/a' remains. The only findings are two wording-level notes; no blocking or should-fix issues were found. Tests and the full verify command are green."
+}
