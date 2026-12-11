@@ -1,0 +1,50 @@
+{
+  "verdict": "reject",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-scan-coalesce-fix",
+  "base": "9478c2d8d5fc5a0b21103e3eb3ed207ce02e15e0",
+  "head": "93020681f320cc28fb5e8d56adebffa1ee181275",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "tasks/reports/ql-perf-scan-coalesce.md",
+      "line": 42,
+      "summary": "The Before row's scan count is misattributed: the node/git shim hits track the ~60 s codex rate-limit poll and TokenEconomizer ls-remote cache, not scans.",
+      "details": "The report claims \"Each base scan produced one invocation of each binary (node and git), so four paired probe cycles over the window are four scans\" (line 42-43, Before row = 4 scans / 1.333 per minute at line 47). Reproduction disproves the equivalence:\n\n1. With an empty AGENT2MIND_PROJECT_ROOTS (as the report describes), scanAllAsync spawns neither `node` nor `git`: I ran one full scanAllAsync at base 5b1fa14 in a temp worktree with a counting shim first on PATH, empty temp project roots, and the real agent PATH (8 ready agents) — the shim logged zero node and zero git child spawns for that scan. scanAllAsync spawns orca, the agent model probes (opencode/codebuddy/agy per cliModelsAsync), and one `git branch` per project; with no projects there is no git, and nothing in the scan path spawns node.\n\n2. I then ran the actual base (5b1fa14) dashboard for 130 s on a scratch port with an isolated temp state and one /api/live/stream?source=dispatch subscriber, with timestamped node/git shims. The hits were: `codex app-server --listen stdio://` (codexRateLimits, whose cache is 60 s in src/capacity.mjs) and `git ls-remote https://github.com/microsoft/TokenEconomizer.git` (a cached remote check), both firing on a ~60 second cadence — matching the report's four node + four git pairs over 180 s exactly — while scans themselves were invisible to the shim. The paired 60 s background jobs, not scans, explain the counted pairs.\n\nSo the Before row's 1.333 scans/min is not a scans-per-minute measurement; the real base scan rate (interactive 15 s TTL under pre-coalesce behavior, scans serialized by duration) is unknown from this shim. The report's prose also asserts the false equivalence as fact. Re-measure base with a counter that actually fires per scan (e.g. shim the per-scan agent model probes such as opencode/codebuddy/agy, or `orca --version`, or run base with a temporary scan-entry counter), and correct lines 39-56 accordingly."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-scan-coalesce.md",
+      "line": 48,
+      "summary": "The After row and both CPU figures rest on direct measurements and are credible; keep them when the base count is corrected.",
+      "details": "The After count (3 scans / 180.008 s = 1.000/min) comes from A2M_SCAN_TRACE timestamps that are written immediately before scanAllAsync starts (src/server.mjs line 178), which matches the 60 s background TTL exactly. Both CPU figures are read from /proc/<pid>/stat over the measured wall time — methodology is sound regardless of the shim issue. When fixing B1, only the base scans/min and the prose about the shim equivalence need to change."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 178,
+      "summary": "Trace write failures are swallowed silently; acceptable for a diagnostic, but the behavior is not stated anywhere.",
+      "details": "The inner `catch {}` makes trace appends best-effort, which is the right call: the report's Regression coverage section now depends on refreshes surviving an unwritable trace path, and a diagnostic file must never fail a refresh. Consider one short comment (\"best-effort: trace failure must not fail the refresh\") so the silent swallow reads as intentional."
+    }
+  ],
+  "checks": [
+    "node --check src/server.mjs -> passed",
+    "node --test test/scan-coalesce.test.mjs -> 3/3 passed",
+    "npm test -> 2667 tests, 2667 passed, 0 failed",
+    "grep 'n/a' tasks/reports/ql-perf-scan-coalesce.md -> no match",
+    "Regression test proven genuine: copied head test file into a temp worktree at base 9478c2d (pre-fix server); 'continues refreshing when the trace path is unwritable' fails there (1 of 3 failed) and passes at head",
+    "Fix reviewed in context: the trace append moved inside the outer try with an inner catch, and refreshInFlight is cleared in finally on every path; pre-fix, an appendFileSync throw before the try left refreshInFlight as a permanently rejected promise (wedge), which is what the new test exercises",
+    "One scanAllAsync at base 5b1fa14 (temp worktree, node/git PATH shim, empty project roots, real agent PATH, 8 ready agents) -> zero node and zero git child spawns per scan",
+    "130 s live base dashboard run (isolated temp state, scratch port, one dispatch SSE subscriber, timestamped shims) -> node hits are codex app-server rate-limit polls and git hits are TokenEconomizer ls-remote checks, both on ~60 s caches; no per-scan node/git signature exists",
+    "Constraint check: both scratch reproductions used isolated temp AGENT2MIND_* dirs; ~/.config/agent2mind was never read or written; no dependency added"
+  ],
+  "unverified": [
+    "The implementer's exact scratch-run environment for the 180 s runs (the reported Before scans/min could not be reproduced as a scan count; the After count and CPU figures were not re-run end to end by this review)",
+    "Whether the measured CPU percentages reproduce on repeated runs (single 3-minute window per side)",
+    "Behavior under a populated project-roots directory, where per-project git probes change the shim signature"
+  ],
+  "notes": "The code change under review is correct and minimal: moving the A2M_SCAN_TRACE append inside the try block fixes the real S1 wedge (pre-fix, an append failure before the try left refreshInFlight as a rejected promise forever, and both forced refreshes would fail), and the new test is a genuine regression test — it fails on base and passes on head. Full suite is green and the report has no n/a. The rejection is solely about the report's Before-row scan count: the claimed node+git-per-scan equivalence is disproved by reproduction (the shim hits are the ~60 s codex rate-limit poll and TokenEconomizer ls-remote checks, which coincidentally pair on the same cadence), so 1.333 scans/min is not a scans-per-minute figure. Fix the measurement or the methodology prose and this can be re-reviewed quickly; the code fix and test should stand as-is."
+}
