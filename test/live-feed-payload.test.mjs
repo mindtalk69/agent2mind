@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { coordinationSignature, createCoordinationWithClaudeMemo, createLiveFeed } from '../src/live-state.mjs';
+import '../public/live-store.js';
 
+const LS = globalThis.LIVE_STATE;
 const task = (state = 'queued', extra = {}) => ({ id: 't1', lifecycle: state, state, agent: 'goose', attemptId: 'a1', attempt: 1, ...extra });
 const availability = [{ id: 'goose', availability: 'ready', readiness: 'ready' }];
 
@@ -113,6 +115,60 @@ test('task-only patches omit unchanged sections and changed agents are included'
   await feed.refresh();
   patch = messages.filter((m) => m.type === 'patch').pop();
   assert.ok(patch.agents);
+  feed.stop();
+});
+
+test('omitted live-feed patch sections produce the same final client state as an authoritative snapshot', async () => {
+  let nowMs = Date.parse('2026-12-11T00:00:00.000Z');
+  let poll = 0;
+  const coordination = (event = 'one', age = 0) => ({
+    generatedAt: new Date(nowMs).toISOString(),
+    recent: [{ id: event, type: 'objective.submitted', at: new Date(nowMs).toISOString() }],
+    assessments: [{ id: event, evidenceAgeMs: age }]
+  });
+  const scriptedCollect = async () => {
+    poll += 1;
+    if (poll === 15) throw new Error('scripted source outage');
+    const phase = poll <= 5 ? poll : poll - 1;
+    const first = task(phase >= 2 ? 'running' : 'queued', { id: 't1', title: phase === 3 ? 'retitled' : 'original' });
+    const tasks = phase >= 4 ? [task('queued', { id: 't2', title: 'replacement' })] : [first];
+    const availability = [{ id: 'goose', availability: phase >= 6 ? 'busy' : 'ready', readiness: phase >= 6 ? 'busy' : 'ready' }];
+    const event = phase >= 7 ? 'two' : 'one';
+    return { tasks, availability, coordination: coordination(event, phase), context: { kind: 'scripted' } };
+  };
+  const feed = createLiveFeed({
+    collect: scriptedCollect,
+    pollMs: 60_000,
+    coordinationRefreshMs: 100,
+    now: () => new Date(nowMs)
+  });
+  const messages = [];
+  feed.subscribe((message) => messages.push(message));
+  const initial = await feed.ready();
+  const a = LS.createStore('live');
+  LS.applySnapshot(a, initial);
+  for (let i = 1; i < 30; i += 1) {
+    nowMs += 25;
+    await feed.refresh();
+  }
+  for (const message of messages) LS.applyServerMessage(a, message);
+  assert.equal(a.connection.state, 'connected');
+  const b = LS.createStore('live');
+  LS.applySnapshot(b, feed.snapshot());
+  const taskSet = (store) => Object.values(store.tasks)
+    .map(({ id, lifecycle, state, title }) => ({ id, lifecycle, state, title }))
+    .sort((left, right) => left.id.localeCompare(right.id));
+  const stableCoordination = (value) => coordinationSignature(value);
+  assert.deepEqual(taskSet(a), taskSet(b));
+  assert.deepEqual(Object.fromEntries(Object.entries(a.agentRecords).map(([id, record]) => [id, {
+    ...record, connection: a.connection.state, execution: record.lastKnownExecution, executionKnown: true
+  }])), b.agentRecords);
+  assert.deepEqual(a.meta.counts, b.meta.counts);
+  assert.deepEqual(a.meta.review, b.meta.review);
+  assert.equal(stableCoordination(a.coordination), stableCoordination(b.coordination));
+  assert.deepEqual(a.connection, b.connection);
+  // `events` and attempt history are client-local: replayed transitions append
+  // history, while an authoritative snapshot intentionally starts without it.
   feed.stop();
 });
 
