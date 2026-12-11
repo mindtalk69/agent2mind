@@ -24,7 +24,7 @@ import { listRuns, readRunLog, runtimeContext, worktreeBase } from './runs.mjs';
 import { orcaSnapshot, orcaWorkerRead } from './orca-monitor.mjs';
 import { readProcesses, createSessionTracker, dirHasProcess } from './agent-sessions.mjs';
 import {
-  createLiveFeed, normalizeDispatchSnapshot, normalizeSessionTask, normalizeOrcaSnapshot, agentAvailabilityFromScan
+  createCoordinationWithClaudeMemo, createLiveFeed, normalizeDispatchSnapshot, normalizeSessionTask, normalizeOrcaSnapshot, agentAvailabilityFromScan, serializeLiveMessage
 } from './live-state.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
@@ -380,8 +380,9 @@ function collectCoordinationLive() {
 
 // Claude Code sessions ride the coordination record, so they share its
 // snapshot/patch ordering and need no second stream.
+const memoCoordinationWithClaude = createCoordinationWithClaudeMemo();
 function collectCoordinationWithClaude() {
-  return { ...collectCoordinationLive(), claude: CLAUDE.summary() };
+  return memoCoordinationWithClaude(collectCoordinationLive(), CLAUDE.summary());
 }
 
 // Interactive sessions: one tracker for the process, sampled by the dispatch
@@ -666,7 +667,7 @@ const server = http.createServer(async (req, res) => {
         try {
           if (id != null) res.write('id: ' + id + '\n');
           res.write('event: ' + name + '\n');
-          res.write('data: ' + JSON.stringify(data) + '\n\n');
+          res.write('data: ' + serializeLiveMessage(data) + '\n\n');
         } catch { /* the close handler removes the subscription */ }
       };
       // Snapshot first: a client never applies a patch before it has a base.
