@@ -1,11 +1,10 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-const ROOT = path.resolve(import.meta.dirname, '..');
+import { startServer } from './helpers/server.mjs';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-roles-routes-'));
 const home = path.join(dir, 'agent-home');
 const registry = path.join(dir, 'providers.json');
@@ -56,31 +55,24 @@ fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [
   { id: 'legacy', label: 'Legacy', kind: 'custom-openai', endpoint: 'https://legacy.invalid/v1', auth: { mode: 'api-key' } }
 ] }));
 
-const listener = net.createServer();
-await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
-const port = listener.address().port;
-await new Promise((resolve) => listener.close(resolve));
-const base = `http://127.0.0.1:${port}`;
+let base;
 const headers = { authorization: 'Bearer rr-test-token', 'content-type': 'application/json' };
 
-let child = null;
+let server = null;
 before(async () => {
-  const { spawn } = await import('node:child_process');
-  child = spawn(process.execPath, ['src/server.mjs'], { cwd: ROOT, env: { ...process.env,
-    HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'rr-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
-    AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: home,
-    AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry,
-    AGENT2MIND_DISPATCH: path.join(dir, 'no-agent-dispatch'), CODEBUDDY_FLAGS: '',
-    JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '' }, stdio: 'ignore' });
-  for (let i = 0; i < 100; i++) {
-    try { await fetch(base, { signal: AbortSignal.timeout(1000) }); return; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
-  }
-  assert.fail('server did not start');
+  server = await startServer({
+    env: { A2M_TOKEN: 'rr-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
+      AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: home,
+      AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry,
+      AGENT2MIND_DISPATCH: path.join(dir, 'no-agent-dispatch'), CODEBUDDY_FLAGS: '',
+      JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '' },
+  });
+  base = server.base;
+  assert.ok(server.port > 0, 'server did not start');
 });
 after(async () => {
-  if (child) {
-    child.kill();
-    await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
+  if (server) {
+    await server.stop();
   }
   fs.rmSync(dir, { recursive: true, force: true });
 });

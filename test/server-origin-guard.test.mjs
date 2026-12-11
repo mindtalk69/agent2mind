@@ -1,33 +1,23 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
+import { startServer } from './helpers/server.mjs';
 
 async function withServer(token, run) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-origin-guard-'));
-  const listener = net.createServer();
-  await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
-  const { port } = listener.address();
-  await new Promise(resolve => listener.close(resolve));
-  const base = `http://127.0.0.1:${port}`;
   const preload = path.join(root, 'no-network.mjs');
   fs.writeFileSync(preload, 'globalThis.fetch = async () => { throw Error("Unexpected external request"); };');
-  const env = { ...process.env };
-  delete env.A2M_TOKEN;
-  if (token) env.A2M_TOKEN = token;
-  const child = spawn(process.execPath, ['--import', preload, 'src/server.mjs'], { cwd: new URL('..', import.meta.url), stdio: 'ignore', env: {
-    ...env, HOST: '127.0.0.1', PORT: String(port), A2M_ALLOWED_HOSTS: 'dash.example',
-    A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
-    AGENT2MIND_DATA: root, AGENT2MIND_STATE: root, AGENT2MIND_AGENT_HOME: root, AGENT2MIND_PROJECT_ROOTS: root,
-    AGENT2MIND_COORDINATION: 'off', OPENROUTER_API_KEY: ''
-  } });
-  const exit = once(child, 'exit');
+  const server = await startServer({
+    args: ['--import', preload],
+    env: { A2M_TOKEN: token || '', A2M_ALLOWED_HOSTS: 'dash.example',
+      A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
+      AGENT2MIND_DATA: root, AGENT2MIND_STATE: root, AGENT2MIND_AGENT_HOME: root, AGENT2MIND_PROJECT_ROOTS: root,
+      AGENT2MIND_COORDINATION: 'off', OPENROUTER_API_KEY: '' },
+  });
+  const { base } = server;
   const request = (method, route, headers) => new Promise((resolve, reject) => {
     const req = http.request(base + route, { method, headers, signal: AbortSignal.timeout(2000) }, async (res) => {
       try {
@@ -40,16 +30,10 @@ async function withServer(token, run) {
     req.end(method === 'POST' ? '{}' : undefined);
   });
   try {
-    let ready = false;
-    for (let i = 0; i < 100 && child.exitCode === null; i++) {
-      try { await request('GET', '/api/version'); ready = true; break; }
-      catch { await delay(50); }
-    }
-    assert.ok(ready, 'dashboard server started');
+    assert.ok(server.port > 0, 'dashboard server started');
     await run(request, base);
   } finally {
-    child.kill();
-    await exit;
+    await server.stop();
     fs.rmSync(root, { recursive: true, force: true });
   }
 }

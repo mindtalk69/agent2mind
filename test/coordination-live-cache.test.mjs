@@ -3,12 +3,10 @@
 // coordination logs on every request.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { startServer } from './helpers/server.mjs';
 
 import {
   coordinationSignature,
@@ -62,7 +60,7 @@ describe('coordinationSignature', () => {
 });
 
 describe('live coordination cache (server)', () => {
-  let root; let child; let base; let coord; let shared; let inbox;
+  let root; let server; let base; let coord; let shared; let inbox;
   const headers = { authorization: `Bearer ${TOKEN}` };
   const getCoordination = async () => {
     const response = await fetch(`${base}/api/coordination`, { headers });
@@ -84,19 +82,12 @@ describe('live coordination cache (server)', () => {
     fs.writeFileSync(shared, '');
     fs.writeFileSync(inbox, JSON.stringify(inboxEvent('i1', 'Worker failed on probe')) + '\n');
 
-    const listener = net.createServer();
-    await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
-    const { port } = listener.address();
-    await new Promise((resolve) => listener.close(resolve));
-    base = `http://127.0.0.1:${port}`;
     const preload = path.join(root, 'no-network.mjs');
     fs.writeFileSync(preload, 'globalThis.fetch = async () => { throw Error("Unexpected external request"); };');
-    child = spawn(process.execPath, ['--import', preload, 'src/server.mjs'], {
-      cwd: new URL('..', import.meta.url),
-      stdio: 'ignore',
+    server = await startServer({
+      args: ['--import', preload],
       env: {
-        ...process.env, HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: TOKEN,
-        A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
+        A2M_TOKEN: TOKEN, A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
         A2M_CAPABILITY_REGISTRY: 'off',
         AGENT2MIND_DATA: root, AGENT2MIND_STATE: root,
         AGENT2MIND_AGENT_HOME: root, AGENT2MIND_PROJECT_ROOTS: root,
@@ -106,18 +97,12 @@ describe('live coordination cache (server)', () => {
         OPENROUTER_API_KEY: '',
       },
     });
-    const exit = once(child, 'exit');
-    let ready = false;
-    for (let i = 0; i < 200 && child.exitCode === null; i++) {
-      try { await fetch(base, { signal: AbortSignal.timeout(500) }); ready = true; break; }
-      catch { await delay(50); }
-    }
-    assert.ok(ready, 'dashboard server started');
-    void exit;
+    base = server.base;
+    assert.ok(server.port > 0, 'dashboard server started');
   });
 
-  after(() => {
-    child?.kill();
+  after(async () => {
+    await server?.stop();
     try {
       for (const file of [coord, shared, inbox]) fs.chmodSync(file, 0o600);
     } catch {}
