@@ -1,0 +1,30 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-live-feed-payload-fix6",
+  "base": "8d0f9363f0ed9e7d2058ab2d166dd713c0a1bd20",
+  "head": "e8d3e0d3596aeed8580b304b86d7ad442ee2ae8e",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 169,
+      "summary": "The comment's justification is a slight simplification: at/since/detail can also be server-stamped via connection patches, not only client-stamped by applySnapshot.",
+      "details": "For the snapshot path the values are indeed stamped client-side (public/live-store.js:246-253). But on the replay path, connection patches carry `connection: { ...feed.connection }` with server-set at/since/detail from setConnection (src/live-state.mjs:708-713, sent at lines 829/854) and are merged in at public/live-store.js:546. The probe diff showed store a ending with detail 'state reconciled from a fresh snapshot' and an earlier timestamp while store b had 'authoritative snapshot'. The substantive conclusion still holds — connection metadata is timeline-local, not payload-semantic — so state-only comparison is correct; this only affects the wording of the comment."
+    }
+  ],
+  "checks": [
+    "node --test test/live-feed-payload.test.mjs test/live-store.test.mjs -> 27/27 pass",
+    "npm test -> 2676 pass, 0 fail",
+    "grep -q LIVE_STATE test/live-feed-payload.test.mjs -> present",
+    "Independent premise check: temporarily re-applied the previous assert.deepEqual(a.connection, b.connection); it fails only on at ('...375Z' vs '...725Z'), since, and detail ('state reconciled from a fresh snapshot' vs 'authoritative snapshot') while both paths agree on state 'connected' — reproduced the exact motivation, then restored the head version",
+    "Diff scope: touches only test/live-feed-payload.test.mjs (assertion + comment) and one report line in tasks/reports/ql-perf-live-feed-payload.md; matches the original Files allowlist, no production code changed, no new dependency, no live 7317/7417 contact (tests use a scripted collect)",
+    "Coverage check: state remains asserted at line 155 (post-replay connected) and is embedded in the agentRecords deepEqual at lines 163-165, so weakening line 171 does not lose state coverage"
+  ],
+  "unverified": [
+    "Dashboard/browser rendering of connection at/since/detail (not exercised by this diff and out of scope)",
+    "The orchestrator's claim that main fails identically was not taken on faith; the premise was re-derived locally instead, so no external measurement was repeated"
+  ],
+  "notes": "Fix 7 narrows fix 6's equivalence assertion from deepEqual on the whole connection object to state-only. I verified this is correct rather than a weakening that hides regressions: the full-object comparison fails in this test solely on at/since/detail, which diverge between the replay path (patch/connection messages over an earlier snapshot) and the authoritative snapshot path, while state is identical. State — the only field with payload-semantic meaning here — is still asserted directly and transitively through agentRecords. The comment gives the reason as required by the acceptance criteria, though it slightly overstates the 'client-stamped' story for the replay path (N1). All verification commands pass."
+}
