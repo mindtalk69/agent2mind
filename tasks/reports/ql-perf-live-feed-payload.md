@@ -68,3 +68,5 @@ base orca patches=113 mean_bytes=1236137 p95_bytes=1236151 total_MiB=133.2
 ## Automated regression evidence
 
 `test/live-feed-payload.test.mjs` covers the combined coordination/Claude memo identity condition, confirms the signature ignores only `generatedAt`, `ageMs`, and `*AgeMs` keys while preserving `storageMs`, and retains the clock-injected refresh-boundary coverage. The targeted live-feed, live-state, and live-store tests pass.
+
+For fix 4, the unchanged memo moved to `createCoordinationWithClaudeMemo` in `src/live-state.mjs`, so the identity regression test now exercises the production factory. No new measurement was run because behavior is unchanged.

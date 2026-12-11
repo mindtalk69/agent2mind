@@ -24,7 +24,7 @@ import { listRuns, readRunLog, runtimeContext, worktreeBase } from './runs.mjs';
 import { orcaSnapshot, orcaWorkerRead } from './orca-monitor.mjs';
 import { readProcesses, createSessionTracker, dirHasProcess } from './agent-sessions.mjs';
 import {
-  createLiveFeed, normalizeDispatchSnapshot, normalizeSessionTask, normalizeOrcaSnapshot, agentAvailabilityFromScan, serializeLiveMessage
+  createCoordinationWithClaudeMemo, createLiveFeed, normalizeDispatchSnapshot, normalizeSessionTask, normalizeOrcaSnapshot, agentAvailabilityFromScan, serializeLiveMessage
 } from './live-state.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
@@ -380,16 +380,9 @@ function collectCoordinationLive() {
 
 // Claude Code sessions ride the coordination record, so they share its
 // snapshot/patch ordering and need no second stream.
-const COORDINATION_WITH_CLAUDE_CACHE = { coordination: null, claudeSignature: '', value: null };
+const memoCoordinationWithClaude = createCoordinationWithClaudeMemo();
 function collectCoordinationWithClaude() {
-  const coordination = collectCoordinationLive();
-  const claude = CLAUDE.summary();
-  const claudeSignature = JSON.stringify(claude);
-  if (COORDINATION_WITH_CLAUDE_CACHE.value && COORDINATION_WITH_CLAUDE_CACHE.coordination === coordination && COORDINATION_WITH_CLAUDE_CACHE.claudeSignature === claudeSignature) return COORDINATION_WITH_CLAUDE_CACHE.value;
-  COORDINATION_WITH_CLAUDE_CACHE.coordination = coordination;
-  COORDINATION_WITH_CLAUDE_CACHE.claudeSignature = claudeSignature;
-  COORDINATION_WITH_CLAUDE_CACHE.value = { ...coordination, claude };
-  return COORDINATION_WITH_CLAUDE_CACHE.value;
+  return memoCoordinationWithClaude(collectCoordinationLive(), CLAUDE.summary());
 }
 
 // Interactive sessions: one tracker for the process, sampled by the dispatch

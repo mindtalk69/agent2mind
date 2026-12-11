@@ -65,6 +65,20 @@ export function coordinationSignature(value) {
   return signature;
 }
 
+export function createCoordinationWithClaudeMemo() {
+  let lastCoordination = null;
+  let lastClaudeSignature = '';
+  let lastValue = null;
+  return (coordination, claude) => {
+    const claudeSignature = JSON.stringify(claude);
+    if (lastValue && lastCoordination === coordination && lastClaudeSignature === claudeSignature) return lastValue;
+    lastCoordination = coordination;
+    lastClaudeSignature = claudeSignature;
+    lastValue = { ...coordination, claude };
+    return lastValue;
+  };
+}
+
 const str = (value, max = 400) => (value == null ? null : String(value).slice(0, max));
 const iso = (value, fallback = null) => {
   if (value == null || value === '') return fallback;

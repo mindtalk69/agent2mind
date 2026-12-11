@@ -1,26 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coordinationSignature, createLiveFeed } from '../src/live-state.mjs';
-
+import { coordinationSignature, createCoordinationWithClaudeMemo, createLiveFeed } from '../src/live-state.mjs';
 
 const task = (state = 'queued', extra = {}) => ({ id: 't1', lifecycle: state, state, agent: 'goose', attemptId: 'a1', attempt: 1, ...extra });
 const availability = [{ id: 'goose', availability: 'ready', readiness: 'ready' }];
 
 test('memoized coordination snapshots keep their identity for unchanged inputs', () => {
-  let cachedCoordination = null;
-  let cachedClaudeSignature = '';
-  let cachedValue = null;
-  const memoize = (coordination, claude) => {
-    const claudeSignature = JSON.stringify(claude);
-    if (cachedValue && cachedCoordination === coordination && cachedClaudeSignature === claudeSignature) return cachedValue;
-    cachedCoordination = coordination;
-    cachedClaudeSignature = claudeSignature;
-    cachedValue = { ...coordination, claude };
-    return cachedValue;
-  };
+  const memo = createCoordinationWithClaudeMemo();
   const coordination = { projects: {} };
-  const first = memoize(coordination, { sessions: [] });
-  assert.strictEqual(memoize(coordination, { sessions: [] }), first);
+  const first = memo(coordination, { sessions: [] });
+  assert.strictEqual(memo(coordination, { sessions: [] }), first);
+  assert.notStrictEqual(memo({ projects: {} }, { sessions: [] }), first);
+  const unchangedCoordination = { projects: {} };
+  const unchangedClaude = memo(unchangedCoordination, { sessions: [] });
+  assert.notStrictEqual(memo(unchangedCoordination, { sessions: [{ id: 'changed' }] }), unchangedClaude);
+});
+
+test('coordination signatures use the WeakMap cache for memoized snapshots', () => {
+  const memo = createCoordinationWithClaudeMemo();
+  const snapshot = memo({ projects: {} }, { sessions: [] });
+  assert.strictEqual(coordinationSignature(snapshot), coordinationSignature(snapshot));
 });
 
 test('coordination signature preserves non-age values ending in Ms', () => {
