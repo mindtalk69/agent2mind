@@ -66,6 +66,34 @@ describe('background state scan coalescing', () => {
     assert.ok(traceLines(trace).length > beforeInteractive, 'interactive state refresh starts a scan after its TTL');
   });
 
+  it('forces a fresh scan for an explicit registry refresh at the default background TTL', async () => {
+    const registryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-scan-registry-'));
+    const registryTrace = path.join(registryRoot, 'scan-trace.log');
+    let registryServer;
+    try {
+      const env = isolatedEnv(registryRoot, registryTrace);
+      registryServer = await startServer({
+        ...env,
+        env: {
+          ...env.env,
+          A2M_CAPABILITY_REGISTRY: 'on',
+          A2M_BACKGROUND_STATE_TTL_MS: '60000',
+        },
+      });
+      const warm = await fetch(`${registryServer.base}/api/state`, { headers });
+      assert.equal(warm.status, 200);
+      await warm.json();
+      const beforeRefresh = traceLines(registryTrace).length;
+      const refresh = await fetch(`${registryServer.base}/api/capabilities/profiles/refresh`, { method: 'POST', headers });
+      assert.ok([200, 409].includes(refresh.status), `unexpected registry refresh status ${refresh.status}`);
+      await refresh.json();
+      assert.equal(traceLines(registryTrace).length, beforeRefresh + 1, 'manual registry refresh starts a fresh scan despite a warm background cache');
+    } finally {
+      await registryServer?.stop();
+      fs.rmSync(registryRoot, { recursive: true, force: true });
+    }
+  });
+
   it('does not create a trace file when tracing is unset', async () => {
     const secondRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-scan-no-trace-'));
     const absentTrace = path.join(secondRoot, 'absent.log');

@@ -175,7 +175,7 @@ function refreshState({ updateClaudeMd = false } = {}) {
     refreshInFlight = (async () => {
       try {
         if (process.env.A2M_SCAN_TRACE) {
-          try { fs.appendFileSync(process.env.A2M_SCAN_TRACE, new Date().toISOString() + '\n'); } catch {}
+          try { fs.appendFileSync(process.env.A2M_SCAN_TRACE, new Date().toISOString() + '\n'); } catch {} // best-effort: a trace failure must not fail the refresh
         }
         return await buildState(await scanAllAsync(), { updateClaudeMd });
       } finally { refreshInFlight = null; }
@@ -317,9 +317,9 @@ function registryTick(caps) {
   return caps;
 }
 
-async function safeRefreshCapabilities() {
+async function safeRefreshCapabilities({ fresh = false } = {}) {
   try {
-    if (cache.value && Date.now() - cache.at < BACKGROUND_STATE_TTL_MS) return cache.value.capabilities || null;
+    if (!fresh && cache.value && Date.now() - cache.at < BACKGROUND_STATE_TTL_MS) return cache.value.capabilities || null;
     return (await refreshState()).capabilities || null;
   }
   catch (e) { console.error('capabilities refresh failed:', String((e && e.message) || e)); return null; }
@@ -756,7 +756,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/capabilities/profiles/refresh' && req.method === 'POST') {
       if (!REGISTRY) return json(res, 409, { ok: false, error: 'capability registry is off' });
-      const caps = await safeRefreshCapabilities();
+      const caps = await safeRefreshCapabilities({ fresh: true });
       if (!caps) return json(res, 500, { ok: false, error: 'capabilities could not be built' });
       const out = await REGISTRY.manual(caps);
       return json(res, out.ok ? 200 : out.error === 'cooldown' ? 429 : 409, out);
