@@ -130,12 +130,17 @@ function setEnv(t, name, value) {
 
 test('all rung commands share the per-repo Cargo target, which outlives the gate', async (t) => {
   setEnv(t, 'CARGO_TARGET_DIR', undefined);
+  setEnv(t, 'CARGO_PROFILE_DEV_DEBUG', undefined);
+  setEnv(t, 'CARGO_PROFILE_TEST_DEBUG', undefined);
+  setEnv(t, 'CARGO_INCREMENTAL', undefined);
   const f = fixture(t);
   const targetDir = path.join(f.dir, 'cargo');
   const result = await f.run({ cargoDir: targetDir, exec: (bin, args, options) => {
     if (bin === 'bash') {
       assert.equal(options.env.CARGO_TARGET_DIR, targetDir);
-      assert.equal(options.env.CARGO_PROFILE_DEV_DEBUG, 'line-tables-only');
+      assert.equal(options.env.CARGO_PROFILE_DEV_DEBUG, '0');
+      assert.equal(options.env.CARGO_PROFILE_TEST_DEBUG, '0');
+      assert.equal(options.env.CARGO_INCREMENTAL, '0');
       if (!fs.existsSync(path.join(targetDir, 'artifact'))) {
         fs.mkdirSync(targetDir, { recursive: true });
         fs.writeFileSync(path.join(targetDir, 'artifact'), 'built by verify');
@@ -156,12 +161,14 @@ test('the operator and inline commands can override the Cargo target', async (t)
   const targetDir = path.join(f.dir, 'operator-target');
   setEnv(t, 'CARGO_TARGET_DIR', targetDir);
   setEnv(t, 'CARGO_PROFILE_DEV_DEBUG', 'full');
+  setEnv(t, 'CARGO_INCREMENTAL', '1');
   const result = await f.run({ exec: undefined, config: qualityConfig(),
-    verify: `printf '%s\n' "$CARGO_TARGET_DIR"; CARGO_TARGET_DIR=inline bash -c 'printf "%s\n" "$CARGO_TARGET_DIR"'` });
+    verify: `printf '%s\n' "$CARGO_TARGET_DIR" "$CARGO_PROFILE_DEV_DEBUG" "$CARGO_INCREMENTAL"; CARGO_TARGET_DIR=inline bash -c 'printf "%s\n" "$CARGO_TARGET_DIR"'` });
 
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(result.rungs[0].tail, `${targetDir}\ninline`);
+  assert.equal(result.rungs[0].tail, `${targetDir}\nfull\n1\ninline`);
   assert.equal(process.env.CARGO_PROFILE_DEV_DEBUG, 'full');
+  assert.equal(process.env.CARGO_INCREMENTAL, '1');
   f.cleaned();
 });
 
