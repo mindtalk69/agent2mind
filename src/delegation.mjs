@@ -629,9 +629,17 @@ export function readAssignmentRecords(file = defaultAssignmentLog()) {
   }
   // A default-path write is mirrored to both logs; collapse the mirror copy.
   // Single-file reads keep every appended row, including intentional repeats.
-  const unique = targets.length > 1
-    ? rows.filter((row, index) => rows.findIndex((other) => JSON.stringify(other) === JSON.stringify(row)) === index)
-    : rows;
+  let unique = rows;
+  if (targets.length > 1) {
+    const seen = new Set();
+    unique = [];
+    for (const row of rows) {
+      const key = JSON.stringify(row);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(row);
+    }
+  }
   // The banner wants the latest decision; a stable sort keeps equal timestamps
   // in append order.
   return unique.sort((a, b) => String((a && a.at) || '').localeCompare(String((b && b.at) || '')));
