@@ -115,6 +115,8 @@ if (!TOKEN && !LOOPBACK_HOSTS.has(HOST)) {
   process.exit(2);
 }
 const PUBLIC = path.join(ROOT, 'public');
+const STATE_TTL_MS = Number(process.env.A2M_STATE_TTL_MS) || 15000;
+const BACKGROUND_STATE_TTL_MS = Number(process.env.A2M_BACKGROUND_STATE_TTL_MS) || 60000;
 let cache = { at: 0, value: null };
 // Lane-health audit snapshot for the Projects tab; runFleetAudit reads the
 // provider-credit cache, so serving this never triggers a credit refresh.
@@ -171,8 +173,12 @@ let refreshInFlight = null;
 function refreshState({ updateClaudeMd = false } = {}) {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
-      try { return await buildState(await scanAllAsync(), { updateClaudeMd }); }
-      finally { refreshInFlight = null; }
+      try {
+        if (process.env.A2M_SCAN_TRACE) {
+          try { fs.appendFileSync(process.env.A2M_SCAN_TRACE, new Date().toISOString() + '\n'); } catch {} // best-effort: a trace failure must not fail the refresh
+        }
+        return await buildState(await scanAllAsync(), { updateClaudeMd });
+      } finally { refreshInFlight = null; }
     })();
     // Cached readers do not await this promise; keep the last good snapshot
     // on failure, and let a later request retry.
@@ -180,9 +186,9 @@ function refreshState({ updateClaudeMd = false } = {}) {
   }
   return refreshInFlight;
 }
-async function state({ refresh = false, updateClaudeMd = false } = {}) {
+async function state({ refresh = false, updateClaudeMd = false, maxAgeMs = STATE_TTL_MS } = {}) {
   codexRateLimits().catch(() => {});
-  if (refresh || updateClaudeMd || !cache.value || Date.now() - cache.at >= 15000) {
+  if (refresh || updateClaudeMd || !cache.value || Date.now() - cache.at >= maxAgeMs) {
     const pending = refreshState({ updateClaudeMd });
     return refresh || updateClaudeMd ? pending : cache.value || pending;
   }
@@ -311,8 +317,11 @@ function registryTick(caps) {
   return caps;
 }
 
-async function safeRefreshCapabilities() {
-  try { return (await refreshState()).capabilities || null; }
+async function safeRefreshCapabilities({ fresh = false } = {}) {
+  try {
+    if (!fresh && cache.value && Date.now() - cache.at < BACKGROUND_STATE_TTL_MS) return cache.value.capabilities || null;
+    return (await refreshState()).capabilities || null;
+  }
   catch (e) { console.error('capabilities refresh failed:', String((e && e.message) || e)); return null; }
 }
 
@@ -379,7 +388,7 @@ function collectCoordinationWithClaude() {
 // feed's 1s poll, so CPU rates are measured between real polls.
 const SESSIONS = createSessionTracker();
 async function collectDispatchLive() {
-  const scan = (await state()).scan;
+  const scan = (await state({ maxAgeMs: BACKGROUND_STATE_TTL_MS })).scan;
   const raw = listRuns(scan.projects);
   const agentIds = new Set(['claude', ...(scan.agents || []).map((a) => a.bin || a.id).filter(Boolean)]);
   const procs = readProcesses({ agentIds });
@@ -747,7 +756,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/capabilities/profiles/refresh' && req.method === 'POST') {
       if (!REGISTRY) return json(res, 409, { ok: false, error: 'capability registry is off' });
-      const caps = await safeRefreshCapabilities();
+      const caps = await safeRefreshCapabilities({ fresh: true });
       if (!caps) return json(res, 500, { ok: false, error: 'capabilities could not be built' });
       const out = await REGISTRY.manual(caps);
       return json(res, out.ok ? 200 : out.error === 'cooldown' ? 429 : 409, out);
