@@ -166,7 +166,9 @@ test('omitted live-feed patch sections produce the same final client state as an
   assert.deepEqual(a.meta.counts, b.meta.counts);
   assert.deepEqual(a.meta.review, b.meta.review);
   assert.equal(stableCoordination(a.coordination), stableCoordination(b.coordination));
-  assert.deepEqual(a.connection, b.connection);
+  // `at`, `since`, and `detail` are stamped by the client when it applies a
+  // snapshot, so connection metadata is client-local.
+  assert.equal(a.connection.state, b.connection.state);
   // `events` and attempt history are client-local: replayed transitions append
   // history, while an authoritative snapshot intentionally starts without it.
   feed.stop();
