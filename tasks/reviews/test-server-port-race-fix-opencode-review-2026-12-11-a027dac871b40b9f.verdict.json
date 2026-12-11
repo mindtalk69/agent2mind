@@ -1,0 +1,20 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "test-server-port-race-fix",
+  "base": "7f4def9257e5c4957c34b86e81ab1b966ee71b38",
+  "head": "c12187e3455c657ffaff5a91988cac7f19bc1088",
+  "findings": [],
+  "checks": [
+    "git diff 7f4def9..c12187e inspected -> exactly one added line in test/geo.test.mjs; no other change",
+    "git show 7f4def9:test/geo.test.mjs -> confirms the unauthenticated /api/geo -> 401 assertion was absent on the parent branch (dropped by agent/omp/test-server-port-race) and this head restores it",
+    "src/server.mjs request handler read (lines 545-558) -> with TOKEN set (test env A2M_TOKEN=geo-test), an unauthorized request writes 401, so the restored assertion matches real server behavior",
+    "grep -q \"fetch(base + '/api/geo')).status, 401\" test/geo.test.mjs -> matched",
+    "node --test test/geo.test.mjs -> passed, 0 failures",
+    "npm test x5 consecutive runs -> all passed (run 1-5 OK)"
+  ],
+  "unverified": [
+    "No runtime reproduction of the original port-race bug itself; out of scope for this one-line fix, and the parent branch's fix was reviewed separately"
+  ],
+  "notes": "Independent review B1 of the one-line restoration on top of agent/omp/test-server-port-race. The diff adds assert.equal((await fetch(base + '/api/geo')).status, 401); immediately after the server-start assertion and before the authenticated request, restoring the dropped unauthenticated-token-gate coverage without touching anything else. Scope matches the brief exactly (Files: test/geo.test.mjs, no other change). The assertion is order-independent of the port-race concern: it targets the already-resolved base URL and exercises the auth gate before the first authorized fetch. Full suite is green five runs in a row as the acceptance criteria require. Accept."
+}

@@ -1,0 +1,49 @@
+{
+  "verdict": "reject",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "test-server-port-race",
+  "base": "48b84c8aef4ba26c9d42a11b917800c6fbacf115",
+  "head": "7f4def9257e5c4957c34b86e81ab1b966ee71b38",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "test/geo.test.mjs",
+      "line": 169,
+      "summary": "The unauthenticated /api/geo -> 401 assertion was dropped, so assertions are not unchanged.",
+      "details": "The base test asserted `assert.equal((await fetch(base + '/api/geo')).status, 401);` right after the readiness probe; the head version replaced the readiness block with `assert.ok(server.port > 0, ...)` and no longer contains any 401 assertion (verified by grep on the head file).\n\nThis is not readiness plumbing like the removed fetch-probe loops: it is a behavior assertion on the token gate of /api/geo, and it is the exact assertion whose intermittent 400 !== 401 failure motivated this task. The acceptance criterion says 'assertions unchanged'. No other test covers the /api/geo auth gate (grep for 'api/geo' across test/*.test.mjs finds only geo.test.mjs), so the route's token-gate behavior is now untested.\n\nFix: restore `assert.equal((await fetch(base + '/api/geo')).status, 401);` (unauthenticated fetch, no headers) before the authorized GET in the try block."
+    },
+    {
+      "id": "S1",
+      "severity": "note",
+      "file": "test/startup-responsive.test.mjs",
+      "line": 344,
+      "summary": "waitForRefreshFailure now matches merged stdout+stderr instead of stderr only.",
+      "details": "The old helper captured child.stderr only; startServer's output() concatenates both streams. 'state refresh failed:' is emitted via console.error (stderr), so the barrier condition remains correct - matching both streams is a harmless superset. No action required; recorded so the loosened channel is a known, checked change."
+    },
+    {
+      "id": "S2",
+      "severity": "note",
+      "file": "test/server-origin-guard.test.mjs",
+      "line": 15,
+      "summary": "Deleting A2M_TOKEN from env became A2M_TOKEN: token || '' - equivalent.",
+      "details": "src/server.mjs line 70 reads `const TOKEN = process.env.A2M_TOKEN || ''`, so an empty-string value behaves identically to an absent variable (no-token loopback mode). Verified equivalent; no action required."
+    }
+  ],
+  "checks": [
+    "node --check src/server.mjs test/helpers/server.mjs -> passed",
+    "! grep -nE \"PORT: ?String\\(port\\)\" test/*.test.mjs -> no matches; all 11 files go through startServer with PORT forced to 0 in test/helpers/server.mjs",
+    "node --test on the 11 converted files -> 158 pass, 0 fail",
+    "npm test 5 consecutive runs -> all 5 pass (suite green under repeated load)",
+    "git diff review of all 13 files: readiness fetch-probe loops replaced by the helper's port-line wait; env vars, routes and remaining assertions compared against base",
+    "Fixed-PORT startup line: ran src/server.mjs with PORT=7317; prints 'agent2mind  http://127.0.0.1:7317  (loopback only, no token)' - identical to base wording, and server.address().port equals PORT for a fixed bind",
+    "Helper failure path: startServer with HOST=0.0.0.0 and no token rejects with 'server exited before it reported a port' plus the server's own 'refusing to bind' output; timeout path kills the child before failing",
+    "grep confirmed no other test asserts the /api/geo 401 gate, so B1 is a real coverage gap, not a duplication"
+  ],
+  "unverified": [
+    "Behavior of server.stop() (SIGTERM) on platforms other than Linux",
+    "Suite stability beyond the required 5 consecutive green runs (e.g. higher parallelism on a more loaded machine)",
+    "No product-code behavior change beyond the startup line was separately exercised: src/server.mjs changes are the single console.log line, verified by the fixed-port run and the green suite"
+  ],
+  "notes": "The core design is sound and well executed: one shared startServer() helper waits for the server's own startup line (which now prints server.address().port), removing the listen(0)-then-close free-port race, and startup failure surfaces the server's real output (verified directly). The conversion across the 11 files is consistent and the env plumbing is faithful to the base. The single blocker is the silently dropped 401 assertion in test/geo.test.mjs - the exact assertion at the heart of the original 400 !== 401 failure - which violates the 'assertions unchanged' criterion and removes the only coverage of the /api/geo token gate. Restore that one line and the change is acceptable."
+}
