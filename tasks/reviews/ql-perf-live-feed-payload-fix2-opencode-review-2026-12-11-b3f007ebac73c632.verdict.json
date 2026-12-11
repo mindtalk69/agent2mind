@@ -1,0 +1,60 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-live-feed-payload-fix2",
+  "base": "31275db965c2584df7aaaf09a67b4908a97691c3",
+  "head": "6b3a99e5f5e8fac6efa01a22c3d8892a6b5251d9",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "tasks/reports/ql-perf-live-feed-payload.md",
+      "line": 13,
+      "summary": "The report's two measured rows do not measure the fix under review, so the live reduction is documented only as 'required later', not delivered.",
+      "details": "The base row is tree bc4d2a8, not the reviewed base 31275db; the head row is `git archive HEAD` taken while the fix2 source change was still uncommitted, so by construction it excludes the one-line fix the report is supposed to measure. The report's own numbers show this (head orca still 112 patches at ~1.23 MB, base orca 111 at ~1.23 MB — no reduction), and the Method section discloses it honestly ('a post-commit archive capture is required to measure its live reduction accurately'), so nothing was invented — the implementer followed the brief, which itself prescribed `git archive HEAD` for the fix tree and bc4d2a8 for the base. The code change is independently verified (see checks), but the acceptance intent behind 'run the provided 10-min base vs head measurement' is only half met: the report still contains no raw RESULT lines that demonstrate the fix's effect. The orchestrator should either run the post-commit capture the report calls for or accept my independent capture below as that evidence."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/live-state.mjs",
+      "line": 62,
+      "summary": "The /(?:ageMs|AgeMs)$/ exclusion is broader than the fields that change every re-derive.",
+      "details": "Any key whose name merely ends in 'ageMs' is dropped from the signature, so a future semantic field such as `storageMs` (suffix 'ageMs') would be silently ignored and its changes would wait for the 30 s refresh. Verified against today's real payload this is currently safe: deriving coordination twice 45 s apart on a read-only journal copy produced exactly 73 differing leaf paths — top-level `generatedAt` plus `handoffs[*].ageMs`, `assessments[*].evidenceAgeMs` and `assessments[*].evidence[*].ageMs` — and zero uncovered paths. If a semantic *Ms field ever appears in the coordination payload, it must not match this suffix pattern or the pattern needs tightening."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/live-state.mjs",
+      "line": 62,
+      "summary": "The fix reduces coordination frequency, not the size of a coordination send; the brief's 'orca mean below 100 KB' expectation cannot be met this way.",
+      "details": "Each send that does go out still carries the full coordination payload (~1.2 MB serialized on this journal), because the 30 s refresh intentionally ships complete coordination. My capture confirms the design effect: head orca patches dropped 113 -> 18 in 10 minutes (one per refresh window) and total streamed orca bytes dropped 131.9 -> 21.0 MiB, while head orca mean patch size stayed ~1.22 MB. Shrinkage of the payload itself (1000-event tail, large assessment evidence blobs) is a separate, out-of-scope optimization."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/live-state.mjs",
+      "line": 60,
+      "summary": "The coordinationSignatures WeakMap memo almost never hits in the live server path.",
+      "details": "collectCoordinationWithClaude (src/server.mjs) spreads the cached coordination snapshot into a fresh outer object on every poll, so the per-identity cache in coordinationSignature misses and the whole coordination tree is re-stringified each poll. That cost is identical before and after this diff (the base also ran a full stringify per poll), and the signature comparison itself is what got cheaper to trigger correctly; recording so nobody mistakes the WeakMap for a live hot-path saving."
+    }
+  ],
+  "checks": [
+    "git diff 31275db965c2584df7aaaf09a67b4908a97691c3 6b3a99e5f5e8fac6efa01a22c3d8892a6b5251d9 reviewed in full (3 files: src/live-state.mjs, test/live-feed-payload.test.mjs, tasks/reports/ql-perf-live-feed-payload.md); surrounding context read: coordinationSignature usage in collectOnce, refresh gating, server-side collectCoordinationLive/WithClaude, deriveCoordination/handoffFrom/derivePlan/deriveAssessments field origins",
+    "node --check src/live-state.mjs -> passed",
+    "node --test test/live-feed-payload.test.mjs test/live-state.test.mjs test/live-store.test.mjs -> 34 pass, 0 fail",
+    "npm test -> 2672 pass, 0 fail (43.3 s)",
+    "grep 'RESULT window=' tasks/reports/ql-perf-live-feed-payload.md -> present; no 'Not collected' remains",
+    "Real-journal signature probe: read-only copies of ~/.config/agent2mind/coordination.jsonl (148 MB) and data/coordination.jsonl under /tmp; the original was never written; readCoordination(1000 events) -> deriveCoordination at two clocks 45 s apart: raw JSON differs (stall reproduced), OLD signature (strips only exact 'ageMs', the reviewed base's behavior) differs -> coordination would resend every patch, NEW signature equal -> quiet until refresh; differing leaf paths enumerated: 73 total, every one generatedAt or *ageMs/*AgeMs, uncovered paths: none",
+    "Independent 10-minute base-vs-head capture on the exact reviewed SHAs (git archive 31275db on 127.0.0.1:7319, git archive 6b3a99e on 127.0.0.1:7320, concurrent, two SSE subscribers each, read-only journal copies under /tmp/opencode/a2m-rev, A2M_TOKEN unset, A2M_ASSESSMENTS/A2M_FLEET_AUDIT/A2M_GEO_REFRESH/A2M_CAPABILITY_REGISTRY off, ~/.config/agent2mind never written, 7317/7417 never contacted): base-orca patches=113, 113 with coordination, mean 1,224,186, total 131.9 MiB; head-orca patches=18, 18 with coordination (refresh cadence ~30 s), mean 1,224,185, total 21.0 MiB; base-dispatch patches=151 (114 coordination) mean 925,361 total 133.3 MiB; head-dispatch patches=59 (19 coordination) mean 396,920 total 22.3 MiB; per-minute progress lines captured; all scratch processes killed after capture",
+    "Report authenticity cross-check: the report's base row (bc4d2a8: orca 111 patches ~1.23 MB each) is consistent with bc4d2a8's actual code (whole-object JSON.stringify signature -> coordination on every patch), and its head row (112 orca patches ~1.23 MB) is consistent with the 31275db tree (strips only exact 'ageMs' -> still stalling), matching the report's disclosed explanation",
+    "Brief conformance: fix2 implements the brief's change 1 (ignore generatedAt and /ageMs$|AgeMs$/ at any depth, keep the 30 s refresh), pi's S1 (injected mutable clock advanced exactly across the boundary; env set before feed creation test) and pi's/opencode's S1+B1 (report rewritten with raw RESULT lines and per-minute progress, no invented data)",
+    "No changes to public/, no new dependency, no replay/seq/revision/message-shape changes; the diff touches one replacer line, one test file and the report"
+  ],
+  "unverified": [
+    "The report's own base/head rows could not be reproduced verbatim: I did not re-run the brief's exact script for the bc4d2a8/31275db archive pair, and my conditions differ (concurrent servers, extra subsystems disabled, different live task activity), so my numbers corroborate the mechanism rather than matching the report's figures digit for digit",
+    "CPU and RSS comparisons across runs are environment-dependent (report: 20%/10% CPU; my capture: 0.4%/0.4% on both servers with idle task activity); treat all CPU/RSS rows in the report as indicative, not as the fix's proven effect",
+    "Only coordination.jsonl and the shared mirror were copied into my scratch state (the coordination derive reads only those); the report copied every *.jsonl, so my scratch servers saw a narrower journal family than the report's run",
+    "Threshold-boolean fields (handoff active/stale, jev active) were not observed flipping in my 45 s probe window; they change only at staleness crossings and remain intentionally signature-visible, which is correct but untested here"
+  ],
+  "notes": "The one-line source change is correct and closes the real stall: the reviewed base stripped only keys named exactly 'ageMs', so `generatedAt` (top level and per project) and `evidenceAgeMs` re-derived every poll and forced a full ~1.2 MB coordination send into essentially every patch — confirmed both by a real-journal signature probe (old signature differs between two clock re-derives, new signature is equal, and the 73 differing leaf paths are exactly the excluded fields) and by an independent 10-minute base-vs-head capture on the reviewed SHAs (orca coordination sends 113 -> 18, orca stream 131.9 -> 21.0 MiB, dispatch stream 133.3 -> 22.3 MiB). The tests inject a mutable clock, advance exactly across the refresh boundary, cover nested `projects.x.generatedAt` and `assessments[].evidenceAgeMs`, and prove the env value is read at feed creation; npm test is green at 2672 tests. The report is the weak half of the deliverable: its measured rows are bc4d2a8 vs an archive of HEAD that excluded the then-uncommitted fix, so its own raw output shows no improvement — but the implementer followed the brief's script, disclosed the contradiction plainly instead of inventing favorable numbers, and pointed at the automated test as the interim proof. I recorded that gap as should-fix S1 together with the independent capture the orchestrator can use to close it. No blocking defect found in the code under review."
+}
