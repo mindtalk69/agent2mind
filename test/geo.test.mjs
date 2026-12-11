@@ -167,6 +167,7 @@ test('setup and geo routes return cache-only snapshots behind the existing token
   try {
     const { base } = server;
     assert.ok(server.port > 0, 'server started');
+    assert.equal((await fetch(base + '/api/geo')).status, 401);
     const headers = { authorization: 'Bearer geo-test' };
     const response = await fetch(base + '/api/geo', { headers });
     assert.equal(response.status, 200);
