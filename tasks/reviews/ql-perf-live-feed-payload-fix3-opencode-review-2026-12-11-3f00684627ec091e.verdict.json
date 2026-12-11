@@ -1,0 +1,58 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-live-feed-payload-fix3",
+  "base": "6b3a99e5f5e8fac6efa01a22c3d8892a6b5251d9",
+  "head": "8732c2e52252e5f3aacb92ab1124f36f9b670f16",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 9,
+      "summary": "The memo-identity test reimplements the memo logic inline instead of exercising collectCoordinationWithClaude in src/server.mjs.",
+      "details": "The test defines its own `memoize` copy of the production cache (identical condition today) and asserts on that copy, so src/server.mjs:383-393 has no direct test coverage. If the production cache and the test copy drift, the test still passes while the real feed loses the WeakMap/reference-identity hit. The mechanism is small and the committed-head measurement is the primary proof, so this is not blocking, but a test that drives the real function (or at least asserts the copy matches the production source text) would close the gap."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-live-feed-payload.md",
+      "line": 10,
+      "summary": "The archive check is a string-presence grep, not a behavioral proof, but it was committed-first and independently reproduced.",
+      "details": "`grep -q AgeMs src/live-state.mjs && grep -q COORDINATION_WITH_CLAUDE_CACHE src/server.mjs` proves the strings exist in the archived tree, not that the behavior works. It is adequate here: the reviewer reproduced the check against `git show 32de446:...` and the two commits differ only in the report file, so the measured head 32de446 carries exactly the reviewed code. Committing before `git archive` (pi B1) removes the fix-2 shortfall where the measured archive could not contain the change."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/live-state.mjs",
+      "line": 62,
+      "summary": "The narrowed key filter keeps conservative direction: it can only cause an extra patch, never staleness.",
+      "details": "The old filter dropped every lowercase `*ageMs`-suffixed key, which silently swallowed the semantic `storageMs` (it ends with 'ageMs'). `storageMs` is not produced anywhere in src/ — it arrives in external coordination payloads. The new filter drops exactly `generatedAt`, `ageMs`, and `*AgeMs`; every time-derived field currently derived in src/coordination.mjs (`ageMs`, `evidenceAgeMs`) is still ignored. A future external time field ending in lowercase `ageMs` would now be signature-visible, causing at worst a redundant patch, never a missed semantic change."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-live-feed-payload.md",
+      "line": 27,
+      "summary": "The measurement base is bc4d2a8 (pre-fix2), not the review base 6b3a99e (fix2); the fix2 row is a labeled orchestrator comparison.",
+      "details": "bc4d2a8 is an ancestor of the review base, so the fix3-vs-base comparison measures the whole fix series effect on send cadence, which matches the task's intent (reduce how often the ~1.2 MB coordination payload is sent). The fix2 row is marked 'orchestrator comparison' and the report correctly attributes dispatch-mean variance between runs to workload timing, not payload size."
+    }
+  ],
+  "checks": [
+    "git diff 6b3a99e5..8732c2e5 inspected: 4 files (src/live-state.mjs, src/server.mjs, test/live-feed-payload.test.mjs, tasks/reports/ql-perf-live-feed-payload.md), within the declared scope",
+    "node --check src/live-state.mjs && node --check src/server.mjs -> passed",
+    "node --test test/live-feed-payload.test.mjs test/live-state.test.mjs test/live-store.test.mjs -> passed (0 fail)",
+    "npm test -> 2674 pass, 0 fail, 0 skipped",
+    "Archive check independently reproduced: git show 32de446:src/live-state.mjs contains AgeMs and 32de446:src/server.mjs contains COORDINATION_WITH_CLAUDE_CACHE; git diff 32de446..8732c2e5 touches only the report file",
+    "Mechanism traced: src/live-state.mjs:746-752 reuses the signature when the coordination reference is unchanged, so the memoized identity in collectCoordinationWithClaude (src/server.mjs:383-393) eliminates the per-poll ~1.2 MB JSON.stringify that fix-2's fresh spread object caused",
+    "CLAUDE.summary() verified stable between events (src/claude-hooks.mjs:171-192, no ages; quiet flip is a deliberate state change), so the claudeSignature guard cannot mask real changes",
+    "Report arithmetic checked: minute-by-minute patch counters end exactly at the RESULT totals (fix 59/19, base 141/113) and patches x mean_bytes matches each total_MiB column",
+    "Narrowed-filter equivalence reviewed: exact `ageMs` + /AgeMs$/ reproduces the old drops except lowercase `*ageMs`-suffixed semantic keys such as storageMs, which the new signature test locks in"
+  ],
+  "unverified": [
+    "The live measurement runs themselves (scratch servers on 127.0.0.1:7319/7320 with read-only config copies) were not re-run; the recorded raw minute and RESULT lines were checked only for internal consistency",
+    "Real external coordination payload field names in ~/.config/agent2mind (storageMs producers) — live 7317/7417 was never contacted per the constraint, so the payload-side presence of storageMs is taken from the task's N1 framing",
+    "Dashboard-side behavior of the reduced patch cadence (client reconnection/staleness handling) was not exercised"
+  ],
+  "notes": "Fix 3 does what it claims. Fix-2's stall cause was that `{ ...collectCoordinationLive(), claude }` produced a fresh object every poll, so the live feed never hit its `nextCoordination === feed.coordination` short-circuit and re-signed the full ~1.2 MB payload per poll. Memoizing the combined value behind the (coordination reference, claude signature) key restores a stable reference, and the report's numbers are consistent with that mechanism: Orca patches fell 113 -> 19 (~2/min, matching the 30 s refresh boundary) and dispatch patches 141 -> 59, while per-send payload size stayed ~1.2 MB as expected. The narrowed signature filter fixes the storageMs false-drop without weakening the time-field exclusions. The one should-fix is test quality: the identity test mirrors production logic in the test file rather than calling it. Measured code equals reviewed code (head adds only the report), and the full suite is green."
+}

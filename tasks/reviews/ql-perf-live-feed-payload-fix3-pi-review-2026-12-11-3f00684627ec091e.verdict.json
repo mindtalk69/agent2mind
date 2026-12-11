@@ -1,0 +1,34 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-perf-live-feed-payload-fix3",
+  "base": "6b3a99e5f5e8fac6efa01a22c3d8892a6b5251d9",
+  "head": "8732c2e52252e5f3aacb92ab1124f36f9b670f16",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 9,
+      "summary": "The required identity regression tests a copied memoizer instead of the production collector.",
+      "details": "Lines 10–23 implement and exercise an independent local memoize function. The test never calls collectCoordinationWithClaude or code shared with that collector, so reverting the entire src/server.mjs fix leaves this test passing. This does not satisfy the explicit acceptance criterion for identical coordination references across unchanged polls, and leaves the N3 regression unguarded.\nReplace the copy with a test that executes the actual production collector, using controlled coordination and Claude inputs. Assert reference identity for unchanged polls and invalidation when either input changes; demonstrate that restoring the pre-fix collector makes the identity assertion fail. An existing repository pattern extracts production functions with injected dependencies, so this need not require starting the live server or widening scope.\nIndependent review probes of the actual function source passed at head and demonstrated different references at base. The blocker is the committed regression coverage, not an observed failure of the new production implementation."
+    }
+  ],
+  "checks": [
+    "Confirmed clean initial worktree and HEAD=8732c2e52252e5f3aacb92ab1124f36f9b670f16; reviewed exactly git diff 6b3a99e5f5e8fac6efa01a22c3d8892a6b5251d9 8732c2e52252e5f3aacb92ab1124f36f9b670f16. All four changed files are within the original allowlist.",
+    "Read the Karpathy guidelines and traced collectCoordinationLive, collectCoordinationWithClaude, CLAUDE.summary(), both feed collectors, coordinationSignature, and createLiveFeed's reference/signature comparison and refresh path.",
+    "node --check src/live-state.mjs && node --check src/server.mjs -> passed.",
+    "node --test test/live-feed-payload.test.mjs test/live-state.test.mjs test/live-store.test.mjs -> 36 passed, 0 failed.",
+    "grep -q 'RESULT window=' tasks/reports/ql-perf-live-feed-payload.md -> passed; inspected raw base/fix RESULT lines, patch statistics, minute progress, and archive-check output.",
+    "git archive 32de446: independently confirmed both COORDINATION_WITH_CLAUDE_CACHE in src/server.mjs and the narrowed exact ageMs / suffix AgeMs filter in src/live-state.mjs. git diff --quiet 32de446 8732c2e52252e5f3aacb92ab1124f36f9b670f16 -- src/live-state.mjs src/server.mjs test/live-feed-payload.test.mjs -> exit 0. The final commit changes only the report, so the measured committed code matches reviewed head.",
+    "In-memory probe executing the exact head production collector source with injected inputs: 50 unchanged collections returned the identical object and caused zero additional coordination signature serializations; Claude changes and coordination-reference replacement each invalidated the cache. The exact base collector returned distinct objects for unchanged inputs, while the newly added isolated identity test still passed independently.",
+    "Independent production-signature probe: changing storageMs from 1 to 2 changes the signature.",
+    "npm test -> exit 0; 2674 tests passed, 0 failed, 0 cancelled, 0 skipped; duration 40156.695013 ms. Raw review-run output: /tmp/ql-fix3-review-tests.98WvhL.",
+    "git diff --check 6b3a99e5f5e8fac6efa01a22c3d8892a6b5251d9 8732c2e52252e5f3aacb92ab1124f36f9b670f16 -> passed."
+  ],
+  "unverified": [
+    "Did not repeat the 10-minute scratch performance capture or independently reproduce its CPU/RSS/payload totals. Reviewed the committed raw output and independently verified archive contents and code equivalence instead.",
+    "No end-to-end SSE measurement of the production collector was added or run during this review; the extra identity/invalidation/serialization probes executed extracted production source with injected dependencies, without starting the server."
+  ],
+  "notes": "Independent review of the supplied immutable base/head only; no other review verdict was used. Production changes are narrow and consistent with the existing ownership: stable coordination reference plus stable Claude summary reuses the combined object, while the narrowed filter retains storageMs. No production correctness defect was found in this diff. Reject solely because the explicitly required identity regression is disconnected from production. The historical measurement base bc4d2a8 and measured code commit 32de446 are distinguished from this review's base/head. No live 7317/7417 service was contacted, no performance-state copy was needed, and no implementation files were changed."
+}
