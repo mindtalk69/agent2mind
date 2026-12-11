@@ -1,0 +1,61 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-live-feed-profile-cont",
+  "base": "29a72c9cb530d0ef3c770f829111b10d807d0f45",
+  "head": "a591823c3c71d9ea24d8715cbe5d1e6fc71d3317",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-live-feed-profile.md",
+      "line": 54,
+      "summary": "Per-thread tick deltas in the section 2 table are not exactly reproducible from threads.csv by endpoint differencing.",
+      "details": "My recompute over the stated windows gives main thread +3,147/+3,002 ticks and tid 488069 +2,059..2,211/+1,306..1,329 (depending on a 0-2 s window offset), versus the table's +3,372/+3,125 and +2,211/+1,602. One cell (tid 488069 early, 2 s offset) matches exactly, so a different row/window convention is likely. All conclusions are unaffected: main thread ~24-26% of a core, second busy thread ~10-17%, background threads ~3-4%."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-live-feed-profile.md",
+      "line": 63,
+      "summary": "The process-wide '~56-58% of one core' figure recompute higher (~63-74%).",
+      "details": "From meta.csv proc_cpu_ticks over the same 130 s windows I get ~63-74%, and 65% over the full 24.7 min sample. Directionally consistent (well over half a core at idle with two subscribers) but the stated magnitude is at the low end. Does not change any finding or recommendation."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-live-feed-profile.md",
+      "line": 71,
+      "summary": "Inclusive shares and some aggregated self counts are ballpark-confirmed but not exactly reproducible.",
+      "details": "A subtree-sum recompute confirms readAssignmentRecords is by far the dominant non-idle cost (nodes at 12.1-12.3% inclusive) and collectDispatchLive/listRuns/readProcesses inclusive shares in the right ballpark, but the figures quoted (32.3%/24.4%, 5.02%/4.03%) do not fall out exactly because the node-aggregation convention (which duplicate nodes are summed) is not stated precisely enough. The self-time table, which drives the ranking, reproduces exactly."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-live-feed-profile.md",
+      "line": 32,
+      "summary": "The /tmp/omp-analysis/ execution directory referenced in section 1 no longer exists on the host.",
+      "details": "The analysis scripts and all captured artifacts under /tmp/a2m-feed/ are present and match the report (snapshot sizes, cpuprofile sizes, threads.csv, meta.csv, server.log, streams). Only the scratch analysis cwd is gone. Immaterial to the findings, but the path citation is stale."
+    }
+  ],
+  "checks": [
+    "git diff 29a72c9..a591823 touches only tasks/reports/ql-perf-live-feed-profile.md; no change under src/ or test/ (git diff --name-only over src/ test/ is empty)",
+    "Task verification: test -s and grep -q -i recommend on the report -> passes",
+    "Recomputed CPU profile sample shares independently: (idle) 118,404/69.43% and 159,823/77.24%, delegation.mjs:633 27,594/16.18% and 25,206/12.18%, plus spawn/GC/readCoordination/collectOnce/readlinkSync/readFileSync/send rows all match the report exactly",
+    "Reproduced the O(n^2) claim: src/delegation.mjs:633 is rows.filter with JSON.stringify findIndex; a run over the scratch 1,192-row log took 2,439 ms (report: 2,313-2,426 ms); call site src/server.mjs:276 (slice(-20)) confirmed",
+    "Ran tools/heap-diff.mjs on both snapshots: 84.0 -> 250.7 MiB self size, string +98.0 MiB, object Object +50.9 MiB, heap number/PropertyArray/array rows all match the report table exactly",
+    "Independently scanned the late heapsnapshot: LIVE_FEEDS edge -> Map id 4673475; patches edges -> Arrays ids 6247847 and 6358129 with 203 edges (200 messages) each; coordinationSig edges -> 2,366 KiB strings incl. id 6358115 with the exact reported JSON head; early snapshot patches arrays have 53/24 edges = 50/21 messages",
+    "Verified SSE claims: dispatch.sse 305.7 MiB with 396 patch events, orca.sse 274.9 MiB with 236 patch events, one snapshot event each",
+    "Verified meta.csv: RSS table points match (948/1517/1702/955/1056/1231/1155/1148/2221 MiB, peak 2221, thread counts 13-14); 141 MiB coordination log and 217 MiB assessments.jsonl and 1,192 assignment records all confirmed",
+    "Verified every file:line reference used by findings and recommendations against the current source (live-state.mjs 636/645/664-665/723-727/759-774/812-824; server.mjs 246/276/349/381-389/404/431-438/449/656-661; agent-sessions.mjs:47; runs.mjs:54/83; scan.mjs:18/692-718; coordination.mjs:303/338; orca-monitor.mjs:104)",
+    "Scratch-server constraint: server.pid 486357 is not running and port 7319 is held only by a different, concurrent task's scratch server (/tmp/a2m-scan-coalesce-base-826082, not touched); server.log shows exactly two debugger attach/end cycles and no attach to 7317/7417",
+    "npm test (node:test suite): 2664 tests, 2664 pass, 0 fail, 0 skipped"
+  ],
+  "unverified": [
+    "Retainer-chain details below the coordinationSig/LIVE_FEEDS edge (the SSE request-closure path in section 4) were not re-walked node by node; the load-bearing edges above it were",
+    "Recommendation acceptance thresholds (<50 ms warm calls, <120 MiB heap self size, p95 patch <64 KiB) are projections from the measurements, not yet executed",
+    "The exact row/window convention behind the section 2 tick deltas (finding N1)",
+    "state-dispatch.json / state-orca.json payload equivalence to the captured SSE snapshots was not diffed"
+  ],
+  "notes": "The report meets the brief's acceptance criteria: per-thread CPU table, top-10 self-time functions with caller chains and shares, a 24.7 min RSS/heap trend with 21.5 min-apart snapshots and concrete retainer evidence, and six ranked recommendations each with verified file:line, a measured-grounded saving estimate, and an executable acceptance check. The dominant finding (readAssignmentRecords O(n^2) dedupe, ~16%/12% of samples, ~2.4 s per call) is reproduced exactly, and the heap-growth attribution (200-message replay buffers of ~1 MiB cloned-state messages bounded by replayLimit, plus a 2.3 MiB coordinationSig string per feed) is confirmed by direct heapsnapshot inspection. Constraints are respected: research only, no src/ or test/ changes, no new dependency, no committed artifacts, scratch server on 7319 stopped, no attach to live 7317/7417. The numeric notes (N1-N3) are measurement-convention discrepancies that do not change any conclusion or recommendation ranking."
+}
