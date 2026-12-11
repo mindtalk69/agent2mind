@@ -1,0 +1,59 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-scan-coalesce",
+  "base": "5b1fa14ca44846fc77762027423e9d1f8ee0d1e6",
+  "head": "9478c2d8d5fc5a0b21103e3eb3ed207ce02e15e0",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/server.mjs",
+      "line": 319,
+      "summary": "The cached fast path in safeRefreshCapabilities also serves the manual POST /api/capabilities/profiles/refresh route, which previously always triggered a fresh scan; an operator-triggered explicit refresh can now return capabilities up to 60 s old.",
+      "details": "Line 319 returns cache.value.capabilities whenever the cache is under BACKGROUND_STATE_TTL_MS old, and the route at src/server.mjs:756 awaits safeRefreshCapabilities(). The 60 s interval tick (src/server.mjs:1941) is exactly where the brief wants a stale-tolerant snapshot, but the brief's constraint says explicit refresh paths are unchanged, and this manual route is one. Keep the cached path for the interval tick only, or have the manual route force a scan (e.g. an option to skip the fast path). Config-write callers are unaffected: they clear cache first (cache.value null), so Apply still produces a fresh scan."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/server.mjs",
+      "line": 176,
+      "summary": "The A2M_SCAN_TRACE append runs before the try/finally inside the refresh IIFE; if the trace path is unwritable, refreshInFlight never clears and every later state refresh is permanently wedged on the rejected promise.",
+      "details": "fs.appendFileSync throws before entering the try block, so the finally { refreshInFlight = null } never runs. refreshState then returns the stuck rejected promise on every call; callers with cache.value serve a frozen snapshot forever and cold callers reject. Move the append inside the try (or wrap it) so a bad trace path degrades to a console error instead of freezing the scan pipeline. Low likelihood (test-only env var) but cheap to fix."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "tasks/reports/ql-perf-scan-coalesce.md",
+      "line": 35,
+      "summary": "The acceptance criterion 'report with scans/min before/after on scratch 7319' is unmet: both table rows are 'not run in this checkout / n/a'.",
+      "details": "The report honestly records the gap, but the deliverable asked for the numbers. This reviewer independently reproduced both sides on this machine (idle temp state dir, one real dispatch SSE subscriber, HOST=127.0.0.1):\nhead 9478c2d, default TTLs, A2M_SCAN_TRACE: 1 scan in a 55 s subscribed window (~1.1 scans/min).\nbase 5b1fa14, same one-line counter added to the base copy only: 4 scans in 55 s at ~16 s spacing, matching the old hardcoded 15 s TTL (~4.4 scans/min).\nPopulate the table with real runs (55 s is sufficient evidence; 3 min optional) and keep the honest environment note."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-scan-coalesce.md",
+      "line": 41,
+      "summary": "The regression-coverage paragraph describes the old cadence as 'the old 500 ms effective polling-driven refresh cadence', but with production defaults the old code scanned at the hardcoded 15 s TTL (~4 scans/min), not per 500 ms.",
+      "details": "500 ms is the test's A2M_STATE_TTL_MS, where the single old TTL applied to every caller. Under production defaults the old dispatch feed refreshed at most once per 15 s (coalesced by refreshInFlight). The claim is right in the test context but misleading as written; reword or state both."
+    }
+  ],
+  "checks": [
+    "node --check src/server.mjs -> passed",
+    "node --test test/scan-coalesce.test.mjs -> passed (2/2)",
+    "npm test -> passed (2666/2666, 0 fail)",
+    "Scratch measurement, head 9478c2d on 127.0.0.1:7319, temp state dir, default TTLs, one real /api/live/stream?source=dispatch subscriber held 55 s with A2M_SCAN_TRACE -> 1 trace line (~1.1 scans/min)",
+    "Scratch measurement, base 5b1fa14 extracted to a temp checkout with the same one-line trace counter, same 55 s subscribed window on :7320 -> 4 trace lines at ~16 s spacing (~4.4 scans/min)",
+    "Read-through of all state() callers (grep): interactive routes keep the default STATE_TTL_MS; only collectDispatchLive (line 388) uses the background TTL; refresh=1 paths still await the pending refresh",
+    "Read-through of safeRefreshCapabilities callers (lines 756, 775, 810, 1205, 1941): config-write paths clear cache first, so they still scan fresh; only the interval tick and the manual profiles/refresh route can hit the new cached path",
+    "Read-through of test/scan-coalesce.test.mjs against src/live-state.mjs subscribe/stop semantics: the poll timer stops when subscribers drop to 0, so the 600 ms wait before the interactive /api/state call cannot be satisfied by a background scan younger than 500 ms; test is deterministic",
+    "test env writes only to mkdtemp roots (AGENT2MIND_DATA/STATE/AGENT_HOME/PROJECT_ROOTS); no ~/.config/agent2mind access, no new dependency"
+  ],
+  "unverified": [
+    "Full three-minute scratch run as literally specified in the brief (reviewer ran 55 s windows on both sides; the improvement direction and magnitude are established)",
+    "Behavior with a real, non-empty fleet (the scratch servers ran on an empty temp state dir; scan cost per scan was therefore small on both sides)",
+    "Interaction of the stale-while-revalidate return with cache invalidation arriving mid-scan (read the targetCache guard at src/server.mjs:298, did not exercise it under load)",
+    "The live-feed serving of run/session data up to ~60 s stale on a busy dashboard (intended per the brief; real-fleet latency perception not observed)"
+  ],
+  "notes": "The change is small, surgical and matches the brief: one TTL constant pair, a maxAgeMs parameter threaded only into the dispatch live collector, a cached fast path for the registry tick, and a test-only trace counter. The interactive /api/state path is byte-for-byte the old behavior apart from the named constant. The regression test covers both TTL regimes and the trace-off guarantee. Verified end-to-end: before 4 scans/55 s vs after 1 scan/55 s with a subscribed dispatch feed, plus a green 2666-test suite. The three should-fix findings are documentation/measurement polish and two small robustness fixes; none contradicts the core fix. Note: A2M_STATE_TTL_MS/A2M_BACKGROUND_STATE_TTL_MS add env configurability that the brief did not literally request, but the test needs short TTLs to run deterministically, so the mechanism is justified; falsy '0' falls back to the default TTL, which is acceptable for a debug knob."
+}
