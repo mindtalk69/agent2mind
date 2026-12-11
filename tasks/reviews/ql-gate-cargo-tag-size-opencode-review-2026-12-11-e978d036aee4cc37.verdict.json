@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-gate-cargo-tag-size",
+  "base": "cb5f71e04129c2ba4ae9673da4a746ebaf5ffbec",
+  "head": "e5ed8b829025acbe94c8e365b628af18a84fcbe1",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 137,
+      "summary": "The allocated-blocks measure returns 0 per file where st_blocks is not populated (e.g. Windows), so the cap check would never trigger there.",
+      "details": "stat.blocks * 512 is correct on POSIX (st_blocks is always in 512-byte units) but Node reports 0 for blocks on Windows. The surrounding code already assumes POSIX (`bash -lc`, 0o700 dir modes, hard-link tests), so this is consistent with the codebase; recording it so the platform assumption stays deliberate."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 129,
+      "summary": "The inode-dedup accumulator is exposed as a public parameter of dirSizeBytes with a default.",
+      "details": "The `inodes = new Set()` default makes the internal accumulation detail part of the exported signature; only the single production caller passes it through correctly, and tests exercise the two-arg default form, so impact is limited to future direct callers. The default keeps existing two-arg call sites working."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 217,
+      "summary": "The tag write is validated against the cargo-util source, not against a file produced by a live cargo build.",
+      "details": "No cargo binary is installed in this environment, so the byte-for-byte match was confirmed against Cargo's `exclude_from_backups` in crates/cargo-util/src/paths.rs (cargo writes the identical 177-byte content: signature line, two comment lines, trailing newline, no blank line). Semantics (wx create-only, EEXIST swallowed) and the tag's effect on backup tooling were verified by reasoning and tests instead."
+    }
+  ],
+  "checks": [
+    "node --check src/quality-gate.mjs -> passed",
+    "! grep -nE \"lstatSync|readdirSync\" src/quality-gate.mjs -> passed (async fs.lstat/fs.readdir only)",
+    "node --test test/quality-gate.test.mjs test/quality-gate-sweep.test.mjs test/quality-gate-lease.test.mjs test/quality-gate-failures.test.mjs -> 55 pass, 0 fail",
+    "npm test -> 2662 pass, 0 fail",
+    "CARGO_CACHEDIR_TAG byte-compared against cargo-util paths.rs exclude_from_backups -> identical 177 bytes",
+    "Reviewed diff scope: only src/quality-gate.mjs and test/quality-gate.test.mjs changed, matching the declared Files allowlist",
+    "Verified CACHEDIR.TAG write order: written before dirSizeBytes measurement, so later runs see it and never rewrite (wx + EEXIST swallow); concurrent gate runs converge safely",
+    "Verified early-stop recursion (limit - sum, `sum > limit` return) and symlink non-following behavior retained; symlink lstat still contributes 0"
+  ],
+  "unverified": [
+    "No live Cargo toolchain available, so no end-to-end run of a real `cargo build` populating the target directory was performed",
+    "stat.blocks semantics on non-ext4 filesystems (NFS, ZFS, btrfs) were not empirically measured; only POSIX documentation guarantees 512-byte units",
+    "The pruning warning path with the new tag present under a real oversized build (tests stub cargo clean)"
+  ],
+  "notes": "All four acceptance criteria are met. The gate writes Cargo's exact CACHEDIR.TAG into the per-repo target with create-only semantics and never overwrites an existing one (tested by both the new not-overwritten test and an assertion in the pruning test). dirSizeBytes now counts allocated blocks with dev:ino inode dedup, so hard links are counted once (new test), and the async walk with the early stop at the limit is preserved with an updated limit test. The implementation reads as a minimal, surgical change: the new exported constant, a restructured file branch in dirSizeBytes, and a five-line guarded write in runQualityGate. Tests were updated to the block-based expected values (computed from the same filesystem, so they stay robust across block granularities). npm test is green."
+}
