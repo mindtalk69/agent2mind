@@ -15,7 +15,7 @@ process.env.AGENT2MIND_STATE = state;
 process.env.AGENT2MIND_DATA = state;
 process.env.A2M_GATE_CARGO_DIR = path.join(state, 'cargo-target');
 const { createAssessor, createAssessmentStore } = await import('../src/assessment.mjs');
-const { gateTmpDir, gateCargoDir, gateCargoMaxBytes, GATE_CARGO_MAX_BYTES_DEFAULT, dirSizeBytes } =
+const { gateTmpDir, gateCargoDir, gateCargoMaxBytes, GATE_CARGO_MAX_BYTES_DEFAULT, CARGO_CACHEDIR_TAG, dirSizeBytes } =
   await import('../src/quality-gate.mjs');
 const execGit = promisify(execFile);
 
@@ -213,8 +213,22 @@ test('dirSizeBytes sums regular files without following symlinks', async (t) => 
   fs.writeFileSync(path.join(outsideDir, 'big'), 'x'.repeat(100));
   fs.symlinkSync(outsideDir, path.join(dir, 'dir-link'));
   fs.symlinkSync(path.join(outsideDir, 'big'), path.join(dir, 'file-link'));
-  assert.equal(await dirSizeBytes(dir), 15);
+  const files = [path.join(dir, 'file'), path.join(nested, 'file')];
+  const expected = files.reduce((sum, file) => sum + fs.statSync(file).blocks * 512, 0);
+  assert.equal(await dirSizeBytes(dir), expected);
   assert.equal(await dirSizeBytes(path.join(f.dir, 'missing')), 0);
+});
+
+test('dirSizeBytes counts a hard-linked file once', async (t) => {
+  const f = fixture(t);
+  const dir = path.join(f.dir, 'target');
+  const nested = path.join(dir, 'nested');
+  const file = path.join(dir, 'file');
+  fs.mkdirSync(nested, { recursive: true });
+  fs.writeFileSync(file, 'x'.repeat(8192));
+  fs.linkSync(file, path.join(nested, 'link'));
+
+  assert.equal(await dirSizeBytes(dir), fs.statSync(file).blocks * 512);
 });
 
 test('dirSizeBytes stops once the total exceeds the limit', async (t) => {
@@ -222,12 +236,13 @@ test('dirSizeBytes stops once the total exceeds the limit', async (t) => {
   const dir = path.join(f.dir, 'limited');
   fs.mkdirSync(dir, { recursive: true });
   for (let index = 0; index < 5; index++) {
-    fs.writeFileSync(path.join(dir, `file-${index}`), 'x'.repeat(10));
+    fs.writeFileSync(path.join(dir, `file-${index}`), 'x'.repeat(4096));
   }
-  const partial = await dirSizeBytes(dir, 5);
-  assert.ok(partial > 5);
-  assert.ok(partial < 50);
-  assert.equal(await dirSizeBytes(dir), 50);
+  const full = await dirSizeBytes(dir);
+  const limit = 1;
+  const partial = await dirSizeBytes(dir, limit);
+  assert.ok(partial > limit);
+  assert.ok(partial < full);
 });
 
 test('a failing cargo clean warns and the gate continues', async (t) => {
@@ -270,6 +285,22 @@ test('an oversized Cargo target is pruned with cargo clean before verify', async
   assert.equal(bash[1].cmd, f.verify);
   assert.equal(bash[1].env.CARGO_TARGET_DIR, cargoDir);
   assert.ok(result.warnings.some((warning) => warning.startsWith('pruned Cargo target')));
+  assert.equal(fs.readFileSync(path.join(cargoDir, 'CACHEDIR.TAG'), 'utf8'), CARGO_CACHEDIR_TAG);
+  f.cleaned();
+});
+
+test('an existing CACHEDIR.TAG is not overwritten', async (t) => {
+  setEnv(t, 'CARGO_TARGET_DIR', undefined);
+  const f = fixture(t, { cargo: true });
+  const cargoDir = path.join(f.dir, 'cargo');
+  const tag = path.join(cargoDir, 'CACHEDIR.TAG');
+  fs.mkdirSync(cargoDir, { recursive: true });
+  fs.writeFileSync(tag, 'operator tag\n');
+
+  const result = await f.run({ cargoDir });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(fs.readFileSync(tag, 'utf8'), 'operator tag\n');
   f.cleaned();
 });
 

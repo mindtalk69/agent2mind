@@ -117,22 +117,31 @@ export function gateCargoDir(repoRoot, home = os.homedir()) {
 }
 
 export const GATE_CARGO_MAX_BYTES_DEFAULT = 20 * 1024 ** 3;
+export const CARGO_CACHEDIR_TAG = 'Signature: 8a477f597d28d172789f06886806bc55\n'
+  + '# This file is a cache directory tag created by cargo.\n'
+  + '# For information about cache directory tags see https://bford.info/cachedir/\n';
 
 export function gateCargoMaxBytes() {
   const gb = Number(process.env.A2M_GATE_CARGO_MAX_GB);
   return Number.isFinite(gb) && gb > 0 ? gb * 1024 ** 3 : GATE_CARGO_MAX_BYTES_DEFAULT;
 }
 
-export async function dirSizeBytes(dir, limit = Infinity) {
+export async function dirSizeBytes(dir, limit = Infinity, inodes = new Set()) {
   let stat;
   try { stat = await fs.lstat(dir); }
   catch (error) { if (error.code === 'ENOENT') return 0; throw error; }
-  if (!stat.isDirectory()) return stat.isFile() ? stat.size : 0;
+  if (stat.isFile()) {
+    const inode = `${stat.dev}:${stat.ino}`;
+    if (inodes.has(inode)) return 0;
+    inodes.add(inode);
+    return stat.blocks * 512;
+  }
+  if (!stat.isDirectory()) return 0;
   let sum = 0;
   const entries = await fs.readdir(dir);
   for (const entry of entries) {
     // eslint-disable-next-line no-await-in-loop
-    sum += await dirSizeBytes(path.join(dir, entry), limit - sum);
+    sum += await dirSizeBytes(path.join(dir, entry), limit - sum, inodes);
     if (sum > limit) return sum;
   }
   return sum;
@@ -204,6 +213,11 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
 
     if (!process.env.CARGO_TARGET_DIR && existsSync(path.join(headTree, 'Cargo.toml'))) {
       await fs.mkdir(cargoDir, { recursive: true, mode: 0o700 });
+      try {
+        await fs.writeFile(path.join(cargoDir, 'CACHEDIR.TAG'), CARGO_CACHEDIR_TAG, { flag: 'wx', mode: 0o644 });
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+      }
       const cap = gateCargoMaxBytes();
       const bytes = await dirSizeBytes(cargoDir, cap);
       if (bytes > cap) {
