@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
-import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { RUN_MAX_AGE_DAYS, collectNotices, inboxNotices, noticeFor, runFailures } from '../src/notices.mjs';
+import { startServer } from './helpers/server.mjs';
 
 const at = '2026-11-28T16:05:00.000Z';
 
@@ -230,27 +228,18 @@ test('notices routes validate dismissals, keep auth and persist private state', 
   fs.writeFileSync(inbox, JSON.stringify(report('blocked', { detail: 'Another worker failed' })) + '\n');
   const stateFile = path.join(root, 'notices-state.json');
 
-  const listener = net.createServer();
-  await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
-  const { port } = listener.address();
-  await new Promise(resolve => listener.close(resolve));
-  const base = `http://127.0.0.1:${port}`;
   const preload = path.join(root, 'no-network.mjs');
   fs.writeFileSync(preload, 'globalThis.fetch = async () => { throw Error("Unexpected external request"); };');
-  const child = spawn(process.execPath, ['--import', preload, 'src/server.mjs'], { cwd: new URL('..', import.meta.url), stdio: 'ignore', env: {
-    ...process.env, HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'notices-test',
-    A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
-    AGENT2MIND_DATA: root, AGENT2MIND_STATE: root, AGENT2MIND_AGENT_HOME: root, AGENT2MIND_PROJECT_ROOTS: root,
-    AGENT2MIND_COORDINATION_INBOX: inbox, AGENT2MIND_COORDINATION: 'off', OPENROUTER_API_KEY: ''
-  } });
-  const exit = once(child, 'exit');
+  const server = await startServer({
+    args: ['--import', preload],
+    env: { A2M_TOKEN: 'notices-test',
+      A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
+      AGENT2MIND_DATA: root, AGENT2MIND_STATE: root, AGENT2MIND_AGENT_HOME: root, AGENT2MIND_PROJECT_ROOTS: root,
+      AGENT2MIND_COORDINATION_INBOX: inbox, AGENT2MIND_COORDINATION: 'off', OPENROUTER_API_KEY: '' },
+  });
+  const { base } = server;
   try {
-    let ready = false;
-    for (let i = 0; i < 100 && child.exitCode === null; i++) {
-      try { await fetch(base, { signal: AbortSignal.timeout(500) }); ready = true; break; }
-      catch { await delay(50); }
-    }
-    assert.ok(ready, 'dashboard server started');
+    assert.ok(server.port > 0, 'dashboard server started');
     const headers = { authorization: 'Bearer notices-test', 'content-type': 'application/json' };
     const get = async () => {
       const response = await fetch(`${base}/api/notices`, { headers });
@@ -291,8 +280,7 @@ test('notices routes validate dismissals, keep auth and persist private state', 
     assert.deepEqual(Object.keys(reloaded).sort(), [first, second].sort());
     for (const stamp of Object.values(reloaded)) assert.equal(new Date(stamp).toISOString(), stamp);
   } finally {
-    child.kill();
-    await exit;
+    await server.stop();
   }
 });
 

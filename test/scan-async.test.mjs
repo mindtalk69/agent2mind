@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
+import { startServer } from './helpers/server.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-async-'));
 const home = path.join(dir, 'home');
@@ -217,17 +217,14 @@ http.createServer = (...args) => {
 };
 syncBuiltinESMExports();
 `);
-  const listener = net.createServer();
-  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
-  const port = listener.address().port;
-  await new Promise((resolve) => listener.close(resolve));
-  const child = cp.spawn(process.execPath, ['--import', preload, 'src/server.mjs'], {
-    cwd: path.resolve(import.meta.dirname, '..'), env: { ...process.env,
-      HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'async-test',
+  const server = await startServer({
+    args: ['--import', preload],
+    env: { A2M_TOKEN: 'async-test',
       A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off', NODE_ENV: 'test',
-      OPENROUTER_API_KEY: '' }, stdio: 'ignore'
+      OPENROUTER_API_KEY: '' },
   });
-  const get = (route) => fetch(`http://127.0.0.1:${port}${route}`, {
+  const { base } = server;
+  const get = (route) => fetch(base + route, {
     headers: { authorization: 'Bearer async-test' },
     signal: AbortSignal.timeout(15000)
   });
@@ -266,7 +263,6 @@ syncBuiltinESMExports();
     assert.equal(calls().slice(before).filter((call) => call.startsWith('async:')).length, 1, 'one orca command means one shared refresh (models are cached)');
     assert.ok(calls().every((call) => !call.startsWith('sync:')), 'scans never run the mocked probes synchronously');
   } finally {
-    child.kill();
-    await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
+    await server.stop();
   }
 });

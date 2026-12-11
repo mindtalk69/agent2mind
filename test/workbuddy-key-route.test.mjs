@@ -5,32 +5,23 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import net from 'node:net';
-import { spawn } from 'node:child_process';
 
-const ROOT = path.resolve(import.meta.dirname, '..');
+import { startServer } from './helpers/server.mjs';
 
 test('a Tencent key saved from the dashboard is stored without a probe', { timeout: 60000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-wbkey-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const listener = net.createServer();
-  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
-  const port = listener.address().port;
-  await new Promise((resolve) => listener.close(resolve));
   const registry = path.join(dir, 'providers.json');
   // The old kind name, as the operator saved it before the rename.
   fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [{ id: 'codebuddy', label: 'CodeBuddy', kind: 'codebuddy', endpoint: '', models: [], auth: { mode: 'api-key', envKey: 'CODEBUDDY_API_KEY' } }] }));
-  const child = spawn(process.execPath, ['src/server.mjs'], { cwd: ROOT, env: { ...process.env,
-    HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'wb-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
-    AGENT2MIND_DATA: dir, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '', AGENT2MIND_STATE: dir,
-    AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry }, stdio: 'ignore' });
-  t.after(() => child.kill());
-  const base = `http://127.0.0.1:${port}`;
-  let ready = false;
-  for (let i = 0; i < 100 && !ready; i++) {
-    try { await fetch(base, { signal: AbortSignal.timeout(1000) }); ready = true; } catch { await new Promise((r) => setTimeout(r, 100)); }
-  }
-  assert.ok(ready, 'server started');
+  const server = await startServer({
+    env: { A2M_TOKEN: 'wb-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
+      AGENT2MIND_DATA: dir, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '', AGENT2MIND_STATE: dir,
+      AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry },
+  });
+  t.after(() => server.stop());
+  const { base } = server;
+  assert.ok(server.port > 0, 'server started');
   const res = await fetch(base + '/api/providers/codebuddy/key', {
     method: 'POST', headers: { authorization: 'Bearer wb-test-token', 'content-type': 'application/json' },
     body: JSON.stringify({ key: 'sk-tp-test-only', test: true })

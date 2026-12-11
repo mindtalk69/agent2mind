@@ -1,11 +1,10 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fleetJson, mergeFleet } from '../src/strategy.mjs';
+import { startServer } from './helpers/server.mjs';
 
 const profiles = { decision: 'laya-first', reviewer: 'strict' };
 const manualPolicy = { decision: 'manual-decision', reviewer: 'manual-reviewer' };
@@ -31,7 +30,6 @@ for (const [key, profile] of Object.entries(profiles)) {
   });
 }
 
-const root = path.resolve(import.meta.dirname, '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-project-role-policy-'));
 const home = path.join(dir, 'agent-home');
 const strategyFile = path.join(dir, 'strategy.json');
@@ -42,7 +40,7 @@ const readStrategy = () => fs.readFileSync(strategyFile, 'utf8');
 const readFleet = (name) => fs.readFileSync(fleetPath(name), 'utf8');
 const token = 'project-role-policy-test';
 
-let child;
+let server;
 let base;
 before(async () => {
   fs.mkdirSync(home);
@@ -65,30 +63,18 @@ before(async () => {
   const registry = path.join(dir, 'providers.json');
   fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [] }));
 
-  const listener = net.createServer();
-  await new Promise((resolve, reject) => {
-    listener.once('error', reject);
-    listener.listen(0, '127.0.0.1', resolve);
+  server = await startServer({
+    env: { A2M_TOKEN: token, A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
+      A2M_CAPABILITY_REGISTRY: 'off', AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir,
+      AGENT2MIND_AGENT_HOME: home, AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry,
+      AGENT2MIND_DISPATCH: path.join(dir, 'no-agent-dispatch') },
   });
-  const port = listener.address().port;
-  await new Promise((resolve) => listener.close(resolve));
-  base = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ['src/server.mjs'], { cwd: root, env: { ...process.env,
-    HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: token, A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
-    A2M_CAPABILITY_REGISTRY: 'off', AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir,
-    AGENT2MIND_AGENT_HOME: home, AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry,
-    AGENT2MIND_DISPATCH: path.join(dir, 'no-agent-dispatch') }, stdio: 'ignore' });
-  for (let i = 0; i < 100; i++) {
-    try { await fetch(base, { signal: AbortSignal.timeout(1000) }); return; }
-    catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
-  }
-  assert.fail('server did not start');
+  base = server.base;
+  assert.ok(server.port > 0, 'server did not start');
 });
 
 after(async () => {
-  if (child && child.exitCode === null && child.signalCode === null) {
-    await new Promise((resolve) => { child.once('exit', resolve); child.kill(); });
-  }
+  await server?.stop();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

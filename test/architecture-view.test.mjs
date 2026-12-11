@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { startServer } from './helpers/server.mjs';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
 const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
@@ -430,28 +431,19 @@ test('provider catalog escapes content and keeps a letter fallback beneath produ
 });
 
 test('provider setup and apply share authorization and reject unconfirmed writes', { timeout: 60000 }, async (t) => {
-  const { spawn } = await import('node:child_process');
   const os = await import('node:os');
-  const net = await import('node:net');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-p4a-'));
-  const listener = net.createServer();
-  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
-  const port = listener.address().port;
-  await new Promise((resolve) => listener.close(resolve));
   fs.mkdirSync(path.join(dir, 'fixture-project', '.git'), { recursive: true });
   const registry = path.join(dir, 'providers.json');
   fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [{ id: 'fixture', label: 'Fixture', kind: 'openai', endpoint: 'https://example.invalid/v1', models: [{ id: 'fixture-model' }], auth: { mode: 'api-key' } }] }));
-  const child = spawn(process.execPath, ['src/server.mjs'], { cwd: ROOT, env: { ...process.env,
-    HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'p4a-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
-    AGENT2MIND_DATA: dir, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '', AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
-    AGENT2MIND_PROVIDERS: registry }, stdio: 'ignore' });
-  const base = `http://127.0.0.1:${port}`;
+  const server = await startServer({
+    env: { A2M_TOKEN: 'p4a-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
+      AGENT2MIND_DATA: dir, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '', AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
+      AGENT2MIND_PROVIDERS: registry },
+  });
+  const { base } = server;
   try {
-    let ready = false;
-    for (let i = 0; i < 100; i++) {
-      try { await fetch(base, { signal: AbortSignal.timeout(1000) }); ready = true; break; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
-    }
-    assert.ok(ready, 'server started');
+    assert.ok(server.port > 0, 'server started');
     const headers = { authorization: 'Bearer p4a-test-token', 'content-type': 'application/json' };
     for (const route of ['/api/apply', '/api/providers/apply']) {
       assert.equal((await fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"confirm":true}' })).status, 401);
@@ -589,8 +581,7 @@ test('provider setup and apply share authorization and reject unconfirmed writes
     }
 
   } finally {
-    child.kill();
-    await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
+    await server.stop();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

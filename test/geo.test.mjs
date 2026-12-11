@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { projectEquirectangular, buildGeoSnapshot, refreshGeoCache, readGeoCache, writeGeoCache, GEO_TTL } from '../src/geo.mjs';
+import { startServer } from './helpers/server.mjs';
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-geo-'));
@@ -152,29 +153,20 @@ test('endpoint refresh never discloses private, reserved or local addresses', as
 });
 
 test('setup and geo routes return cache-only snapshots behind the existing token gate', { timeout: 30000 }, async (t) => {
-  const { spawn } = await import('node:child_process');
-  const net = await import('node:net');
   const file = fixture(t), dir = path.dirname(file);
-  const listener = net.createServer();
-  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
-  const port = listener.address().port;
-  await new Promise((resolve) => listener.close(resolve));
   const registry = path.join(dir, 'providers.json');
   fs.writeFileSync(registry, JSON.stringify({ providers: [{ id: 'azure', kind: 'azure', region: 'eastus2', endpoint: 'https://fixture.openai.azure.com' }] }));
   const preload = path.join(dir, 'no-network.mjs');
   fs.writeFileSync(preload, 'globalThis.fetch = () => { throw Error("No external network permitted"); };');
-  const child = spawn(process.execPath, ['--import', preload, 'src/server.mjs'], { cwd: new URL('..', import.meta.url), env: {
-    ...process.env, HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'geo-test', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
-    AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
-    AGENT2MIND_PROVIDERS: registry, AGENT2MIND_HOST_GEO: '1.35,103.82,Singapore'
-  }, stdio: 'ignore' });
+  const server = await startServer({
+    args: ['--import', preload],
+    env: { A2M_TOKEN: 'geo-test', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
+      AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
+      AGENT2MIND_PROVIDERS: registry, AGENT2MIND_HOST_GEO: '1.35,103.82,Singapore' },
+  });
   try {
-    const base = `http://127.0.0.1:${port}`;
-    let ready = false;
-    for (let i = 0; i < 100; i++) {
-      try { await fetch(base); ready = true; break; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
-    }
-    assert.ok(ready, 'server started');
+    const { base } = server;
+    assert.ok(server.port > 0, 'server started');
     assert.equal((await fetch(base + '/api/geo')).status, 401);
     const headers = { authorization: 'Bearer geo-test' };
     const response = await fetch(base + '/api/geo', { headers });
@@ -187,8 +179,7 @@ test('setup and geo routes return cache-only snapshots behind the existing token
     assert.deepEqual(geo.endpoints, setup.geo.endpoints);
     assert.equal(fs.existsSync(path.join(dir, 'geo-cache.json')), false, 'GET did not create a cache');
   } finally {
-    child.kill();
-    await new Promise((resolve) => child.exitCode !== null || child.signalCode ? resolve() : child.once('exit', resolve));
+    await server.stop();
   }
 });
 

@@ -1943,7 +1943,7 @@ if (process.env.A2M_GEO_REFRESH !== 'off' && !TEST_SERVER) {
 
 server.listen(PORT, HOST, async () => {
   const shown = HOST === '0.0.0.0' ? '<this-host>' : HOST;
-  console.log('agent2mind  http://' + shown + ':' + PORT + (TOKEN ? '  (token required)' : '  (loopback only, no token)'));
+  console.log('agent2mind  http://' + shown + ':' + server.address().port + (TOKEN ? '  (token required)' : '  (loopback only, no token)'));
   refreshOpenRouterOnStartup();
   let st;
   try { st = await state(); } catch { return; }
