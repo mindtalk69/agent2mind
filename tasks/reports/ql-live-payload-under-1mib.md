@@ -32,3 +32,10 @@ head /api/coordination status=200 size_download=1341549
 - `node --test test/live-feed-payload.test.mjs test/live-state.test.mjs test/live-store.test.mjs test/coordination.test.mjs`
 - `grep -q 'liveCoordinationView' src/server.mjs`
 - `npm test` (2,681 tests passing)
+
+## Node 20 test fix (review B1 / N1)
+
+- Split the server test in `test/live-feed-payload.test.mjs` into:
+  1. HTTP stripping check against `/api/live/state?source=orca` and `/api/coordination` with no `node:module` hooks (runs on Node >= 20, using a stub `ORCA_CLI_COMMAND`).
+  2. `registerHooks` cache-reuse trace check guarded by `{ skip: typeof (await import('node:module')).registerHooks !== 'function' && 'registerHooks needs Node >= 22.15' }`, with defensive `import * as nodeModule from 'node:module'` in the preload and back-to-back polls within `LIVE_TTL_MS`.
+- Re-verified on Node `v22.23.3`: `node --test test/live-feed-payload.test.mjs` (11 passing), `! grep -n "^import { registerHooks }" test/live-feed-payload.test.mjs`, and `npm test` (2,682 tests passing, 0 skipped).
