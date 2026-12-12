@@ -165,7 +165,7 @@
       "providerFallback": [],
       "providerModels": {
         "opencode-go": "glm-5.3-flash",
-        "azure-openai": "gpt-6-luna",
+        "azure-openai": "gpt-5.6-terra",
         "openrouter": "thinkingmachines/inkling-2-mini"
       }
     },
