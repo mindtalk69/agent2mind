@@ -14,6 +14,17 @@ Type: research · Impact: moderate · Deliverable: a report, no change under `sr
     panel's own cadence. Find it, and record the interval you find.
 - Payload sizes after today's merge 01ae006: live state is ~692 KB; `/api/state` is ~710 KB.
 
+## Hard rule: process control (incident 2026-12-12 19:12)
+The previous attempt ran `pkill -INT -f 'node src/server.mjs'` to stop its scratch server. That
+pattern also matched the **live 7317 service** (its command line is `node src/server.mjs`) and
+killed it, and with it the worker, which runs inside that service's cgroup.
+- Start the scratch server in the background and save its PID (`$!`). Stop it **only** with
+  `kill -INT <that PID>`.
+- **Never** use `pkill`, `killall`, `pgrep -f … | xargs kill`, or any name- or pattern-based kill.
+  Never signal a process you did not start.
+- To tell scratch servers apart, start them from the archive directory with an extra argument, for
+  example `node src/server.mjs --scratch-7319`.
+
 ## What to do
 1. Build a scratch server from `git archive HEAD` (main) in a temp dir, with **read-only copies** of
    `~/.config/agent2mind/*.jsonl` and the shared coordination journal, also in a temp dir. Run it on
