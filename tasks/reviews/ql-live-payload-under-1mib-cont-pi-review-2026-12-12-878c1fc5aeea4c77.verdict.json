@@ -1,0 +1,35 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-live-payload-under-1mib-cont",
+  "base": "e4bdec736261fae3d9cc797252e1d26e772a8077",
+  "head": "0479dfc609fb5d3a9709d2a5f4dbe20ad7a5f127",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 282,
+      "summary": "The new integration test requires Node 22.15+, breaking npm test on supported Node 20.",
+      "details": "The generated preload unconditionally imports registerHooks from node:module. Node's official module documentation marks this API as added in v22.15.0; it is unavailable on Node 20, which package.json explicitly supports with engines.node >=20. On that supported runtime the child server fails during module instantiation rather than starting, so startServer rejects and this new test fails. The successful Node 22.23.3 run does not cover that compatibility contract.\nReplace the synchronous loader-hook instrumentation with a Node-20-compatible test approach while retaining the once-per-fill/cache-invalidation assertions, and run the focused tests on Node 20 as well as the current runtime. Do not raise the minimum runtime for this bounded payload fix.\nEvidence: https://github.com/nodejs/node/blob/v22.23.3/doc/api/module.md, module.registerHooks(options), added: v22.15.0. Documentation was checked through Context7 and the official versioned source; no Node 20 executable was available locally for a direct reproduction."
+    }
+  ],
+  "checks": [
+    "Confirmed checkout HEAD is exactly 0479dfc609fb5d3a9709d2a5f4dbe20ad7a5f127; inspected git diff e4bdec736261fae3d9cc797252e1d26e772a8077 0479dfc609fb5d3a9709d2a5f4dbe20ad7a5f127 and surrounding server/live-state/test code. All four changed files are within the original allowlist.",
+    "git diff --check e4bdec736261fae3d9cc797252e1d26e772a8077 0479dfc609fb5d3a9709d2a5f4dbe20ad7a5f127: passed.",
+    "node --check src/server.mjs && node --check src/live-state.mjs: passed on Node v22.23.3.",
+    "node --test test/live-feed-payload.test.mjs test/live-state.test.mjs test/live-store.test.mjs test/coordination.test.mjs: 53 passed, 0 failed.",
+    "grep -q liveCoordinationView src/server.mjs: passed. Traced both dispatch and Orca collectors through collectCoordinationWithClaude and the cached live view; /api/coordination reads the separate full value. Cache hits return the same live object, and signature changes or TTL expiration refill both views.",
+    "npm test: 2681 passed, 0 failed, 0 skipped on Node v22.23.3 (approximately 55.4 seconds). No separate lint script is declared in package.json.",
+    "Independent copied-data HTTP measurement at reviewed HEAD: copied the state coordination log, inbox, and shared repository coordination log into a temporary directory, chmod 0444; isolated state/data/agent/project roots, disabled background assessment/audit/geo/registry work, blocked server fetch, and used an OS-assigned loopback port. GET /api/live/state?source=dispatch returned HTTP 200, 720193 bytes (<900000), 112 fleet handoffs, zero fleet or project handoffs with events. GET /api/coordination returned HTTP 200, 1344160 bytes, all 112 fleet and 112 project handoffs retaining events. Temporary copies were removed; original files were not written and live ports 7317/7417 were not contacted.",
+    "Checked report provenance: report measures implementation commit 13cdf91; git diff 13cdf91 0479dfc609fb5d3a9709d2a5f4dbe20ad7a5f127 -- src/server.mjs src/live-state.mjs is empty, so the reported implementation matches the reviewed production code.",
+    "Reviewed with the pinned karpathy-guidelines: production changes are surgical, reuse the existing projection helper, preserve eventCount and other summary fields, and avoid mutating full coordination data. Independently assessed standards and acceptance criteria without dispatching further reviewers."
+  ],
+  "unverified": [
+    "No direct Node 20 test execution; the compatibility finding is established from the unconditional import and official API introduction version.",
+    "Did not exercise the live Orca plugin/proxy, live services, or browser UI. Independent byte measurement used source=dispatch with isolated project roots; the report's source=orca sizes were not independently reproduced.",
+    "The implementation report's original copied dataset was not preserved for this review. The independent measurement uses a newer copy with 112 rather than 110 handoffs; exact historical base/head byte totals were not reproduced.",
+    "Measured size is dataset-specific, not a universal payload ceiling. This change does not bound other coordination fields, future data growth, or the aggregate size of incremental replay responses."
+  ],
+  "notes": "The requested production behavior appears correct: live handoff event arrays are omitted at both fleet and project levels, eventCount survives, /api/coordination remains full, and the projection is created once per cache fill with a stable cached reference. The rejection is limited to the newly introduced supported-runtime test regression. Only the requested verdict file was written in the worktree; no implementation changes, commits, merges, rebases, branch switches, or pushes were performed."
+}

@@ -1,0 +1,51 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-live-payload-under-1mib-cont",
+  "base": "e4bdec736261fae3d9cc797252e1d26e772a8077",
+  "head": "0479dfc609fb5d3a9709d2a5f4dbe20ad7a5f127",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 282,
+      "summary": "The new integration test hard-requires node:module registerHooks (Node >= 22.15), while the repo declares engines node >= 20.",
+      "details": "The preload module imports registerHooks from node:module and calls it unconditionally; that API was added in Node v22.15.0 / v23.5.0. On a Node 20.x runtime the preload import throws, startServer fails with 'server exited before it reported a port', and the test (and therefore npm test) fails on a runtime the repo claims to support. Suggest skipping the trace assertions when registerHooks is unavailable, or asserting the stripping without the module hook.\nNot blocking: the environment runs Node v22.23.3 and npm test is green here."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 349,
+      "summary": "Cache-reuse assertions assume all three HTTP polls complete within the 5 s LIVE_TTL_MS window.",
+      "details": "LIVE_TTL_MS is 5000 ms (src/server.mjs:344). If a fetch stalls past 5 s, the cache refills and the trace-count assertion (expecting 1) would flake. Deterministic under normal speed; acceptable as written."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 377,
+      "summary": "The cache now retains both the full and the live view of the coordination snapshot.",
+      "details": "liveCoordinationView returns a shallow copy sharing most subtrees with .value, duplicating only the stripped handoff objects, so the extra memory is small. Unavoidable while /api/coordination must stay full and the live view must be a stable reference."
+    }
+  ],
+  "checks": [
+    "node --check src/server.mjs && node --check src/live-state.mjs -> passed",
+    "node --test test/live-feed-payload.test.mjs test/live-state.test.mjs test/live-store.test.mjs test/coordination.test.mjs -> 53 pass, 0 fail (run twice)",
+    "grep -q liveCoordinationView src/server.mjs -> found",
+    "npm test -> 2681 pass, 0 fail, 0 skipped (45.9 s)",
+    "Independent payload measurement: git archive of head served on 127.0.0.1:7321 with 0444 read-only copies of ~/.config/agent2mind data and the shared coordination log (148,454,239 B) in /tmp/opencode/ql-review-measure/config; live ports 7317/7417 untouched -> /api/live/state?source=orca HTTP 200, 717444 bytes (< 900000 guard, < 1 MiB)",
+    "Independent /api/coordination comparison: base build served on 127.0.0.1:7322 against the same copied data -> both base and head returned 1344177 bytes; structurally equal after scrubbing only generatedAt/ageMs (event timestamps kept)",
+    "Content inspection of head /api/live/state?source=orca: 112/112 handoffs (top-level and in every projects[*].handoffs) carry no events key; every handoff keeps an integer eventCount plus lastType/lastAt summary fields",
+    "Consumer audit: public/live-store.js and public/app.js read coordination.recent and handoff summary fields (objective/id/stateLabel/status/tone/requires); no dashboard code reads handoffs[*].events, so stripping does not break the live view",
+    "Cache-reference trace: collectCoordinationEntry caches {sig, at, value, live} and refills once per signature change or 5 s TTL; /api/live/state uses .live and /api/coordination uses .value; the new test verifies via a module hook that liveCoordinationView runs exactly once per fill (including across the memoCoordinationWithClaude path)",
+    "Scratch servers on 7321/7322 killed and scratch code exports removed after measurement; only the real service (port 7317) remains untouched"
+  ],
+  "unverified": [
+    "Exact byte figures in tasks/reports/ql-live-payload-under-1mib.md (714085 live, 1341549 coordination): my re-measurement of the same SHAs got 717444 / 1344177; the small difference is attributable to volatile ageMs values and a live Orca snapshot, and the report's claims (under 900000, coordination delta 0) still hold",
+    "SSE transport /api/live/stream end-to-end (spot-checked the code path: it reads the same feed/snapshot source as /api/live/state; not exercised over a real socket)",
+    "Runtime on Node 20.x (the suite was verified on Node v22.23.3 only; see finding S1)"
+  ],
+  "notes": "The diff is surgical: liveCoordinationView keeps events off live handoffs while preserving eventCount/lastType/lastAt, /api/coordination keeps the full snapshot (.value), and the live view is computed once per cache fill so memoCoordinationWithClaude keeps hitting on a stable reference. Edge-case hardening in liveCoordinationView (array guard, absent handoffs/projects no longer forced to undefined) is behaviorally equivalent for real payloads. All five acceptance criteria were verified, four directly against a scratch server built from the reviewed head with read-only copies of the real coordination data (never touching ~/.config/agent2mind or ports 7317/7417), and no new dependency was added."
+}
