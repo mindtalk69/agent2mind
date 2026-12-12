@@ -5,6 +5,7 @@ import * as P from './paths.mjs';
 import { envVar, runTemplate } from './agents.mjs';
 import { dispatcherBranches, scanAgents } from './scan.mjs';
 import { liveCheck } from './verify.mjs';
+import { HEADLESS } from './headless.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
@@ -111,12 +112,24 @@ export function splitFlags(flags) {
   return tokens.map((token) => token.replace(/"([^"]*)"|'([^']*)'/g, (_, double, single) => double ?? single));
 }
 
+export function flagModel(flags) {
+  const tokens = splitFlags(flags);
+  let model = null;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token === '--model' || token === '-m') model = tokens[i + 1] ?? null;
+    else if (token.startsWith('--model=')) model = token.slice('--model='.length);
+    else if (token.startsWith('-m=')) model = token.slice(3);
+  }
+  return model;
+}
+
 export function probeLane(lane, agent, { runLive, now = () => new Date() } = {}) {
-  const run = runTemplate(agent);
+  const run = HEADLESS[agent.id]?.probe || agent.headless?.probe || runTemplate(agent);
   if (!run) return { ok: false, reason: 'no run template is configured' };
   const { status, detail, output } = liveCheck(run, splitFlags(lane.flags), runLive);
   return status === 'pass'
-    ? { ok: true, at: now().toISOString(), used: lane.model, output }
+    ? { ok: true, at: now().toISOString(), used: flagModel(lane.flags) ?? lane.model, output }
     : { ok: false, reason: detail, output };
 }
 

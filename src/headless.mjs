@@ -51,6 +51,7 @@ export const HEADLESS = {
     helpArgs: ['--help'],
     required: ['--yolo'],
     command: 'copilot -sp --yolo "$prompt"',
+    probe: ['copilot', '-s', '--yolo', '{flags}', '-p', '{prompt}'],
     docs: 'https://docs.github.com/en/copilot/get-started/cli-quickstart'
   },
   // Three different things, verified against `grok help` on grok 1.0.62:
@@ -63,5 +64,12 @@ export const HEADLESS = {
     required: ['-p', '--single', '--output-format'],
     command: 'grok --always-approve -p "$prompt"',
     docs: '~/.grok/docs/user-guide/14-headless-mode.md'
+  },
+  // pi's -p/--print is a switch: the prompt is positional, so the default
+  // [prefix, ...flags, prompt] order works. No run template: dispatch uses
+  // agent-dispatch's own pi branch.
+  pi: {
+    helpArgs: ['--help'],
+    probe: ['pi', '-p']
   }
 };

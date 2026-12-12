@@ -128,7 +128,19 @@ export function liveCheck(run, flags, runLive = runLiveCommand) {
   try {
     cwd = fs.mkdtempSync(path.join(tmpdir(), 'a2m-headless-'));
     const [bin, ...prefix] = run;
-    const args = [...prefix, ...flags, 'Reply with exactly: OK'];
+    const prompt = 'Reply with exactly: OK';
+    let args;
+    if (prefix.includes('{flags}') || prefix.includes('{prompt}')) {
+      args = [];
+      for (const token of prefix) {
+        if (token === '{flags}') args.push(...flags);
+        else if (token === '{prompt}') args.push(prompt);
+        else args.push(token);
+      }
+      if (!prefix.includes('{prompt}')) args.push(prompt);
+    } else {
+      args = [...prefix, ...flags, prompt];
+    }
     const output = String(runLive(bin, args, { cwd, timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' }));
     // Kilo can exit 0 on provider errors, so require OK on stdout as well.
     const result = output.includes('OK') ? pass('live', label, 'the CLI exited successfully and returned OK')

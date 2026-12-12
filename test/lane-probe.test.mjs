@@ -4,8 +4,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as lanes from '../src/lane.mjs';
-import { verifyAgent } from '../src/verify.mjs';
-
+import { liveCheck, verifyAgent } from '../src/verify.mjs';
 const pin = 'azfoundry/gpt-6-astra';
 const lane = { agent: 'kilocode', lane: 'core', model: pin, flags: `--model ${pin}`, capabilities: ['core'] };
 const agent = { id: 'kilocode' };
@@ -66,6 +65,73 @@ test('probeLane skips the live runner when the agent has no run template', () =>
   assert.deepEqual(lanes.probeLane(lane, { id: 'no-template' }, { runLive }), {
     ok: false, reason: 'no run template is configured'
   });
+});
+
+test('liveCheck splices flags and prompt into a probe template', () => {
+  let invocation;
+  const result = liveCheck(
+    ['copilot', '-s', '--yolo', '{flags}', '-p', '{prompt}'],
+    ['--model', 'fusion'],
+    (bin, args) => {
+      invocation = { bin, args };
+      return 'OK';
+    }
+  );
+  assert.equal(result.status, 'pass');
+  assert.deepEqual(invocation, {
+    bin: 'copilot',
+    args: ['-s', '--yolo', '--model', 'fusion', '-p', prompt]
+  });
+});
+
+test('liveCheck keeps the legacy prefix-flags-prompt order without placeholders', () => {
+  let invocation;
+  liveCheck(['demo', '-p'], ['--model', 'm'], (bin, args) => {
+    invocation = { bin, args };
+    return 'OK';
+  });
+  assert.deepEqual(invocation, { bin: 'demo', args: ['-p', '--model', 'm', prompt] });
+});
+
+test('liveCheck appends the prompt when a template only has a flags placeholder', () => {
+  let invocation;
+  liveCheck(['demo', '{flags}'], ['--model', 'm'], (_bin, args) => {
+    invocation = args;
+    return 'OK';
+  });
+  assert.deepEqual(invocation, ['--model', 'm', prompt]);
+});
+
+test('probeLane probes pi with its probe argv and records the model from flags', () => {
+  let invocation;
+  const result = lanes.probeLane(
+    { agent: 'pi', model: 'grok-4.7', flags: '--model azure/grok-4.7' },
+    { id: 'pi' },
+    { runLive: (bin, args) => { invocation = { bin, args }; return 'OK'; } }
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.used, 'azure/grok-4.7');
+  assert.deepEqual(invocation, { bin: 'pi', args: ['-p', '--model', 'azure/grok-4.7', prompt] });
+});
+
+test('probeLane probes copilot through its probe template', () => {
+  let invocation;
+  const result = lanes.probeLane(
+    { agent: 'copilot', model: 'fusion', flags: '--model fusion' },
+    { id: 'copilot' },
+    { runLive: (bin, args) => { invocation = { bin, args }; return 'OK'; } }
+  );
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.used, 'fusion');
+  assert.deepEqual(invocation, {
+    bin: 'copilot',
+    args: ['-s', '--yolo', '--model', 'fusion', '-p', prompt]
+  });
+});
+
+test('flagModel reads the last model flag', () => {
+  assert.equal(lanes.flagModel(''), null);
+  assert.equal(lanes.flagModel('-m a --model b'), 'b');
 });
 
 test('verifyAgent still uses composed strategy flags for its live check', () => {
