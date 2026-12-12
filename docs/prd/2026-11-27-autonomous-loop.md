@@ -92,7 +92,7 @@ JEV call itself.
 | T4 | **Done 2026-11-29** (codex; `src/plan-intake.mjs` 2 rounds codebuddy + muse accept; wiring 2 rounds dsh + codebuddy accept): every supervisor tick submits ready tasks of authorized plans (dependencies accepted, current authorized revision) as Hermes jobs with a generated brief; no resubmission while any attempt of the task is unfinished (any revision); missing fields are skipped, not guessed; off when a caller injects its own store. The review loop now uses the plan gate's `requiresReview` (decision 2026-11-29: high-impact work is gated under every policy, also advisory/disabled). Follow-ups (T4+): a persistent intake error is only in the tick result, not an inbox notice (dsh N2); the import-failure catch is untested. Was: authorized plan tasks submitted as Hermes jobs | core | — |
 | T5 | **Done 2026-12-03** (dispatch: A2/T5 contract, agent-dispatch as adapter #1, merge 672a956, ROUTING-LOG 2026-12-03; completion polling: R1 merge 07faca6 + R1b merge 4948c60, ROUTING-LOG 2026-12-03; plan `a2a-spike` A2, brief `tasks/runtime-adapter-contract.md`) Runtime adapter contract (dispatch, status, done, cancel); agent-dispatch as adapter #1 | core, api | open decision D1 |
 | T6 | **Done 2026-11-28** (codex; merge 85bb70d; dsh + muse accept r2): Completion ingestion: worker done → verify → `markVerifying` → review task; failure → `failure()` | core | T5 |
-| T7 | **Open** (blocked on decision D2, still open 2026-12-13) Orca adapter (`orca orchestration worker-start`, worker_done) | api | T5, D2 |
+| T7 | **Unblocked 2026-12-13** (D2 decided: Option 1; T7a fixture capture by the orchestrator, then T7b adapter) Orca adapter (`orca orchestration worker-start`, worker_done) | api | T5, D2 |
 | T-A2A | **In progress 2026-12-03** (operator chose a bounded spike): A2A as one runtime adapter, outbound client only, not wired to live lanes. A1 spec evidence `tasks/a2a-spec-evidence.md`; A3 client `tasks/a2a-client-adapter.md`. Live wiring and inbound A2A (Hermes as server) need an operator decision after the spike | research, core | T5 |
 | T8 | **Done 2026-11-29**: `src/task-type-lint.mjs` (copilot, 2 rounds, codebuddy + muse accept) wired into `validatePlan` by the orchestrator (codebuddy accept): unknown task type blocks; type vs files mismatch and an all-core plan are advisory. Follow-ups (T8+): review tasks whose files are `*.md` get a false docs-mismatch advisory (codebuddy N1); two unknown types on one task give two findings with the same id (N2). Was: task-type lint at plan validation (R1) | core | — |
 | T9 | **Done 2026-12-05** (T9-docs + T9-docs-fix merged 3a29914, ROUTING-LOG 2026-12-05; T21-fix merge da5a650 removed the phrase; `grep -c "does not run the dispatch queue" CLAUDE.md` = 0) Tests per task; README/GUIDE/HANDOFF; CLAUDE.md "does not run the dispatch queue" corrected | tests, docs | each |
@@ -108,7 +108,7 @@ JEV call itself.
 | T13 | **Done 2026-11-28** (codex; merge b808d33; codebuddy accept): No blocking child-process calls on the server path (48 sync sites in 20 files); scans run async with timeouts or in a worker thread; serve the last snapshot while refreshing. Measured 2026-11-27: cold `/api/roles` waited 8.5 s behind the state build, warm 2 ms. Likely the same cause as T0 | core, perf | — |
 | T13b | **Done 2026-11-28** (dsh; merge 54e01ea; muse + agy accept): Startup still blocks: right after a restart (2026-11-28) a cheap `/api/roles` waited 5.6 s while the first state build, the supervisor warm tick and the capability registry ran; steady state is 3 ms. Find the remaining sync work on startup | core, perf | T13 ✓ |
 | T13c | **Done 2026-11-28** (copilot on mai-code-2; merge f1e61c0; muse + dsh accept): The assessment supervisor's warm tick (4 s after start) blocks ~2 s per `store.list()` on a real job history (found by dsh in T13b; outside its files). Make the store read async or index it | core, perf | T13b |
-| T6b | **In progress 2026-12-13** (UI split `t6b-ui-live-store-worker-done`, brief in wave-1 commit cffef2d, worker branch `agent/agy/t6b-ui-live-store-worker-done-run-2`; core part `t6b-core-lease-terminal-atomic` briefed in wave-2 commit 33bd312, follows) T6 review follow-ups: live dashboard client (`public/live-store.js` COORDINATION_TYPES, legacy list, coordinationEffectsFor) does not know `worker.done` (UI, agy); lease-owner check and save are read-then-write (`src/assessment.mjs` ~916-939); terminal state save and coordination emit are not atomic (~1047, ~939) | ui, core | T6 ✓ |
+| T6b | **In progress 2026-12-13** (UI part merged 0bccbeb; UI split `t6b-ui-live-store-worker-done`, brief in wave-1 commit cffef2d, worker branch `agent/agy/t6b-ui-live-store-worker-done-run-2`; core part `t6b-core-lease-terminal-atomic` briefed in wave-2 commit 33bd312, follows) T6 review follow-ups: live dashboard client (`public/live-store.js` COORDINATION_TYPES, legacy list, coordinationEffectsFor) does not know `worker.done` (UI, agy); lease-owner check and save are read-then-write (`src/assessment.mjs` ~916-939); terminal state save and coordination emit are not atomic (~1047, ~939) | ui, core | T6 ✓ |
 | T13d | **Done 2026-11-29** (codex; merge 0c231b5; muse + dsh accept): Flaky test: after the T13b merge one `npm test` run had 1 failure under load (T27 worker running in parallel); the next 3 full runs and 8 runs of the timing suites passed. Identified 2026-11-28: `server stays responsive during cold/refresh scans and shares one refresh` (test/scan-async.test.mjs, T13) fails ~1 in 4 full runs under load. Widen or remove the timing dependence | tests | T13b ✓ |
 | T27b | **In progress 2026-12-13** (brief `t27b-pin-roles-tests` in wave-2 commit 33bd312; queued behind the worker-isolation merge, whose fix2 was authorized 2026-12-12, ROUTING-LOG, and is unmerged; was partly done 2026-11-28: T6 tests pinned in 8133b57; what remains: the other assessor test files still read live roles.json, per that commit message): Tests read live config: assessor tests that do not inject `readRoles` depend on `data/roles.json`; after T28 (policy mandatory) the T6 completion tests failed until the lead pinned the policy. Pin roles in the other 7 assessor test files (or default `readRoles` in a shared test fixture) | tests | T27 ✓ |
 | T31 | **Done 2026-11-28** (claude, exception; merge 208ffc8; muse + agy accept): Project lane pins win at dispatch: `agent-dispatch` sources `env.sh` (line 28) and its plain exports replaced the per-project flags from `agent-project`; all 5 copilot tasks of 2026-11-28 ran Auto (GPT-6-Luna x4, GPT-6.1-Terra), codex 6.1 not 6.2, agy Flash not Hydrogen. env.sh now writes defaults (`${X-value}`). Follow-up for T10: compare pin vs model actually used (copilot session log) | core (orchestrator, config) | — |
@@ -184,6 +184,13 @@ or `api`; `fleet.json` has no `policy.recovery`, so the automatic recovery budge
 
 ## Decisions
 
+- **D2 (decided 2026-12-13, operator):** Option 1 of `tasks/reports/d2-orca-worker-done-options.md`.
+  agent2mind learns that an Orca worker finished by polling state without consuming anything:
+  `worker-show` / `worker-list` plus `task-list`, with `inbox` read only for enrichment. It never
+  runs `orchestration check`, so the coordinator's inbox is untouched. T7 is split into T7a and T7b.
+  - T7a: capture one live non-legacy fixture (orchestrator; starting a worker is a dispatch).
+  - T7b: the adapter (start, status, cancel), built from that fixture.
+
 - **D14 (decided 2026-11-28):** the dedicated reviewer stays a separate, read-only session that also
   reviews the orchestrator; it caught two security holes in orchestrator code today. Next: structured
   verdicts (T25), a reviewer pool with two reviewers for high-impact work (T26), automatic review
@@ -228,8 +235,7 @@ or `api`; `fleet.json` has no `policy.recovery`, so the automatic recovery budge
 
 ## Open decisions
 
-- **D2** How Orca's `worker_done` is consumed without taking the coordinator's inbox
-  (`orchestration check` is a FIFO that consumes deliveries).
+None. D2 was decided on 2026-12-13 (see Decisions).
 
 
 ## Out of scope
