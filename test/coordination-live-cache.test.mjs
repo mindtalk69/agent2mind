@@ -140,7 +140,7 @@ describe('live coordination cache (server)', () => {
     // unchanged: with the logs unreadable the re-read yields no handoffs.
     fs.chmodSync(coord, 0o000);
     fs.chmodSync(shared, 0o000);
-    await delay(5500);
+    await delay(30500);
     const expired = await getCoordination();
     assert.equal(expired.handoffs.length, 0);
     fs.chmodSync(coord, 0o600);

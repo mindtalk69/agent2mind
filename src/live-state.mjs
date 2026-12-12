@@ -702,7 +702,7 @@ export function createLiveFeed({
     lastSyncAt: null, lastReadAt: null, lastError: null,
     context: null, dispatcher: null, orca: null, run: null,
     patches: [], replaySize: 0, subscribers: new Set(), timer: null, heartbeatTimer: null,
-    inflight: false, failures: 0, staleSince: null,
+    inflight: null, lastCollectAt: null, failures: 0, staleSince: null,
     nowIso: () => now().toISOString(),
     pollMs: source === 'orca' ? orcaPollMs : pollMs,
     heartbeatMs, replayLimit, replayBytes, maxBackoffMs, coordinationRefreshMs
@@ -744,9 +744,7 @@ export function createLiveFeed({
     now: now()
   });
 
-  async function collectOnce({ force = false } = {}) {
-    if (feed.inflight && !force) return { ok: false, busy: true };
-    feed.inflight = true;
+  async function collectOnce() {
     try {
       const raw = await collect();
       const nextTasks = mergeAttemptHistory(feed.tasks, raw.tasks || []);
@@ -772,6 +770,7 @@ export function createLiveFeed({
       feed.lastError = null;
       feed.lastReadAt = feed.nowIso();
       feed.lastSyncAt = feed.lastReadAt;
+      feed.lastCollectAt = now().getTime();
       feed.staleSince = null;
       feed.tasks = nextTasks;
       feed.byId = nextById;
@@ -881,8 +880,6 @@ export function createLiveFeed({
         emit(message);
       }
       return { ok: false, error: detail };
-    } finally {
-      feed.inflight = false;
     }
   }
 
@@ -915,7 +912,7 @@ export function createLiveFeed({
     const run = async () => {
       feed.timer = null;
       if (!feed.subscribers.size) return;
-      await collectOnce();
+      await feedApi.refresh();
       if (feed.subscribers.size) {
         const base = feed.pollMs;
         const wait = feed.failures ? Math.min(feed.maxBackoffMs, base * 2 ** Math.min(feed.failures, 5)) : base;
@@ -939,7 +936,7 @@ export function createLiveFeed({
     };
   }
 
-  return {
+  const feedApi = {
     get bootId() { return bootId; },
     get seq() { return feed.seq; },
     get revision() { return feed.revision; },
@@ -969,10 +966,16 @@ export function createLiveFeed({
       };
     },
     async ready() {
-      if (!feed.initialized) await collectOnce();
+      if (!feed.initialized) await feedApi.refresh();
       return snapshot();
     },
-    async refresh() { return collectOnce({ force: true }); },
+    async refresh({ maxAgeMs = 0 } = {}) {
+      if (feed.inflight) return feed.inflight;
+      if (feed.lastCollectAt != null && now().getTime() - feed.lastCollectAt < maxAgeMs) return { ok: true, cached: true };
+      const collecting = collectOnce();
+      feed.inflight = collecting;
+      try { return await collecting; } finally { if (feed.inflight === collecting) feed.inflight = null; }
+    },
     stop() {
       if (feed.timer) clearTimeout(feed.timer);
       if (feed.heartbeatTimer) clearInterval(feed.heartbeatTimer);
@@ -981,4 +984,5 @@ export function createLiveFeed({
       feed.subscribers.clear();
     }
   };
+  return feedApi;
 }
