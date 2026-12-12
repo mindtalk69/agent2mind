@@ -1,0 +1,38 @@
+{
+  "verdict": "reject",
+  "reviewer": "codebuddy/kimi-k3.1-pro",
+  "task": "ql-worker-isolation-cancel-fix",
+  "base": "2c221e845c3258adc0ec2d5b1521901f3fb2dd5c",
+  "head": "562b8fe8098fda45d4cf6291a222cdd80e577467",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 72,
+      "summary": "Unit names are not unique for two dispatches of the same job in the same millisecond.",
+      "details": "The suffix is derived only from job.id, job.run, and now(). Calling workerScope twice with the same job and a fixed timestamp returned the identical unit a2m-worker-agent-codex-same-1-f8e235.scope. Date.now() has millisecond resolution, so per-dispatch uniqueness is not guaranteed; a duplicate active unit can make the second launch fail or make cancellation target the wrong dispatch. Use a per-call random or monotonic nonce and add a same-timestamp regression test. The current test advances the clock between dispatches and misses this case."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "test/runtime-adapter.test.mjs",
+      "line": 221,
+      "summary": "The async continuation test can launch a real systemd probe despite mocking spawnSync.",
+      "details": "This defaultDispatch call supplies exec but no spawn or scope override. On a host with systemd-run and /run/user/<uid>, defaultDispatch therefore uses probeWorkerScopeAsync, which calls the real execFileAsync('systemd-run', ...); mocking childProcess.spawnSync does not intercept it. This host has both prerequisites, so the unmodified test would start a real a2m-probe scope, violating the explicit test constraint. Inject the probe runner here (or disable scope for this unrelated test) and audit the similar async defaultDispatch calls in test/review-gate.test.mjs."
+    }
+  ],
+  "checks": [
+    "git diff --check 2c221e845c3258adc0ec2d5b1521901f3fb2dd5c 562b8fe8098fda45d4cf6291a222cdd80e577467 -> passed",
+    "node --check src/runtimes/agent-dispatch.mjs && node --check src/assessment.mjs -> passed",
+    "node --test test/worker-isolation.test.mjs test/runtime-adapter.test.mjs test/assessment-decide-guards.test.mjs with default runtime-dir probes disabled by a NODE_OPTIONS safety preload -> 53 passed, 0 failed",
+    "npm test with the same safety preload -> 2701 passed, 0 failed",
+    "Direct workerScope reproduction with identical job and fixed timestamp -> identical unit names (equal=true)"
+  ],
+  "unverified": [
+    "Real systemd-run and systemctl integration was intentionally not exercised.",
+    "Stock npm test without the safety preload was not run because the current tests would attempt real systemd probes on this host.",
+    "The production async no-spawn probe path was reviewed statically but not executed against a mocked async child process."
+  ],
+  "notes": "Reviewed exactly the requested base/head diff. Probe-first dispatch, no retry after a scoped nonzero exit, the ENOENT fallback, late-ack cancellation through the runtime adapter, and invalid_scope handling are present and their mocked tests pass under the safety guard. The reject is for the per-dispatch uniqueness failure and the tests' real-systemd side effect above."
+}

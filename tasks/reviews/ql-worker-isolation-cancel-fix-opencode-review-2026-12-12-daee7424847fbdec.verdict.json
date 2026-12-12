@@ -1,0 +1,75 @@
+{
+  "verdict": "reject",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-worker-isolation-cancel-fix",
+  "base": "2c221e845c3258adc0ec2d5b1521901f3fb2dd5c",
+  "head": "562b8fe8098fda45d4cf6291a222cdd80e577467",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 186,
+      "summary": "The async probe bypasses the injected exec and runs the real systemd-run in tests, starting real transient scope units during npm test.",
+      "details": "In the exec path, when no spawn is injected the probe goes through probeWorkerScopeAsync, which calls execFileAsync directly (line 116) instead of the injected exec. Tests that exercise async dispatch with only an exec mock and no scope override still get a scope on this host (real uid 999, /run/user/999 exists, systemd-run found), so the real probe binary runs. Affected callsites: test/runtime-adapter.test.mjs:221, test/review-gate.test.mjs:251 and test/review-gate.test.mjs:1468.\n\nVerified empirically on this host: replicating the exact callsite shape (defaultDispatch with exec-only injection, default uid/which/exists) yields { ok: true, ..., scope: 'a2m-worker-...' }, which means probeWorkerScopeAsync ran the real `systemd-run --user --scope --quiet --collect --unit a2m-probe-<pid>-<ts>.scope -- true` and it succeeded; a successful systemd-run --scope is a real transient systemd unit started by the test process. A bare probeWorkerScope call in the test environment also returned { ok: true } (exit 0). The task constraint says 'never start a real systemd unit ... in tests' and the brief repeats 'Never start a real systemd unit in tests'. On hosts whose user manager is unreachable nothing starts and the probe fails, so the same tests silently take the unscoped path: test coverage and side effects are host-dependent instead of hermetic.\n\nFix: route the async probe through the injected exec when one is present (the same injection seam the dispatch itself uses), or otherwise guarantee tests never reach execFileAsync for the probe; adjust the three affected tests to inject the probe. The probe result must also not silently differ between hosts."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 96,
+      "summary": "The probe's try/catch swallows mock assertion errors and caches the failure for 10 minutes, so test guards pass by accident.",
+      "details": "In test/completion.test.mjs:258 the global spawnSync mock asserts every call is either node or a scoped systemd-run dispatch (args includes process.execPath). The new probe call (args ending in 'true') violates that assertion, but the AssertionError is thrown inside probeWorkerScope's try/catch (lines 94-98), converted into a probe failure, and written into the module-level cache for 10 minutes. The test therefore passes without its guard ever seeing the probe call, and the cached ok:false result also makes every later defaultDispatch in the same file skip the probe. The ERR_ASSERTION exclusion in isSpawnErrorBeforeRun (line 127) exists to keep this swallowed error from triggering the unscoped retry. A test-visible probe seam (as in B1) removes both the swallow and the cache coupling."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 197,
+      "summary": "The ENOENT fallback drops the failure reason while the probe-failure fallback reports one.",
+      "details": "When the probe fails, the unscoped result carries reason: probe.reason. When the probe succeeds but the scoped launch fails before start (isSpawnErrorBeforeRun, e.g. ENOENT), the retry returns result(retryRun, { isolation: 'none' }) with no reason field, so the scoped launcher's spawn error message is lost from the dispatch record (detail only shows the retry run's output tail). The base behavior surfaced a one-line reason for every fallback. Carry the scoped error message (e.g. run.error.message) into the reason here too."
+    },
+    {
+      "id": "S3",
+      "severity": "note",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 72,
+      "summary": "Unit-name uniqueness degrades to the millisecond clock for same-branch re-dispatch.",
+      "details": "The suffix is sha(String(job.id) + now(), 6); two dispatches of the same branch and job within the same millisecond produce identical unit names, which systemd would refuse to start twice concurrently. The tests advance the clock to get distinct units. Practical risk is low (same-job re-dispatch within 1 ms is implausible) but the uniqueness claim rests on clock granularity, not on a counter or a per-dispatch random value."
+    },
+    {
+      "id": "S4",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2257,
+      "summary": "cancelStop.pending is left true forever when the in-flight dispatch fails after the cancel.",
+      "details": "Cancel while dispatch.status === 'requested' records { ok: false, pending: true, detail: 'dispatch pending; worker is stopped when the dispatch is acknowledged' }. If the dispatch then resolves ok:false, staging the failed status throws AssessmentRunStopped (state is terminal), run() swallows it, and the job keeps the pending cancelStop even though no worker exists and nothing will ever acknowledge or stop. The stale 'stop pending' record can mislead the orchestrator reviewing the cleanup. Consider clearing or annotating pending on a failed dispatch after cancel."
+    },
+    {
+      "id": "S5",
+      "severity": "note",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 127,
+      "summary": "isSpawnErrorBeforeRun carries a test-only ERR_ASSERTION carve-out in production code.",
+      "details": "spawnSync spawn errors always carry string codes like ENOENT; ERR_ASSERTION can only appear when a test mock's assert throws inside the injected spawn/exec. The exclusion is a deliberate test-shaped carve-out (see S1); fine to keep once the probe seam is fixed, but it should not be needed for the probe path anymore."
+    }
+  ],
+  "checks": [
+    "node --check src/runtimes/agent-dispatch.mjs && node --check src/assessment.mjs -> passed",
+    "node --test test/worker-isolation.test.mjs test/runtime-adapter.test.mjs test/assessment-decide-guards.test.mjs -> 53 pass, 0 fail",
+    "npm test -> 2701 pass, 0 fail",
+    "git diff 2c221e845c3258adc0ec2d5b1521901f3fb2dd5c 562b8fe8098fda45d4cf6291a222cdd80e577467 reviewed file by file; only src/runtimes/agent-dispatch.mjs, src/assessment.mjs and 4 test files touched (no bin/agent-project or /usr/local/bin/agent-dispatch change, no new dependency, no process-killing code)",
+    "Probe-first design verified: defaultDispatch probes (systemd-run ... -- true) before any scoped launch; scoped launcher exit != 0 no longer triggers an unscoped retry (test 'does not retry when probe succeeds and scoped launcher exits non-zero', both sync and exec paths); ENOENT-without-stdout before start falls back exactly once in both paths",
+    "Unique unit names: two same-branch dispatches get distinct units (tests advance the clock); long branch keeps the 200-char cap with the suffix preserved",
+    "cancelDispatch: invalid_scope returned for '-bad', '--user', 'bad scope', 'bad/scope', '..', 123 without spawning; empty string also rejected by the regex",
+    "Late-ack cancel: decide cancel while dispatch.status === 'requested' records cancelStop pending and does not call adapter cancel; the late acknowledgment (acknowledged-after-cancel) then calls adapter cancel exactly once with the stored scope and persists { ok: true, pending: false } for both sync and async adapters (test/assessment-decide-guards.test.mjs updated to expect 2 store records)",
+    "Empirical B1 evidence: bare probeWorkerScope({ env: { XDG_RUNTIME_DIR: '/run/user/999' } }) from the test environment returns { ok: true }; a replicated exec-only defaultDispatch call returns a scope, proving the real systemd-run probe runs during npm test on this host",
+    "recordCancelStop guard re-read (state === 'cancelled' && run matches) prevents a stop record on the wrong run; unknown runtime in stopCancelledWorker is caught and persisted as a failed stop"
+  ],
+  "unverified": [
+    "A real worker launch through systemd-run --scope in production (only the probe path was exercised live; the dispatch path was reviewed by code and tests)",
+    "Behavior on hosts without a reachable user manager beyond the code path reasoning (probe fails -> unscoped with reason)",
+    "a2a runtime adapter's cancel() integration with stopCancelledWorker beyond its contract (only agent-dispatch cancel was exercised)"
+  ],
+  "notes": "The revision does what it claims: scope is decided by a cached 10-minute probe before dispatch, so the stderr-regex retry and its double-dispatch risk are gone; a pre-run ENOENT still falls back exactly once; units are unique per dispatch modulo milliseconds; a worker acknowledged after cancel is stopped exactly once through the runtime adapter with a run-guarded record; invalid_scope is a proper error code; the full suite is green and constraints around /usr/local/bin/agent-dispatch, bin/agent-project, dependencies and rule 15 are respected. The one blocker is test hermeticity: the async probe bypasses the exec injection seam and demonstrably executes real systemd-run during npm test on a bus-enabled host, which the brief explicitly forbids and which makes several tests host-dependent. Routing the probe through the injected exec (or another seam tests can control) plus the two small should-fixes would make this an easy accept."
+}
