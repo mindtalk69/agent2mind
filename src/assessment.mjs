@@ -540,15 +540,26 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         return write(structuredClone({ ...job, updatedAt: new Date().toISOString() }));
       });
     },
-    acknowledgeDispatchAfterCancel(id, { run, branch, runtime, ref, now }) {
+    acknowledgeDispatchAfterCancel(id, { run, branch, runtime, ref, scope = null, now }) {
       return withStoreLock('acknowledgeDispatchAfterCancel', () => {
         const current = readAll().get(id);
         const dispatch = current?.steps.dispatch;
         if (!stoppedDuringRun(current) || current.run !== run || !['requested', 'acknowledged'].includes(dispatch?.status)) return null;
         // Preserve the terminal decision. Only the dispatch acknowledgment may be added.
         return write(structuredClone({ ...current, updatedAt: iso(now), steps: { ...current.steps, dispatch: {
-          ...dispatch, status: 'acknowledged-after-cancel', branch, runtime, ref, at: iso(now)
+          ...dispatch, status: 'acknowledged-after-cancel', branch, runtime, ref, ...(scope && { scope }), at: iso(now)
         } } }));
+      });
+    },
+    recordCancelStop(id, { run, ok, detail, at }) {
+      return withStoreLock('recordCancelStop', () => {
+        const current = readAll({ fresh: true }).get(id);
+        if (!current || current.state !== 'cancelled' || current.run !== run) return null;
+        return write(structuredClone({
+          ...current,
+          updatedAt: at,
+          steps: { ...current.steps, cancelStop: { ok: !!ok, detail: detail ?? null, at } }
+        }));
       });
     },
     backfillDeliveries(events, now) {
@@ -1830,13 +1841,17 @@ export function createAssessor(overrides = {}) {
       if (result && result.ok) {
         const launchedBranch = result.branch || branch;
         const ref = result.ref ?? null;
+        const scope = result.scope ?? null;
         try {
-          job = stage(job, 'dispatch', { status: 'acknowledged', agent: local.proposed.agent, model: local.proposed.model, branch: launchedBranch, runtime, ref });
-          emit(job, 'dispatch.acknowledged', { from: local.proposed.agent, to: 'hermes', agent: local.proposed.agent, status: 'acknowledged', detail: `dispatcher accepted ${launchedBranch}${result.detail ? ': ' + result.detail : ''}`.slice(0, 600), data: { branch: launchedBranch } });
+          job = stage(job, 'dispatch', {
+            status: 'acknowledged', agent: local.proposed.agent, model: local.proposed.model,
+            branch: launchedBranch, runtime, ref, ...(scope && { scope })
+          });
+          emit(job, 'dispatch.acknowledged', { from: local.proposed.agent, to: 'hermes', agent: local.proposed.agent, status: 'acknowledged', detail: `dispatcher accepted ${launchedBranch}${result.detail ? ': ' + result.detail : ''}`.slice(0, 600), data: { branch: launchedBranch, ...(scope && { scope }) } });
           return { ok: true, job: report(job, 'dispatched', `${summaryBase} Dispatch status: acknowledged (${launchedBranch}).`, { patch: { dispatchedAt: iso(deps.now()) } }) };
         } catch (e) {
           if (!(e instanceof AssessmentRunStopped)) throw e;
-          const terminal = store.acknowledgeDispatchAfterCancel(id, { run: job.run, branch: launchedBranch, runtime, ref, now: deps.now() });
+          const terminal = store.acknowledgeDispatchAfterCancel(id, { run: job.run, branch: launchedBranch, runtime, ref, scope, now: deps.now() });
           if (!terminal) {
             const current = store.get(id);
             if (current?.run > job.run) {
@@ -2194,10 +2209,47 @@ export function createAssessor(overrides = {}) {
         return decided({ ok: true, job: authorized });
       }
       if (decision === 'cancel') {
+        const priorState = job.state;
         const cancelled = save(job, { state: 'cancelled', lease: null }, ifCurrent ? {
           ifCurrent: (current) => isDeepStrictEqual(current, job) && ifCurrent(current)
         } : undefined);
-        return cancelled ? decided({ ok: true, job: cancelled }) : { ok: false, error: 'assessment_changed' };
+        if (!cancelled) return { ok: false, error: 'assessment_changed' };
+        let finalJob = cancelled;
+        if (['dispatched', 'running', 'verifying'].includes(priorState)) {
+          const { runtime, ref, branch } = cancelled.steps.dispatch || {};
+          const formatStop = (res) => ({
+            ok: Boolean(res?.ok),
+            detail: String(res?.detail || res?.error || (res?.ok ? 'stopped' : 'cancel failed')).slice(0, 400),
+            at: iso(deps.now())
+          });
+          const persistStop = (res) => {
+            try {
+              return store.recordCancelStop(cancelled.id, { run: cancelled.run, ...formatStop(res) });
+            } catch {
+              return null;
+            }
+          };
+          try {
+            const adapter = getAdapter({ runtime });
+            const stopResult = adapter.cancel({
+              task: cancelled.task,
+              ref: ref ?? null,
+              branch: branch ?? null,
+              job: cancelled
+            });
+            if (stopResult && typeof stopResult.then === 'function') {
+              stopResult.then(
+                (res) => persistStop(res),
+                (err) => persistStop({ ok: false, detail: err?.message || String(err) })
+              ).catch(() => {});
+            } else {
+              finalJob = persistStop(stopResult) || finalJob;
+            }
+          } catch (err) {
+            finalJob = persistStop({ ok: false, detail: err?.message || String(err) }) || finalJob;
+          }
+        }
+        return decided({ ok: true, job: finalJob });
       }
       if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));
       if (decision === 'retry' || decision === 'reassign') {

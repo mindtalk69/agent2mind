@@ -1265,7 +1265,7 @@ test('the supervisor default dispatch and verdict reading use no synchronous chi
   let calls = 0;
   const assessor = createAssessor({ ...s.options, dispatch: undefined,
     execDispatch: async (bin, args) => {
-      assert.equal(bin, process.execPath);
+      assert.ok(bin === process.execPath || (bin === 'systemd-run' && args.includes(process.execPath)));
       assert.ok(args.includes('--base'));
       assert.ok(args.includes(s.job.steps.dispatch.branch));
       calls += 1;

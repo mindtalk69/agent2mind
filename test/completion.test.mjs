@@ -255,7 +255,7 @@ test('same-agent recovery dispatches to distinct deterministic branches and pres
   const s = setup(t);
   const branches = [];
   t.mock.method(childProcess, 'spawnSync', (bin, args) => {
-    assert.equal(bin, process.execPath);
+    assert.ok(bin === process.execPath || (bin === 'systemd-run' && args.includes(process.execPath)));
     branches.push(args[args.indexOf('--branch') + 1]);
     return { status: 0, stdout: 'accepted' };
   });
