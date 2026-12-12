@@ -9,6 +9,7 @@ import {
   createPlanStore, validatePlan, applyValidation, authorizePlan, dispatchGate,
   authorizeRecovery, recordRevalidation, cancelPlan, amendPlan
 } from '../src/plan.mjs';
+import { readPinnedRoles } from './helpers/pinned-roles.mjs';
 
 function setup(t, { maxAttempts = 2, impact = 'routine', dispatchOk = true, advisoryRoutine, continueFrom } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-plan-recovery-'));
@@ -40,7 +41,7 @@ function setup(t, { maxAttempts = 2, impact = 'routine', dispatchOk = true, advi
   let outcome = 'accept';
   const dispatched = [];
   const events = [];
-  const assessor = createAssessor({
+  const assessor = createAssessor({ readRoles: readPinnedRoles,
     store, planStore, now: () => now, cache: createEvidenceCache({ file: path.join(dir, 'cache.json') }),
     config: { assessor: { advisoryRoutine } },
     readCaps: () => ({ generatedAt: new Date(now).toISOString(), agents: workers }),

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { relatedTests } from '../src/brief-precheck.mjs';
+import { readPinnedRoles } from './helpers/pinned-roles.mjs';
 
 const source = 'src/a.mjs';
 const testFile = 'test/a.test.mjs';
@@ -124,7 +125,7 @@ test('returns a failure for a non-git directory', (t) => {
 function submission(projectRoot) {
   const store = createAssessmentStore({ file: path.join(projectRoot, 'jobs.jsonl') });
   const events = [];
-  const assessor = createAssessor({ store, record: (event) => { events.push(event); return {}; } });
+  const assessor = createAssessor({ readRoles: readPinnedRoles, store, record: (event) => { events.push(event); return {}; } });
   const pkg = {
     id: 'brief-precheck', project: 'test', projectRoot, objective: 'Update a', deliverable: 'Updated module',
     acceptance: ['Tests pass'], files: [source], verify: 'npm test', taskType: 'core',

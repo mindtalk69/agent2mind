@@ -7,6 +7,7 @@ import { assess } from '../src/assessor.mjs';
 import { decisionEvidence } from '../src/jev.mjs';
 import { draftPlan, recordTaskAssessment, validTaskAssessment } from '../src/plan.mjs';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { readPinnedRoles } from './helpers/pinned-roles.mjs';
 
 const input = { task: 'Implement parser', decision: 'Assign worker', candidates: ['worker/model'] };
 
@@ -168,7 +169,7 @@ test('pipeline persists identity, nullable probability and timestamp, including 
   };
   const task = { id: 't', project: 'fixture', projectRoot: dir, objective: 'Parser', deliverable: 'Parser', acceptance: ['Pass'], files: ['src/parser.mjs'], verify: 'npm test', taskType: 'core', routine: true, authorization: { by: 'test', dispatch: false } };
   try {
-    const runner = createAssessor(overrides);
+    const runner = createAssessor({ ...overrides, readRoles: readPinnedRoles });
     const first = await runner.run(runner.submit(task).job.id);
     assert.equal(first.job.state, 'qualified');
     const row = first.job.steps.jev;
@@ -184,7 +185,7 @@ test('pipeline persists identity, nullable probability and timestamp, including 
     assert.equal(second.job.steps.jev.confidence, row.confidence);
     assert.equal(second.job.steps.jev.fetchedAt, row.fetchedAt);
     assert.equal(calls, 1);
-    const unknown = createAssessor({ ...overrides, config: { assessor: { provider: 'missing', advisoryRoutine: false } } });
+    const unknown = createAssessor({ readRoles: readPinnedRoles, ...overrides, config: { assessor: { provider: 'missing', advisoryRoutine: false } } });
     const third = await unknown.run(unknown.submit({ ...task, id: 't3' }).job.id);
     assert.equal(third.job.steps.jev.outcome, 'unavailable');
     assert.equal(third.job.steps.jev.error, 'unknown-assessor');
