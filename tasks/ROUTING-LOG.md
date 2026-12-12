@@ -632,3 +632,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-12 | goose->pi | tests | test/quality-gate.test.mjs | auto-reassigned | unknown: failure cause is unknown and the worker left no commits; try another idle lane (hermes, pre-authorized by human)
 2026-12-13 | agy | research | tasks/reports/d2-orca-worker-done-options.md | merged | D2 report; reviewer accept; operator approved Option 1
 2026-12-13 | goose | core | src/scan.mjs test/scan-pi-models.test.mjs | merged | scan-pi-models-json (e45730e): pi advertises every models.json model; reviewer accept; npm test 2701/2701
+2026-12-13 | muse | docs | docs/prd/2026-11-27-autonomous-loop.md | merged | prd-sync (3789c20) reviewer accept; orchestrator added D2 decision + T7 unblocked + T6b UI merged
