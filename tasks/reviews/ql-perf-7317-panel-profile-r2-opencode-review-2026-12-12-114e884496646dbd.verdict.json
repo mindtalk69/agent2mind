@@ -1,0 +1,82 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-7317-panel-profile-r2",
+  "base": "4e7adfd88313ced45bb382ee87545e48b468f8c5",
+  "head": "c5fdd9c286a9f7b41f503149c4073e9eb0de288a",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "tasks/reports/ql-perf-7317-panel-profile.md",
+      "line": 214,
+      "summary": "The A3 background decomposition does not reconcile: the listed components sum to ~86 s against a stated 96.6 s background, and the tick's sub-shares exceed the tick's own total.",
+      "details": "41.5 (tick) + 9.6 (spend workers) + 1.9 (main) + ~33 (remainder) = 86.1 s, but the stated background is 96.6 s — the remainder should be ~43.6 s. Inside the tick parenthetical, 27% + 14% + 5% = 46% exceeds the stated 43% tick share because clone self-time (25.9 s) is double-counted against the list()/submitReadyPlanTasks totals it sits inside (B3 profile: list total 14.1 s, submitReadyPlanTasks total 14.3 s, tick total 15.5 s — all smaller than the 26.9 s clone self). Also §4's profiled-total row says 52,981 while its three thread rows sum to 52,881. The measurements are fine; the aggregation narrative needs to sum."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "tasks/reports/ql-perf-7317-panel-profile.md",
+      "line": 264,
+      "summary": "R1's expected saving (~41.5 s ≈ 13.8 pts) conflates the supervisor worker's whole active time with the assessment tick, which the same section's profile puts at 15.5 s (5.5%).",
+      "details": "\"assessment supervisor tick ~41.5 s\" matches the worker's total active samples (41,492 ms), not the tick: the cited B3 profile shows `tick @ src/assessment.mjs:2271` total 15,511 ms (5.5%) and `structuredClone` self 26,936 ms spread beyond the tick/list chain (clone self 26.9 s > tick total 15.5 s). Even removing all clone self leaves ~14.6 s of worker active (readIndex/parseRecord/deepFreeze/readCoordination/GC), so the acceptance target \"supervisor worker active <10 s/300 s\" is not derivable from the cited numbers. The recommendation's direction (clone is the worker's dominant self-cost) is supported; the expected saving and decomposition need to be restated on self-time only."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "tasks/reports/ql-perf-7317-panel-profile.md",
+      "line": 172,
+      "summary": "The \"no cache hit\" inference and the TTL explanation in the §4 Reading do not hold together.",
+      "details": "Two problems: (a) \"readCoordination total ≈ collectCoordinationEntry total, i.e. no cache hit\" is not valid evidence — on a cache hit collectCoordinationEntry returns in ~0 ms, so that identity holds at any hit rate; (b) the TTL story (\"~5 s effective poll cycle (2–3.5 s collect + 1.5 s wait), so the TTL has usually expired\") contradicts the report's own mean cadence: the 2–3.5 s response is dominated by the async orcaSnapshot children (on-thread collectCoordinationEntry is ~61 ms/poll by the report's own table), so consecutive collects are ~3.6 s apart and cache age at the next collect is ~3.5 s < the 5 s LIVE_TTL_MS — hits are expected on the mean. R2's measured cost (+11.7 s main-thread) and its fix direction (keep the feed warm, skip the full snapshot on the patches path) are unaffected, but the causal narrative should be marked as unestablished or corrected — as written it could send an implementer after the wrong mechanism."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-7317-panel-poller.mjs",
+      "line": 72,
+      "summary": "The `incremental` log field is emitted as the boot string (e.g. \"b1\") instead of a boolean.",
+      "details": "`const incremental = seq != null && boot;` yields the string `boot` when both are set (smoke run shows `\"incremental\":\"b1\"`). Truthy, so the poller behaves correctly, but any consumer filtering `incremental === true` sees nothing. Wrap in `Boolean(...)`."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-7317-panel-profile.md",
+      "line": 51,
+      "summary": "Citations drift slightly and the `worker.mjs` references are ambiguous about which repo they mean.",
+      "details": "coordinationRefreshMs is at src/live-state.mjs:691 (cited 687), and the bare \"worker.mjs\"/\"src/worker.mjs\" citations (§2, §6 R6) point at the agent2mind-orca repo's worker — this repo has no src/worker.mjs. §2's \"Orca plugin + vendored panel\" header implies it, but naming the repo (or a path prefix) would remove the ambiguity for a reader grepping this repo. All cited orca-repo locations were otherwise verified correct (app.js 5899-5901, 320-326, 5307, 546-567, ~30 load( call sites; worker.mjs fleetState/orca.execSource/queueing note)."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-7317-panel-profile.md",
+      "line": 19,
+      "summary": "The stated process/data constraints are honored, but \"progress output every 60 s\" is only implicitly satisfied.",
+      "details": "PID-only stop (`kill -INT <saved pid>` with an argv marker), read-only 0444 copies of ~/.config/agent2mind, scratch port 7319 (never 7317/7417), and zero new dependencies are all documented and consistent with the poller source. Progress output exists naturally as one JSONL line per request (sub-60 s during B/C, and state/caps/notices every 60 s), but there is no explicit heartbeat, and run A has no poller output by design."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-7317-panel-profile.md",
+      "line": 75,
+      "summary": "The elevated-scratch-background explanation cites \"§6 R1\" for a frozen-journal effect, but R1 is the assessment-clone recommendation.",
+      "details": "\"scratch background (32.2%) is above production's panel-less 21–29%, consistent with a frozen 300 MB journal pair (§6 R1)\" — R1 covers the assessment list() clone, which does not scale with journal size; the journal-driven cost (100 k-entry dedupe, 1,000 pread/parses) belongs to R2. Probably meant R2."
+    }
+  ],
+  "checks": [
+    "Original verification: test -s report && grep -q 'run A' && grep -q 'run B' && node --check poller -> all passed",
+    "git diff --quiet 4e7adfd..c5fdd9c -- src/ -> clean (no src change; diff touches only the two report files)",
+    "Poller smoke run, 8 s against a throwaway mock HTTP server on 127.0.0.1:7399 (no contact with 7317/7417, mock stopped by saved PID): exit 0, snapshot→incremental handoff works, per-request JSONL written, counts match cadence math (16 live + 8 state + 8 caps + 8 notices)",
+    "Arithmetic cross-check: A3 32.2% / B3 46.6% / C 44.0% from the quoted tick counts; request totals 99 = 84+5+5+5 and 55 = 40+5+5+5; mean live bytes consistent with the 1-snapshot/9-full/74-empty mix in B3 and 1/8/31 in C; B3 profiled total 72,511 sums exactly; B3−A3 contributor table sums to the 44.2 s /proc delta",
+    "Code citations verified in this repo: LIVE_TTL_MS=5000 and COORDINATION_CACHE (server.mjs:344,362-379), collectOrcaLive :418, orcaSnapshot 5 CLI spawns (orca-monitor.mjs:106-122), refreshState :173, spendFromSessions worker :210-231 + health.mjs:129, readIndex/readCoordination/compare (coordination.mjs:152,303,330), clone :644 + publicSnapshot :650 (live-state.mjs), forced coordination patch on timer regardless of change (live-state.mjs:829-830), list() structuredClone (assessment.mjs:526), tick :2271/:2853, parseRecord :375, deepFreeze :370, submitReadyPlanTasks (plan-intake.mjs:98), exec-file.mjs:5-6, delegation.mjs:615, openrouter.mjs:58, provider-registry.mjs:18",
+    "Panel citations verified in agent2mind-orca: LIVE_POLL_ACTIVE/IDLE/HIDDEN (app.js:5899-5901), 60 s setInterval with hidden-notices skip (:320-326), EXEC source 'dispatch' (:5307), load() at frame init (:546-567) plus ~30 load( call sites, worker.mjs fleetState/orca.execSource//api/state fetch and the /api/version queue-behind-rebuild note",
+    "node --test test/review-verdict.test.mjs -> passed (verdict schema)"
+  ],
+  "unverified": [
+    "The absolute /proc and --cpu-prof numbers themselves (the 5-minute scratch runs are not reproducible here; accepted on internal consistency of the quoted counts, byte mixes and sample sums)",
+    "Top-function tables could not be recomputed: analyze.mjs was deliberately kept out of the repo, so no committed artifact reproduces them from a .cpuprofile",
+    "Production cross-checks (47.7% panel-connected, 21–29% panel-less, live-journal seq cadence) are external observations not re-measurable in this review",
+    "The ~22 s / ~7.2 pts orca-child contribution is explicitly by-subtraction attribution, not a directly measured quantity",
+    "Whether the production panel used source=dispatch (R3's own hedge) — the poller measured source=orca, so R3's saving is conditional on that answer"
+  ],
+  "notes": "Scope and constraints: the diff adds only the measurement report and the poller script — no src change (verified over the exact base..head range). All four acceptance criteria are met: runs A/B/C with CPU to 1 decimal (A3 32.2%, B3 46.6%, C 44.0%, plus the first-pass replication row), top self/total functions from the cpuprofiles for A3 and B3, per-endpoint request counts/bytes/latency with the patch-vs-snapshot breakdown (1 snapshot + 83 patches in B3, 9 of them full ~787 KB; seq cadence explained), and six ranked recommendations whose savings carry basis tags and sum to the measured panel delta. Constraint compliance is documented: PID-only process control after the earlier pkill incident, read-only copies of ~/.config/agent2mind, scratch port 7319 with 7317/7417 untouched, zero new dependencies. The three should-fix findings are analytical, not measurement, problems: the background decomposition and R1's expected saving mix self-time with total-time and conflate the worker's active time with the tick (S1/S2), and the cache-miss narrative in §4 uses an inference that cannot distinguish hit rates plus a TTL-vs-cycle argument its own mean cadence contradicts (S3). None of these overturn the headline conclusions (background ~32%, panel delta ~14.4 pts, per-poll collect dominates, cadence lowering saves nothing), so the report is accepted with those corrections requested. Reviewed from this checkout; the poller was additionally smoke-tested against a disposable mock server only."
+}
