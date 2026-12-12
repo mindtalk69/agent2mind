@@ -1,0 +1,55 @@
+{
+  "clockTicksPerSecond": 100,
+  "before": {
+    "A": {
+      "start": "2026-12-12T19:40:33.946Z",
+      "end": "2026-12-12T19:45:33.951Z",
+      "wallMs": 300005,
+      "cpuTicks": 6225,
+      "cpuSeconds": 62.25,
+      "cpuPercent": 20.74965417243046
+    },
+    "B": {
+      "start": "2026-12-12T19:46:12.509Z",
+      "end": "2026-12-12T19:50:57.927Z",
+      "wallMs": 285418,
+      "cpuTicks": 7207,
+      "cpuSeconds": 72.07,
+      "cpuPercent": 25.250684960303833
+    },
+    "poller": {
+      "allRows": 102,
+      "successfulLiveRows": 82,
+      "meanServerTimeMs": 1983.6304878048786,
+      "p95ServerTimeMs": 2104.875,
+      "emptyPatches": 72,
+      "statusZeroRows": 5
+    }
+  },
+  "after": {
+    "A": {
+      "start": "2026-12-12T19:51:24.995Z",
+      "end": "2026-12-12T19:56:25.001Z",
+      "wallMs": 300006,
+      "cpuTicks": 5653,
+      "cpuSeconds": 56.53,
+      "cpuPercent": 18.842956474203852
+    },
+    "B": {
+      "start": "2026-12-12T19:56:58.837Z",
+      "end": "2026-12-12T20:01:38.216Z",
+      "wallMs": 279379,
+      "cpuTicks": 6603,
+      "cpuSeconds": 66.03,
+      "cpuPercent": 23.63456093693513
+    },
+    "poller": {
+      "allRows": 97,
+      "successfulLiveRows": 81,
+      "meanServerTimeMs": 1953.7222222222229,
+      "p95ServerTimeMs": 2084,
+      "emptyPatches": 72,
+      "statusZeroRows": 1
+    }
+  }
+}

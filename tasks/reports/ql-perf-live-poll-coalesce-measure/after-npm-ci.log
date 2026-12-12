@@ -1,0 +1,1 @@
+npm ci --ignore-scripts not applicable: commit has no package-lock.json; reused current worktree node_modules read-only by symlink.
