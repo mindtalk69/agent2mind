@@ -1,0 +1,72 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-worker-isolation-cancel",
+  "base": "4794a64382e60fa78d8ae8bf0abf5a4fef404852",
+  "head": "2c221e845c3258adc0ec2d5b1521901f3fb2dd5c",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 127,
+      "summary": "cancelDispatch returns an inconsistent result shape for an invalid scope name: no error code, unlike the not_supported path.",
+      "details": "Without a scope the result is { ok: false, error: 'not_supported', detail: ... };\nwith a malformed scope it is { ok: false, detail: 'invalid scope name' } with no error key.\nCallers today (decide cancel's formatStop) only read detail, so impact is low, but consumers\nkeying on `error` cannot distinguish an invalid scope from other stop failures. A short\nerror code such as 'invalid_scope' would keep the shape uniform."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 39,
+      "summary": "isScopeFailure is a stderr-regex heuristic; some real systemd-run failures may not match and will not fall back.",
+      "details": "The fallback triggers only when stderr matches /systemd|Failed to connect/i. A failure such\nas 'Failed to start transient scope unit: Unit a2m-worker-x.scope already exists' (unit-name\ncollision with a still-running previous scope) may not contain either pattern depending on\nthe systemd version's message format, in which case the dispatch fails loudly as exit_1 and\nreturns to the orchestrator rather than running unscoped. That is a safe failure direction,\nso this is acceptable, but the fallback coverage is best-effort."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 560,
+      "summary": "recordCancelStop stamps updatedAt from the caller-supplied at instead of the store's own clock.",
+      "details": "Other store writers use new Date().toISOString() or iso(now). Both callers of recordCancelStop\npass at = iso(deps.now()) via formatStop, so behavior is consistent today; this only matters if\na future caller passes a stale or non-ISO at."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2233,
+      "summary": "decide cancel now calls adapter.cancel on every runtime; for a2a jobs no lane object is forwarded.",
+      "details": "The a2a adapter's cancel({ lane, ref }) reconstructs the connection from ref alone when lane is\nabsent, which matches its status path (assessment.mjs readStatus also passes no lane), so this is\nconsistent with the existing contract. For a2a dispatches without a usable ref the cancel will\nrecord steps.cancelStop.ok = false while the decision still succeeds — the designed outcome."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "test/runtime-adapter.test.mjs",
+      "line": 176,
+      "summary": "Runtime-adapter and relaxed completion/review-gate tests are environment-dependent (systemd present or not).",
+      "details": "workerScope({ branch }) uses the real which/exists defaults, and the assertions branch on the\nresult, as do the loosened binary assertions in completion.test.mjs and review-gate.test.mjs.\nBoth branches are handled correctly and no real process is spawned (exec is mocked, sync paths\ninject spawn), so tests pass on systemd and non-systemd machines; a passed-in which/exists\noverride would make them deterministic at the cost of exercising fewer real defaults."
+    }
+  ],
+  "checks": [
+    "node --check src/runtimes/agent-dispatch.mjs -> passed",
+    "node --check src/assessment.mjs -> passed",
+    "node --test test/worker-isolation.test.mjs test/runtime-adapter.test.mjs test/assessment-decide-guards.test.mjs -> 46 pass, 0 fail",
+    "npm test -> 2694 pass, 0 fail, 0 skipped (40s)",
+    "workerScope argv/unit/env and all three null-fallback prerequisites (no which, no runtimeDir, no uid) asserted in test/worker-isolation.test.mjs",
+    "dispatch scope prefix verified on both sync (spawn) and async (exec) paths; single fallback to isolation 'none' with reason asserted; non-systemd worker failure correctly does not retry",
+    "cancelDispatch verified to run systemctl --user stop <recorded unit> with XDG_RUNTIME_DIR, and to return not_supported when no scope was recorded",
+    "decide cancel verified for dispatched/running/verifying states: adapter cancel receives {task, ref, branch, job}, steps.cancelStop persisted, repeat cancel does not call the adapter again",
+    "decide cancel verified to keep state 'cancelled' and record cancelStop.ok=false for sync failure, sync throw, and async rejection; assessment_changed guard rejects before any cancel call",
+    "scope persists through the acknowledge path (stage/save step merge) and acknowledgeDispatchAfterCancel, including the dispatch-after-cancel terminal record",
+    "No test contacts systemd, spawns systemd-run/systemctl for real, or touches 7317; all spawn/exec paths are injected mocks or stubs",
+    "AGENTS.md rule 15 respected: cancel stops the exact named unit recorded at dispatch time (created by this dispatcher), via a single systemctl argument; no pkill/killall/pattern kill anywhere in the diff",
+    "bin/agent-project and /usr/local/bin/agent-dispatch untouched; no new dependency added (uses existing node: imports and scan.mjs which())",
+    "Diff stayed within the original Files allowlist plus two minimal test relaxations (completion.test.mjs, review-gate.test.mjs) that only widen binary-name assertions to tolerate the optional systemd-run prefix; justified and in scope"
+  ],
+  "unverified": [
+    "Real systemd-run behavior was not exercised by design (constraint: no real unit in tests): whether the user scope survives a dashboard restart with the --bg daemon inside it, --collect semantics, and unit-name collision handling on the installed systemd version",
+    "End-to-end integration with the live dashboard/service on port 7317",
+    "Behavior of real systemctl --user stop against a running a2m-worker scope (only mocked results were asserted)",
+    "a2a-adapter cancel against a real A2A endpoint now that decide cancel invokes it (ref-only connection path)"
+  ],
+  "notes": "Reviewed the full recorded diff (577 insertions across src/runtimes/agent-dispatch.mjs, src/assessment.mjs, and four test files) against the base and head SHAs, plus surrounding context in assessment.mjs (save/stage merging, stoppedDuringRun, acknowledgeDispatchAfterCancel, run() dispatch flow) to confirm the scope field flows correctly from the dispatch result into steps.dispatch and back into cancelDispatch. The implementation is surgical: workerScope is a pure, injectable helper; the fallback runs at most once and is reported as isolation 'none' with a reason; the recorded scope drives a targeted, single-argument stop rather than any pattern-based kill; and the decide-cancel path turns adapter failures into recorded evidence (steps.cancelStop) without changing the terminal decision, including a test that a guard failure calls no cancel at all. All five original acceptance criteria are covered by the new tests and the full suite is green. Findings S1 and N1-N4 are non-blocking robustness/consistency observations."
+}

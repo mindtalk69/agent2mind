@@ -1,0 +1,38 @@
+{
+  "verdict": "reject",
+  "reviewer": "codebuddy/kimi-k3.1-pro",
+  "task": "ql-worker-isolation-cancel",
+  "base": "4794a64382e60fa78d8ae8bf0abf5a4fef404852",
+  "head": "2c221e845c3258adc0ec2d5b1521901f3fb2dd5c",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 39,
+      "summary": "The scoped-dispatch fallback skips common systemd-run failures.",
+      "details": "isScopeFailure requires a failing status/error and stderr matching /systemd|Failed to connect/i. A non-zero exit such as `Failed to start transient scope unit: Access denied`, or a spawn ENOENT with empty stderr, does not match, so defaultDispatch returns the failure without attempting the required unscoped fallback.\nMocked probes reproduced both cases: each invoked only systemd-run, never process.execPath, and returned ok:false. This can leave work undispatched precisely when scope creation fails. Handle launcher spawn/startup failures without retrying an inner agent-project failure that may already have launched work."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 1854,
+      "summary": "A worker dispatched concurrently with cancel is acknowledged but never stopped.",
+      "details": "When decide cancel runs while dispatch is pending, priorState is `running`, but steps.dispatch is still only `requested` and has neither runtime nor scope. The cancel path at lines 2218-2239 therefore selects the default agent-dispatch adapter and records not_supported. When the dispatch later returns, this late-acknowledgment path stores its runtime and scope but never calls that adapter's cancel method.\nA mocked custom-runtime probe finished as cancelled/acknowledged-after-cancel with the scope recorded, zero calls to the custom adapter's cancel, and cancelStop.ok:false. The newly launched worker consequently survives the cancellation. Stop the late worker through its acknowledged runtime and record the outcome without modifying a newer run."
+    }
+  ],
+  "checks": [
+    "Reviewed git diff 4794a64382e60fa78d8ae8bf0abf5a4fef404852 2c221e845c3258adc0ec2d5b1521901f3fb2dd5c and surrounding dispatcher, adapter, launcher, and cancellation code",
+    "node --check src/runtimes/agent-dispatch.mjs && node --check src/assessment.mjs -> passed",
+    "node --test test/worker-isolation.test.mjs test/runtime-adapter.test.mjs test/assessment-decide-guards.test.mjs -> passed (46 tests, 0 failures)",
+    "npm test -> passed (2694 tests, 0 failures)",
+    "Mocked defaultDispatch probes for non-matching systemd-run stderr and spawn ENOENT -> reproduced missing fallback (B1); no real systemd unit started",
+    "Mocked paused-dispatch cancel probe -> reproduced late scope acknowledgment with zero custom adapter cancel calls (B2)"
+  ],
+  "unverified": [
+    "Actual systemd user-scope lifetime across a dashboard restart and real systemctl stop behavior were not exercised, as required by the test constraints",
+    "No separate linter was run because package.json defines no lint script"
+  ],
+  "notes": "The recorded base/head diff contains the requested scope construction, persistence, direct cancellation, decision failure handling, and tests, and the full suite is green. The reject is based on the two independently reproduced lifecycle gaps above, not on another review verdict."
+}
