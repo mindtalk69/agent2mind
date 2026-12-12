@@ -47,10 +47,16 @@
   const ARCHIVE_CAP = 200;
   const SEEN_CAP = 1200;
   const COORDINATION_TYPES = new Set([
-    'objective.submitted', 'hermes.acknowledged', 'jev.check.requested', 'jev.check.completed',
+    'objective.submitted', 'objective.proposed', 'objective.proposal.decided', 'objective.cancel.requested',
+    'hermes.acknowledged', 'assessment.local.checked', 'evidence.requested', 'evidence.received',
+    'evidence.unavailable', 'assessment.blocked', 'jev.check.requested', 'jev.check.completed',
     'jev.check.failed', 'assignment.verified', 'assignment.authorized', 'assignment.rejected',
     'dispatch.requested', 'dispatch.acknowledged', 'dispatch.failed', 'handoff.received',
-    'result.reported', 'orchestrator.decision', 'notification', 'supervision.report'
+    'worker.done', 'result.reported', 'orchestrator.decision',
+    'plan.preparation', 'plan.drafted', 'plan.submitted', 'plan.validated', 'plan.decision.reviewed',
+    'plan.authorized', 'plan.amended', 'plan.task.dispatched', 'plan.task.verifying',
+    'plan.task.accepted', 'plan.task.failed', 'plan.accepted', 'plan.cancelled',
+    'notification', 'supervision.report'
   ]);
   const DEFAULT_STALE_AFTER = 15000;
 
@@ -371,7 +377,9 @@
     if (event.type === 'jev.check.requested') return [{ kind: 'collab', from: 'hermes', project: event.project || null, label: event.detail || 'routing check requested', handoffId: event.handoffId }];
     if (event.type === 'jev.check.completed' || event.type === 'jev.check.failed') return [{ kind: 'collab', from: 'jev', project: event.project || null, label: event.detail || 'JEV check returned', handoffId: event.handoffId }];
     if (event.type === 'dispatch.acknowledged' && event.agent) return [{ kind: 'assign', agent: event.agent, taskId: event.taskId || null, project: event.project || null, label: event.detail || event.objective || 'dispatch acknowledged' }];
-    if (event.type === 'result.reported' && event.agent) return [{ kind: 'return', agent: event.agent, taskId: event.taskId || null, project: event.project || null, label: event.detail || event.objective || 'result reported' }];
+    if ((event.type === 'worker.done' || event.type === 'result.reported') && event.agent) {
+      return [{ kind: 'return', agent: event.agent, taskId: event.taskId || null, project: event.project || null, label: event.detail || event.objective || (event.type === 'worker.done' ? 'worker done' : 'result reported') }];
+    }
     return [];
   }
 
