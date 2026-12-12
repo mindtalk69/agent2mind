@@ -20,6 +20,7 @@ import { createEvidenceCache } from '../src/model-evidence.mjs';
 import {
   createPlanStore, validatePlan, applyValidation, authorizePlan, authorizeRecovery
 } from '../src/plan.mjs';
+import { readPinnedRoles } from './helpers/pinned-roles.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/agent-project', import.meta.url));
 
@@ -461,6 +462,7 @@ function assessmentFixture(t, { runtime = 'agent-dispatch', dispatchResult = nul
   };
   const events = [];
   const assessor = createAssessor({
+    readRoles: readPinnedRoles,
     store,
     planStore,
     cache: createEvidenceCache({ file: null }),
