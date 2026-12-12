@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "scan-pi-models-json",
+  "base": "1fb535cb3f8ea17a0eac9edcaef3acc58bbe1c27",
+  "head": "2fa0fa4278483570f1454f3407e9a0c4200f958c",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/scan.mjs",
+      "line": 270,
+      "summary": "An empty-string model id passes the `typeof model?.id === 'string'` check and is advertised as an empty entry.",
+      "details": "Reproduced: with `{ providers: { azure: { models: [{ id: '' }, { id: 'ok-model' }] } } }`, readPiModels returns `[\"\", \"azure/ok-model\"]`, and agentEntries unshifts `''` into `advertised` (and therefore `models`) for the pi lane, where the dashboard model dropdown would show a blank entry. The tests already treat `{}` and `{ id: 42 }` as invalid declarations; `{ id: '' }` is the same class of malformed data. A truthiness guard (`typeof model?.id === 'string' && model.id`) matches the existing handling of falsy ids in `routerModels` (scan.mjs filters with `id.trim()` there)."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/scan.mjs",
+      "line": 270,
+      "summary": "An empty provider key yields an unqualified, provider-less advertised id.",
+      "details": "Reproduced: with `{ providers: { \"\": { models: [{ id: 'unqualified' }] } } }`, readPiModels returns `[\"unqualified\"]` — `qualifyPiModel` returns the bare id when the provider key is falsy, so the lane advertises an id with no provider context. Low real-world likelihood (pi itself names providers), but a one-line guard on the provider key keeps the advertised form always `provider/id` as the acceptance criteria describe. A whitespace-only provider or id would behave the same; `trim()` before the check would cover both."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/scan.mjs",
+      "line": 618,
+      "summary": "The `[...piModels].reverse()` unshift loop is correct but non-obvious.",
+      "details": "Reversing before unshifting preserves the file/provider order of models.json in the final `advertised` array, and the sequential `includes` checks both dedupe repeated ids and keep catalog/provider-listed ids ahead of nothing (pi models end up before catalog entries, settings default stays first when it is not declared in models.json). Both orders are asserted by the tests. A short comment naming the reverse-to-preserve-order intent would help future readers; behavior is correct as is."
+    }
+  ],
+  "checks": [
+    "node --check src/scan.mjs -> passed",
+    "node --test test/scan-pi-models.test.mjs -> 4/4 passed",
+    "npm test -> 2698 pass, 0 fail, 0 skipped",
+    "Read the full diff (src/scan.mjs +23, test/scan-pi-models.test.mjs +75); no other files touched and the Files allowlist is respected",
+    "Traced readPiModels consumers: called once per agentEntries scan (not per agent), unshifted only for `def.catalog === 'pi'`, deduped via includes against catalog/provider/CLI lists",
+    "Verified secret exposure: only `model.id` is read from models.json entries; baseUrl/apiKey/provider config never enter the returned strings, and test 2 asserts this",
+    "Verified never-throws contract: missing file, invalid JSON, array/string/null `providers`, non-object provider config, null/array `config.models`, and non-object model entries all return [] or skip without throwing (test 3)",
+    "Reproduced the empty-id and empty-provider-key edge cases against head in a temp dir (findings S1/S2)",
+    "Constraint check: no auth/key files read, tests use mkdtempSync temp files with cleanup, no new dependency, AGENTS.md rule 15 not implicated (no process control in the diff)"
+  ],
+  "unverified": [
+    "Behavior of a real `pi` binary reading its own models.json at runtime (review is of the scan-side parsing and advertising only)",
+    "Dashboard rendering of the advertised list beyond the code path traced in agentEntries/scanAgents"
+  ],
+  "notes": "The change matches the deliverable: readPiModels parses ~/.pi/agent/models.json (default path, overridable for tests), returns qualified `provider/id` strings for declared ids in provider/file order, and agentEntries advertises them for the pi catalog lane in addition to the settings.json default, so a changed pi default no longer makes the lane model look unavailable. Qualification reuses the existing qualifyPiModel helper, so ids that already contain '/' stay as-is — consistent with how the settings-based piModel has always been handled, so it is treated as intended behavior rather than a finding. Tests are hermetic (temp HOME via AGENT2MIND_* env vars, no real ~/.pi access, no spawning: the pi agent def has no modelsCmd and PATH is overridden so which() cannot find the real binary), cover the malformed-data and secret-exposure cases, and the full suite is green. The two should-fix findings are narrow input-validation gaps in the same style the tests themselves already reject; neither blocks the acceptance criteria as written."
+}
