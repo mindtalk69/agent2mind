@@ -342,6 +342,8 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 // cached, never the derived notices — options.now / options.dismissed change
 // the result, so collectNotices always runs fresh.
 const LIVE_TTL_MS = 5000;
+const LIVE_POLL_FRESH_MS = Number(process.env.A2M_LIVE_POLL_FRESH_MS) || 1000;
+const COORDINATION_TTL_MS = Number(process.env.A2M_COORDINATION_TTL_MS) || 30000;
 let NOTICES_CACHE = { sig: '', at: 0, events: null };
 function currentNotices(options) {
   const sig = coordinationSignature({ shared: null, file: coordinationInboxPath() });
@@ -362,9 +364,9 @@ let COORDINATION_CACHE = { sig: '', at: 0, value: null, live: null };
 function collectCoordinationEntry() {
   // Stat first, parse later: an unchanged log returns the cached snapshot
   // without replaying up to 1000 events. Derived staleness (ageMs) depends on
-  // `now`, so the cached value still expires after LIVE_TTL_MS.
+  // `now`, so the cached value still expires after COORDINATION_TTL_MS.
   const sig = coordinationSignature();
-  if (COORDINATION_CACHE.value && COORDINATION_CACHE.sig === sig && Date.now() - COORDINATION_CACHE.at < LIVE_TTL_MS) return COORDINATION_CACHE;
+  if (COORDINATION_CACHE.value && COORDINATION_CACHE.sig === sig && Date.now() - COORDINATION_CACHE.at < COORDINATION_TTL_MS) return COORDINATION_CACHE;
   const read = readCoordination({ limit: 1000 });
   const fleet = deriveCoordination(read.events);
   const projects = {};
@@ -641,8 +643,7 @@ const server = http.createServer(async (req, res) => {
       const run = source === 'orca' ? (url.searchParams.get('run') || '') : '';
       if (run && !/^[A-Za-z0-9._:-]+$/.test(run)) return json(res, 400, { error: 'invalid run id' });
       const feed = liveFeed(source, run);
-      if (!feed.subscribers) await feed.refresh();
-      const snap = feed.snapshot();
+      if (!feed.subscribers) await feed.refresh({ maxAgeMs: LIVE_POLL_FRESH_MS });
       const since = url.searchParams.get('since');
       const boot = url.searchParams.get('boot') || '';
       if (since != null && since !== '') {
@@ -653,6 +654,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
       const missed = since != null && since !== '' ? feed.missedRange(since) : null;
+      const snap = feed.snapshot();
       return json(res, 200, { kind: 'snapshot', snapshot: { ...snap, missed } });
     }
     if (url.pathname === '/api/live/stream' && req.method === 'GET') {

@@ -409,7 +409,10 @@ test('server live feed strips handoff events once per cache fill while /api/coor
       assert.equal(fullCoord.handoffs[0].events.length, 1);
 
       fs.appendFileSync(coord, `${coordEvent('2', 'payload-probe', '2026-12-12T00:01:00.000Z')}\n`);
-      // Poll back to back within LIVE_TTL_MS so the second poll reuses the refilled entry.
+      // A journal write invalidates the coordination cache immediately. The live
+      // poll freshness window can defer the next collection briefly, so wait for
+      // it before asserting the refreshed shared cache.
+      await new Promise((resolve) => setTimeout(resolve, 1100));
       const grownLive = await fetchJson('/api/live/state?source=dispatch');
       await fetchJson('/api/live/state?source=dispatch');
       assert.equal(grownLive.snapshot.coordination.handoffs.length, 2);
