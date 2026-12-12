@@ -591,3 +591,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-12 | pi/agy | core | tasks/ql-live-payload-under-1mib.md | resubmitted | reassign blocked: inherited goose-only excludeAgents also excluded pi; new package ql-live-payload-under-1mib-cont on base e4bdec7 (goose partial), pi/agy/aider eligible
 2026-12-12 | pi | core | tasks/ql-live-payload-under-1mib.md | authorized | JEV escalated proposed aider; orchestrator authorized pi (stall-fix fallback order, stall-fix authority); asm-ql-live-payload-under-1mib-cont-a8bc06f1504fa957
 2026-12-12 | pi/agy | core | tasks/ql-live-payload-under-1mib.md | reassigned | authorize pi refused (proposal_changed: held for aider); reassigned excluding aider
+2026-12-12 | agy | core | tasks/ql-live-payload-under-1mib.md | authorized | JEV escalated agy; orchestrator overrule (stall-fix fallback + authority); asm-ql-live-payload-under-1mib-cont-878c1fc5aeea4c77
