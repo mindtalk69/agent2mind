@@ -17,6 +17,9 @@ import {
 } from '../src/runtimes/agent-dispatch.mjs';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
+import {
+  createPlanStore, validatePlan, applyValidation, authorizePlan, authorizeRecovery
+} from '../src/plan.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/agent-project', import.meta.url));
 
@@ -446,17 +449,20 @@ test('cancelDispatch runs systemctl --user stop when scope is recorded and retur
   }
 });
 
-function assessmentFixture(t, { runtime = 'agent-dispatch', dispatchResult = null, dispatch = null } = {}) {
+function assessmentFixture(t, { runtime = 'agent-dispatch', dispatchResult = null, dispatch = null, agentOverrides = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-isolation-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
+  const planStore = createPlanStore({ file: path.join(dir, 'plans.jsonl') });
   const agent = {
     id: 'codex', enabled: true, ready: true, dispatchable: true,
-    currentModel: 'test-model', models: [{ id: 'test-model', available: true }]
+    currentModel: 'test-model', models: [{ id: 'test-model', available: true }],
+    ...agentOverrides
   };
   const events = [];
   const assessor = createAssessor({
     store,
+    planStore,
     cache: createEvidenceCache({ file: null }),
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
     readFleet: () => ({
@@ -475,7 +481,7 @@ function assessmentFixture(t, { runtime = 'agent-dispatch', dispatchResult = nul
     assess: async () => ({ ok: true, outcome: 'accept' }),
     dispatch: dispatch || (dispatchResult ? async () => dispatchResult : undefined)
   });
-  return { dir, store, assessor, events };
+  return { dir, store, planStore, agent, assessor, events };
 }
 
 let customRuntimeSeq = 0;
@@ -873,6 +879,7 @@ test('decide cancel while dispatch is requested clears cancelStop pending when i
       assert.equal(finished.job.steps.dispatch.status, 'requested');
       assert.equal(cancelCalls.length, 0);
       assert.equal(f.events.some((e) => e.type === 'dispatch.failed'), false);
+      assert.equal(f.events.some((e) => e.type === 'plan.task.failed'), false);
 
       const expectedStop = {
         ok: true,
@@ -883,6 +890,155 @@ test('decide cancel while dispatch is requested clears cancelStop pending when i
       assert.ok(expectedStop.at);
       assert.deepEqual(finished.job.steps.cancelStop, expectedStop);
       assert.deepEqual(f.store.get(job.id).steps.cancelStop, expectedStop);
+    });
+  }
+});
+
+test('decide cancel while dispatch is requested records plan task failure when in-flight dispatch fails and allows recovery', async (t) => {
+  for (const outcome of ['failure_result', 'rejected']) {
+    await t.test(outcome, async (t) => {
+      const cancelCalls = [];
+      const runtime = registerTestRuntime({
+        cancel: (args) => {
+          cancelCalls.push(args);
+          return { ok: true };
+        }
+      });
+      const enteredDispatch = Promise.withResolvers();
+      const releaseDispatch = Promise.withResolvers();
+      let dispatchFn = async () => {
+        enteredDispatch.resolve();
+        return releaseDispatch.promise;
+      };
+      const f = assessmentFixture(t, {
+        runtime,
+        agentOverrides: { capabilities: ['core'], tasks: ['core'], permissions: [], capacity: { status: 'idle' } },
+        dispatch: async (...args) => dispatchFn(...args)
+      });
+
+      const draft = f.planStore.draft({
+        id: `plan-cancel-fail-${outcome}`,
+        project: 'test',
+        projectRoot: f.dir,
+        objective: 'Implement parser',
+        outcome: 'Parser is covered',
+        scope: { authorizedBy: 'user' },
+        tasks: [{
+          id: 'T1',
+          objective: 'Implement parser',
+          taskType: 'core',
+          capabilities: ['core'],
+          files: ['src/a.mjs'],
+          acceptance: ['tests pass'],
+          verify: 'npm test',
+          impact: 'routine'
+        }]
+      });
+      const validation = validatePlan(draft, { workers: [f.agent] });
+      assert.equal(validation.ok, true);
+      const authorized = authorizePlan(applyValidation(draft, validation), { by: 'claude' });
+      assert.equal(authorized.ok, true);
+      f.planStore.put(authorized.plan);
+
+      const taskPkg = {
+        id: `plan-fail-after-cancel-${outcome}`,
+        project: 'test',
+        projectRoot: f.dir,
+        objective: 'Implement parser',
+        deliverable: 'module',
+        acceptance: ['tests pass'],
+        files: ['src/a.mjs'],
+        verify: 'npm test',
+        taskType: 'core',
+        capabilities: ['core'],
+        brief: path.join(f.dir, 'brief.md'),
+        planId: draft.id,
+        planRevision: 1,
+        planTaskId: 'T1',
+        authorization: { by: 'claude', dispatch: true }
+      };
+      const { job } = f.assessor.submit(taskPkg);
+
+      const runPromise = f.assessor.run(job.id);
+      await enteredDispatch.promise;
+
+      assert.equal(f.planStore.get(draft.id).tasks[0].state, 'dispatched');
+      assert.equal(f.planStore.get(draft.id).tasks[0].attempt, 1);
+
+      const cancelled = f.assessor.decide({ assessmentId: job.id, decision: 'cancel', by: 'claude' });
+      assert.equal(cancelled.ok, true);
+      assert.equal(cancelled.job.state, 'cancelled');
+      assert.equal(cancelled.job.steps.cancelStop.pending, true);
+
+      if (outcome === 'failure_result') {
+        releaseDispatch.resolve({ ok: false, error: 'spawn_failed', detail: 'boom' });
+      } else {
+        releaseDispatch.reject(new Error('transport failed'));
+      }
+
+      const finished = await runPromise;
+      assert.equal(finished.ok, true);
+      assert.equal(finished.job.state, 'cancelled');
+      assert.equal(finished.job.steps.dispatch.status, 'requested');
+      assert.equal(cancelCalls.length, 0);
+      assert.equal(f.events.some((e) => e.type === 'dispatch.failed'), false);
+
+      const expectedStop = {
+        ok: true,
+        pending: false,
+        detail: 'dispatch failed after cancel; no worker started',
+        at: finished.job.steps.cancelStop.at
+      };
+      assert.ok(expectedStop.at);
+      assert.deepEqual(finished.job.steps.cancelStop, expectedStop);
+      assert.deepEqual(f.store.get(job.id).steps.cancelStop, expectedStop);
+
+      const updatedPlan = f.planStore.get(draft.id);
+      const task = updatedPlan.tasks.find((row) => row.id === 'T1');
+      assert.equal(task.state, 'awaiting-orchestrator');
+      assert.equal(task.attempt, 1);
+      assert.equal(task.recovery, null);
+      assert.equal(task.failure.agent, 'codex');
+      assert.equal(task.failure.summary, 'dispatch failed after cancel; no worker started');
+      assert.equal(task.failure.attempt, 1);
+      assert.ok(task.failure.evidence.includes(job.id));
+      assert.deepEqual(updatedPlan.failure, task.failure);
+
+      const failedEvents = f.events.filter((e) => e.type === 'plan.task.failed');
+      assert.equal(failedEvents.length, 1);
+      assert.equal(failedEvents[0].taskId, task.id);
+      assert.equal(failedEvents[0].status, 'failed');
+      assert.equal(failedEvents[0].data.planId, draft.id);
+      assert.equal(failedEvents[0].data.task.state, 'awaiting-orchestrator');
+      assert.equal(failedEvents[0].data.task.attempt, 1);
+      assert.deepEqual(failedEvents[0].data.failure, task.failure);
+
+      // Recovery decision on the plan is now possible and allows a subsequent dispatch.
+      assert.equal(f.assessor.decide({ assessmentId: job.id, decision: 'retry', by: 'claude' }).error, 'assessment_cancelled');
+      const recovery = authorizeRecovery(updatedPlan, {
+        taskId: 'T1',
+        decision: 'retry',
+        by: 'claude',
+        note: 'retry after cancelled failed dispatch'
+      });
+      assert.equal(recovery.ok, true);
+      assert.equal(recovery.task.state, 'ready');
+      assert.equal(recovery.task.revalidationRequired, true);
+      f.planStore.put(recovery.plan);
+
+      dispatchFn = async () => ({ ok: true, branch: 'agent/codex/recovered', scope: 'a2m-worker-recovered.scope' });
+      const replacement = f.assessor.submit({
+        ...taskPkg,
+        id: `plan-fail-after-cancel-${outcome}-retry`,
+        recovery: { failedAttempt: job.id }
+      });
+      const replacementRun = await f.assessor.run(replacement.job.id);
+      assert.equal(replacementRun.ok, true);
+      assert.equal(replacementRun.job.state, 'dispatched');
+      const recoveredPlan = f.planStore.get(draft.id);
+      assert.equal(recoveredPlan.tasks[0].state, 'dispatched');
+      assert.equal(recoveredPlan.tasks[0].attempt, 2);
+      assert.equal(recoveredPlan.tasks[0].dispatch.attemptId, replacement.job.id);
     });
   }
 });

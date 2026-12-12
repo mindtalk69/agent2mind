@@ -1906,43 +1906,52 @@ export function createAssessor(overrides = {}) {
           return { ok: true, job: finalJob };
         }
       }
-      const dispatchError = result?.error || 'dispatch failed';
-      try {
-        job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: dispatchError });
-      } catch (e) {
-        if (!(e instanceof AssessmentRunStopped)) throw e;
-        if (e.job?.state === 'cancelled' && e.job.run === job.run && e.job.steps?.cancelStop?.pending) {
-          const stopped = store.recordCancelStop(id, {
-            run: job.run,
-            ok: true,
-            pending: false,
-            detail: 'dispatch failed after cancel; no worker started',
-            at: iso(deps.now()),
-            onlyIfPending: true
-          });
-          if (stopped) return { ok: true, job: stopped };
-        }
-        throw e;
-      }
-      emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${dispatchError}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: isAdvisory ? [] : ['orchestrator-decision'] });
-      if (plan) {
+      const recordPlanDispatchFailure = (summary) => {
+        if (!plan) return;
         // A failed dispatch never started a worker, so it is stopped by
         // definition; preserve the evidence and return the decision to the
         // Orchestrator. Hermes does not retry.
-        const failed = recordFailure(plan, {
-          taskId: planTaskId, agent: local.proposed.agent, stopped: true,
-          summary: `dispatch failed: ${(result && result.error) || 'unknown'}${result && result.detail ? ': ' + result.detail : ''}`,
-          evidence: [job.id, `dispatch requested at ${iso(deps.now())}`]
+        const failed = updatePlan(job, (current) => {
+          const task = current.tasks.find((row) => row.id === planTaskId);
+          if (task?.dispatch?.attemptId !== job.id) return { ok: false, error: 'stale-attempt' };
+          return recordFailure(current, {
+            taskId: planTaskId, agent: local.proposed.agent, stopped: true, summary,
+            evidence: [job.id, `dispatch requested at ${iso(deps.now())}`], at: deps.now()
+          });
         });
         if (failed.ok) {
-          plan = deps.planStore.put(failed.plan);
+          plan = failed.plan;
           emit(job, 'plan.task.failed', {
             agent: local.proposed.agent, taskId: planTaskId, status: 'failed',
             detail: failed.detail,
             data: { planId: plan.id, revision: plan.revision, state: plan.state, task: { id: planTaskId, state: 'awaiting-orchestrator', agent: local.proposed.agent, attempt: failed.task.attempt }, failure: failed.task.failure }
           });
         }
+      };
+      const dispatchError = result?.error || 'dispatch failed';
+      try {
+        job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: dispatchError });
+      } catch (e) {
+        if (!(e instanceof AssessmentRunStopped)) throw e;
+        if (e.job?.state === 'cancelled' && e.job.run === job.run && e.job.steps?.cancelStop?.pending) {
+          const detail = 'dispatch failed after cancel; no worker started';
+          const stopped = store.recordCancelStop(id, {
+            run: job.run,
+            ok: true,
+            pending: false,
+            detail,
+            at: iso(deps.now()),
+            onlyIfPending: true
+          });
+          if (stopped) {
+            recordPlanDispatchFailure(detail);
+            return { ok: true, job: stopped };
+          }
+        }
+        throw e;
       }
+      emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${dispatchError}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: isAdvisory ? [] : ['orchestrator-decision'] });
+      recordPlanDispatchFailure(`dispatch failed: ${(result && result.error) || 'unknown'}${result && result.detail ? ': ' + result.detail : ''}`);
       if (isAdvisory) {
         // The gate's advisoryVerdicts entry explains the failure from the signal;
         // the error code alone is not enough, so carry the dispatcher's detail.
