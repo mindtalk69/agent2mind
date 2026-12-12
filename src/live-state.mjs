@@ -65,6 +65,28 @@ export function coordinationSignature(value) {
   return signature;
 }
 
+export function liveCoordinationView(coordination) {
+  if (!coordination || typeof coordination !== 'object' || Array.isArray(coordination)) return coordination;
+  const withoutEvents = (handoff) => {
+    if (!handoff || typeof handoff !== 'object' || !Object.hasOwn(handoff, 'events')) return handoff;
+    const { events, ...liveHandoff } = handoff;
+    return liveHandoff;
+  };
+  const view = { ...coordination };
+  if (Array.isArray(coordination.handoffs)) {
+    view.handoffs = coordination.handoffs.map(withoutEvents);
+  }
+  if (coordination.projects && typeof coordination.projects === 'object' && !Array.isArray(coordination.projects)) {
+    view.projects = Object.fromEntries(Object.entries(coordination.projects).map(([name, project]) => [
+      name,
+      project && typeof project === 'object' && Array.isArray(project.handoffs)
+        ? { ...project, handoffs: project.handoffs.map(withoutEvents) }
+        : project
+    ]));
+  }
+  return view;
+}
+
 export function createCoordinationWithClaudeMemo() {
   let lastCoordination = null;
   let lastClaudeSignature = '';

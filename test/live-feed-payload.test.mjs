@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { coordinationSignature, createCoordinationWithClaudeMemo, createLiveFeed } from '../src/live-state.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { coordinationSignature, createCoordinationWithClaudeMemo, createLiveFeed, liveCoordinationView } from '../src/live-state.mjs';
+import { startServer } from './helpers/server.mjs';
 import '../public/live-store.js';
 
 const LS = globalThis.LIVE_STATE;
@@ -188,4 +192,231 @@ test('replay byte budget evicts oldest messages and retains a contiguous tail', 
   assert.equal(tail.length, 1);
   assert.equal(feed.patchesAfter(1, feed.bootId), null);
   feed.stop();
+});
+
+test('liveCoordinationView strips handoff events without mutating input and preserves summary fields', () => {
+  const handoffA = {
+    id: 'proj-a/obj/corr-1',
+    project: 'proj-a',
+    correlationId: 'corr-1',
+    objective: 'Keep live feed under 1 MiB',
+    status: 'acknowledged',
+    eventCount: 2,
+    lastType: 'hermes.acknowledged',
+    lastDetail: 'ack',
+    lastAt: '2026-12-12T00:01:00.000Z',
+    events: [
+      { id: 'e1', type: 'objective.submitted', at: '2026-12-12T00:00:00.000Z' },
+      { id: 'e2', type: 'hermes.acknowledged', at: '2026-12-12T00:01:00.000Z' }
+    ]
+  };
+  const handoffB = {
+    id: 'proj-b/obj/corr-2',
+    project: 'proj-b',
+    correlationId: 'corr-2',
+    objective: 'Second project',
+    status: 'result-reported',
+    eventCount: 1,
+    lastType: 'result.reported',
+    lastDetail: 'done',
+    lastAt: '2026-12-12T00:02:00.000Z',
+    events: [{ id: 'e3', type: 'result.reported', at: '2026-12-12T00:02:00.000Z' }]
+  };
+  const coordination = {
+    observed: true,
+    handoffs: [handoffA, handoffB],
+    projects: {
+      'proj-a': { observed: true, handoffs: [structuredClone(handoffA)], counts: { handoffs: 1 } },
+      'proj-b': { observed: true, handoffs: [structuredClone(handoffB)], counts: { handoffs: 1 } }
+    },
+    warnings: []
+  };
+  const snapshotBefore = structuredClone(coordination);
+
+  const view = liveCoordinationView(coordination);
+  assert.deepEqual(coordination, snapshotBefore);
+  assert.notStrictEqual(view, coordination);
+  assert.equal(view.handoffs.length, 2);
+  for (const h of view.handoffs) {
+    assert.equal(Object.hasOwn(h, 'events'), false);
+    assert.ok(h.eventCount >= 1);
+    assert.ok(h.lastType);
+    assert.ok(h.lastAt);
+  }
+  assert.equal(view.handoffs[0].eventCount, 2);
+  assert.equal(view.handoffs[0].lastType, 'hermes.acknowledged');
+  assert.equal(view.handoffs[0].lastAt, '2026-12-12T00:01:00.000Z');
+  for (const project of Object.values(view.projects)) {
+    for (const h of project.handoffs) {
+      assert.equal(Object.hasOwn(h, 'events'), false);
+      assert.ok(h.eventCount >= 1);
+      assert.ok(h.lastType);
+      assert.ok(h.lastAt);
+    }
+  }
+
+  const repeat = liveCoordinationView(coordination);
+  assert.deepEqual(repeat, view);
+  assert.deepEqual(coordination, snapshotBefore);
+});
+
+async function withScratchServer({ initialCoord, preloadLines, extraEnv = {} }, run) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-live-view-server-'));
+  const coord = path.join(root, 'coordination.jsonl');
+  const shared = path.join(root, 'shared.jsonl');
+  const inbox = path.join(root, 'inbox.jsonl');
+  const preload = path.join(root, 'preload.mjs');
+  const token = 'live-view-cache-test';
+  const headers = { authorization: `Bearer ${token}` };
+
+  fs.writeFileSync(coord, initialCoord);
+  fs.writeFileSync(shared, '');
+  fs.writeFileSync(inbox, '');
+  fs.writeFileSync(preload, preloadLines.join('\n'));
+
+  let server;
+  try {
+    server = await startServer({
+      args: ['--import', preload],
+      env: {
+        A2M_TOKEN: token, A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
+        A2M_CAPABILITY_REGISTRY: 'off',
+        AGENT2MIND_DATA: root, AGENT2MIND_STATE: root,
+        AGENT2MIND_AGENT_HOME: root, AGENT2MIND_PROJECT_ROOTS: root,
+        AGENT2MIND_COORDINATION_LOG: coord,
+        AGENT2MIND_SHARED_COORDINATION_LOG: shared,
+        AGENT2MIND_COORDINATION_INBOX: inbox,
+        OPENROUTER_API_KEY: '',
+        ...extraEnv
+      }
+    });
+    const fetchJson = async (urlPath) => {
+      const response = await fetch(`${server.base}${urlPath}`, { headers });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    await run({ root, coord, fetchJson });
+  } finally {
+    await server?.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const coordEvent = (id, project, at, { type = 'objective.submitted', corr = id } = {}) => JSON.stringify({
+  id, at, type, project,
+  objective: `objective ${id}`, correlationId: `corr-${corr}`, handoffId: `${project}/obj/corr-${corr}`
+});
+
+test('server /api/live/state?source=orca strips handoff events and keeps eventCount while /api/coordination keeps events', async () => {
+  const initialCoord = [
+    coordEvent('1', 'payload-probe', '2026-12-12T00:00:00.000Z', { corr: '1' }),
+    coordEvent('2', 'payload-probe', '2026-12-12T00:01:00.000Z', { type: 'hermes.acknowledged', corr: '1' })
+  ].join('\n') + '\n';
+
+  // Stub Orca CLI so source=orca is deterministic without a running Orca daemon.
+  const orcaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-fake-orca-'));
+  const fakeOrca = path.join(orcaDir, 'orca');
+  fs.writeFileSync(
+    fakeOrca,
+    '#!/bin/sh\ncase "$1" in\n  status) printf \'{"ok":true,"result":{"runtime":{"reachable":true}}}\\n\' ;;\n  *) printf \'{"ok":true,"result":{"runs":[]}}\\n\' ;;\nesac\n',
+    { mode: 0o755 }
+  );
+
+  try {
+    await withScratchServer({
+      initialCoord,
+      preloadLines: ["globalThis.fetch = async () => { throw Error('Unexpected external request'); };"],
+      extraEnv: { ORCA_CLI_COMMAND: fakeOrca }
+    }, async ({ fetchJson }) => {
+      const live = await fetchJson('/api/live/state?source=orca');
+      const fullCoord = await fetchJson('/api/coordination');
+
+      const liveHandoffs = live.snapshot.coordination.handoffs;
+      assert.equal(liveHandoffs.length, 1);
+      assert.equal(Object.hasOwn(liveHandoffs[0], 'events'), false);
+      assert.equal(liveHandoffs[0].eventCount, 2);
+      assert.equal(liveHandoffs[0].lastType, 'hermes.acknowledged');
+      assert.equal(liveHandoffs[0].lastAt, '2026-12-12T00:01:00.000Z');
+
+      const liveProjectHandoffs = live.snapshot.coordination.projects['payload-probe'].handoffs;
+      assert.equal(liveProjectHandoffs.length, 1);
+      assert.equal(Object.hasOwn(liveProjectHandoffs[0], 'events'), false);
+      assert.equal(liveProjectHandoffs[0].eventCount, 2);
+
+      assert.equal(Array.isArray(fullCoord.handoffs[0].events), true);
+      assert.equal(fullCoord.handoffs[0].events.length, 2);
+      assert.equal(Array.isArray(fullCoord.projects['payload-probe'].handoffs[0].events), true);
+      assert.equal(fullCoord.projects['payload-probe'].handoffs[0].events.length, 2);
+    });
+  } finally {
+    fs.rmSync(orcaDir, { recursive: true, force: true });
+  }
+});
+
+test('server live feed strips handoff events once per cache fill while /api/coordination keeps events', {
+  skip: typeof (await import('node:module')).registerHooks !== 'function' && 'registerHooks needs Node >= 22.15'
+}, async () => {
+  const traceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-live-trace-'));
+  const trace = path.join(traceDir, 'live-view-trace.log');
+  const traceCount = () => {
+    try { return fs.readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean).length; } catch { return 0; }
+  };
+
+  try {
+    await withScratchServer({
+      initialCoord: `${coordEvent('1', 'payload-probe', '2026-12-12T00:00:00.000Z')}\n`,
+      preloadLines: [
+        "import { appendFileSync } from 'node:fs';",
+        "import * as nodeModule from 'node:module';",
+        "const { registerHooks } = nodeModule;",
+        "globalThis.fetch = async () => { throw Error('Unexpected external request'); };",
+        "globalThis.__a2mRecordLiveViewCall = () => {",
+        "  if (process.env.A2M_LIVE_VIEW_TRACE) appendFileSync(process.env.A2M_LIVE_VIEW_TRACE, 'call\\n');",
+        "};",
+        "if (typeof registerHooks === 'function') {",
+        "  registerHooks({",
+        "    load(url, context, nextLoad) {",
+        "      const result = nextLoad(url, context);",
+        "      if (!url.endsWith('/src/live-state.mjs')) return result;",
+        "      const src = typeof result.source === 'string' ? result.source : Buffer.from(result.source).toString('utf8');",
+        "      const needle = 'export function liveCoordinationView(';",
+        "      if (!src.includes(needle)) throw new Error('liveCoordinationView signature missing');",
+        "      return {",
+        "        ...result,",
+        "        source: src.replace(",
+        "          needle,",
+        "          'export function liveCoordinationView(coordination) { globalThis.__a2mRecordLiveViewCall?.(); return __origLiveCoordinationView(coordination); } function __origLiveCoordinationView('",
+        "        )",
+        "      };",
+        "    }",
+        "  });",
+        "}"
+      ],
+      extraEnv: { A2M_LIVE_VIEW_TRACE: trace }
+    }, async ({ coord, fetchJson }) => {
+      // Poll back to back without sleeps so all three requests stay within
+      // the 5 s LIVE_TTL_MS cache window and share the initial fill.
+      const firstLive = await fetchJson('/api/live/state?source=dispatch');
+      const secondLive = await fetchJson('/api/live/state?source=dispatch');
+      const fullCoord = await fetchJson('/api/coordination');
+
+      assert.equal(traceCount(), 1, 'cached polls reuse liveCoordinationView once per fill');
+      const firstHandoff = firstLive.snapshot.coordination.handoffs[0];
+      assert.equal(Object.hasOwn(firstHandoff, 'events'), false);
+      assert.equal(firstHandoff.eventCount, 1);
+      assert.equal(Object.hasOwn(secondLive.snapshot.coordination.handoffs[0], 'events'), false);
+      assert.equal(Array.isArray(fullCoord.handoffs[0].events), true);
+      assert.equal(fullCoord.handoffs[0].events.length, 1);
+
+      fs.appendFileSync(coord, `${coordEvent('2', 'payload-probe', '2026-12-12T00:01:00.000Z')}\n`);
+      // Poll back to back within LIVE_TTL_MS so the second poll reuses the refilled entry.
+      const grownLive = await fetchJson('/api/live/state?source=dispatch');
+      await fetchJson('/api/live/state?source=dispatch');
+      assert.equal(grownLive.snapshot.coordination.handoffs.length, 2);
+      for (const h of grownLive.snapshot.coordination.handoffs) assert.equal(Object.hasOwn(h, 'events'), false);
+      assert.equal(traceCount(), 2, 'new cache fill invokes liveCoordinationView once more');
+    });
+  } finally {
+    fs.rmSync(traceDir, { recursive: true, force: true });
+  }
 });

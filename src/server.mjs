@@ -24,7 +24,7 @@ import { listRuns, readRunLog, runtimeContext, worktreeBase } from './runs.mjs';
 import { orcaSnapshot, orcaWorkerRead } from './orca-monitor.mjs';
 import { readProcesses, createSessionTracker, dirHasProcess } from './agent-sessions.mjs';
 import {
-  createCoordinationWithClaudeMemo, createLiveFeed, normalizeDispatchSnapshot, normalizeSessionTask, normalizeOrcaSnapshot, agentAvailabilityFromScan, serializeLiveMessage
+  createCoordinationWithClaudeMemo, createLiveFeed, liveCoordinationView, normalizeDispatchSnapshot, normalizeSessionTask, normalizeOrcaSnapshot, agentAvailabilityFromScan, serializeLiveMessage
 } from './live-state.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
@@ -358,13 +358,13 @@ function currentNotices(options) {
 const LIVE_FEEDS = new Map();
 // Claude Code sessions reported by the hook script; see src/claude-hooks.mjs.
 const CLAUDE = createClaudeMonitor();
-let COORDINATION_CACHE = { sig: '', at: 0, value: null };
-function collectCoordinationLive() {
+let COORDINATION_CACHE = { sig: '', at: 0, value: null, live: null };
+function collectCoordinationEntry() {
   // Stat first, parse later: an unchanged log returns the cached snapshot
   // without replaying up to 1000 events. Derived staleness (ageMs) depends on
   // `now`, so the cached value still expires after LIVE_TTL_MS.
   const sig = coordinationSignature();
-  if (COORDINATION_CACHE.value && COORDINATION_CACHE.sig === sig && Date.now() - COORDINATION_CACHE.at < LIVE_TTL_MS) return COORDINATION_CACHE.value;
+  if (COORDINATION_CACHE.value && COORDINATION_CACHE.sig === sig && Date.now() - COORDINATION_CACHE.at < LIVE_TTL_MS) return COORDINATION_CACHE;
   const read = readCoordination({ limit: 1000 });
   const fleet = deriveCoordination(read.events);
   const projects = {};
@@ -374,8 +374,12 @@ function collectCoordinationLive() {
     projects[project] = summary;
   }
   const value = { ...fleet, projects, warnings: read.warnings };
-  COORDINATION_CACHE = { sig, at: Date.now(), value };
-  return value;
+  const live = liveCoordinationView(value);
+  COORDINATION_CACHE = { sig, at: Date.now(), value, live };
+  return COORDINATION_CACHE;
+}
+function collectCoordinationLive() {
+  return collectCoordinationEntry().live;
 }
 
 // Claude Code sessions ride the coordination record, so they share its
@@ -582,7 +586,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, {
         ok: true,
         source: 'coordination jsonl (shared mirror + service log)',
-        ...collectCoordinationLive(),
+        ...collectCoordinationEntry().value,
         inbox: readCoordinationInbox({ limit: 50 })
       });
     }
