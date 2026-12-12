@@ -1479,6 +1479,7 @@ test('asynchronous dispatch preserves spawn error codes and messages', async () 
   const result = await defaultDispatch({
     task: { id: 'example', projectRoot: '/unused', brief: '/unused/brief.md' },
     lane: { agent: 'codex' }, job: { id: 'dispatch-spawn' },
+    scope: null,
     exec: async () => { throw Object.assign(new Error('executable missing'), { code: 'ENOENT' }); }
   });
   assert.deepEqual(result, { ok: false, error: 'ENOENT',

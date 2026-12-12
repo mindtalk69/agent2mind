@@ -551,14 +551,14 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         } } }));
       });
     },
-    recordCancelStop(id, { run, ok, detail, at }) {
+    recordCancelStop(id, { run, ok, pending = false, detail, at }) {
       return withStoreLock('recordCancelStop', () => {
         const current = readAll({ fresh: true }).get(id);
         if (!current || current.state !== 'cancelled' || current.run !== run) return null;
         return write(structuredClone({
           ...current,
           updatedAt: at,
-          steps: { ...current.steps, cancelStop: { ok: !!ok, detail: detail ?? null, at } }
+          steps: { ...current.steps, cancelStop: { ok: !!ok, pending: !!pending, detail: detail ?? null, at } }
         }));
       });
     },
@@ -1250,6 +1250,41 @@ export function createAssessor(overrides = {}) {
     const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
     return store.put(next, options);
   };
+  const stopCancelledWorker = (targetJob) => {
+    const { runtime, ref, branch } = targetJob.steps.dispatch || {};
+    const formatStop = (res) => ({
+      ok: Boolean(res?.ok),
+      pending: false,
+      detail: String(res?.detail || res?.error || (res?.ok ? 'stopped' : 'cancel failed')).slice(0, 400),
+      at: iso(deps.now())
+    });
+    const persistStop = (res) => {
+      try {
+        return store.recordCancelStop(targetJob.id, { run: targetJob.run, ...formatStop(res) });
+      } catch {
+        return null;
+      }
+    };
+    try {
+      const adapter = getAdapter({ runtime });
+      const stopResult = adapter.cancel({
+        task: targetJob.task,
+        ref: ref ?? null,
+        branch: branch ?? null,
+        job: targetJob
+      });
+      if (stopResult && typeof stopResult.then === 'function') {
+        stopResult.then(
+          (res) => persistStop(res),
+          (err) => persistStop({ ok: false, detail: err?.message || String(err) })
+        ).catch(() => {});
+        return targetJob;
+      }
+      return persistStop(stopResult) || targetJob;
+    } catch (err) {
+      return persistStop({ ok: false, detail: err?.message || String(err) }) || targetJob;
+    }
+  };
   const sameGate = (current, job) => current?.state === 'verifying' && current.run === job.run
     && JSON.stringify(current.steps.reviewGate?.jobs) === JSON.stringify(job.steps.reviewGate?.jobs);
   const saveGate = (job, patch, { ifCurrent } = {}) =>
@@ -1862,9 +1897,12 @@ export function createAssessor(overrides = {}) {
             }
             throw e;
           }
-          emitReport(terminal, 'blocked', `Dispatcher launched ${launchedBranch} while assessment ${id} was ${terminal.state}. Orchestrator decision needed for cleanup.`,
-            ['orchestrator-decision'], { state: terminal.state, branch: launchedBranch });
-          return { ok: true, job: terminal };
+          const finalJob = terminal.state === 'cancelled' && terminal.steps?.cancelStop?.pending
+            ? stopCancelledWorker(terminal)
+            : terminal;
+          emitReport(finalJob, 'blocked', `Dispatcher launched ${launchedBranch} while assessment ${id} was ${finalJob.state}. Orchestrator decision needed for cleanup.`,
+            ['orchestrator-decision'], { state: finalJob.state, branch: launchedBranch });
+          return { ok: true, job: finalJob };
         }
       }
       const dispatchError = result?.error || 'dispatch failed';
@@ -2210,44 +2248,27 @@ export function createAssessor(overrides = {}) {
       }
       if (decision === 'cancel') {
         const priorState = job.state;
-        const cancelled = save(job, { state: 'cancelled', lease: null }, ifCurrent ? {
+        const dispatchPending = job.steps?.dispatch?.status === 'requested';
+        const cancelled = save(job, {
+          state: 'cancelled',
+          lease: null,
+          ...(dispatchPending && {
+            steps: {
+              cancelStop: {
+                ok: false,
+                pending: true,
+                detail: 'dispatch pending; worker is stopped when the dispatch is acknowledged',
+                at: iso(deps.now())
+              }
+            }
+          })
+        }, ifCurrent ? {
           ifCurrent: (current) => isDeepStrictEqual(current, job) && ifCurrent(current)
         } : undefined);
         if (!cancelled) return { ok: false, error: 'assessment_changed' };
         let finalJob = cancelled;
-        if (['dispatched', 'running', 'verifying'].includes(priorState)) {
-          const { runtime, ref, branch } = cancelled.steps.dispatch || {};
-          const formatStop = (res) => ({
-            ok: Boolean(res?.ok),
-            detail: String(res?.detail || res?.error || (res?.ok ? 'stopped' : 'cancel failed')).slice(0, 400),
-            at: iso(deps.now())
-          });
-          const persistStop = (res) => {
-            try {
-              return store.recordCancelStop(cancelled.id, { run: cancelled.run, ...formatStop(res) });
-            } catch {
-              return null;
-            }
-          };
-          try {
-            const adapter = getAdapter({ runtime });
-            const stopResult = adapter.cancel({
-              task: cancelled.task,
-              ref: ref ?? null,
-              branch: branch ?? null,
-              job: cancelled
-            });
-            if (stopResult && typeof stopResult.then === 'function') {
-              stopResult.then(
-                (res) => persistStop(res),
-                (err) => persistStop({ ok: false, detail: err?.message || String(err) })
-              ).catch(() => {});
-            } else {
-              finalJob = persistStop(stopResult) || finalJob;
-            }
-          } catch (err) {
-            finalJob = persistStop({ ok: false, detail: err?.message || String(err) }) || finalJob;
-          }
+        if (!dispatchPending && ['dispatched', 'running', 'verifying'].includes(priorState)) {
+          finalJob = stopCancelledWorker(cancelled);
         }
         return decided({ ok: true, job: finalJob });
       }

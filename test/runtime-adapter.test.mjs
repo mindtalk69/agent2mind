@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getAdapter, listAdapters, registerAdapter } from '../src/runtime-adapter.mjs';
-import { workerScope } from '../src/runtimes/agent-dispatch.mjs';
+import { workerScope, resetWorkerScopeProbeCache } from '../src/runtimes/agent-dispatch.mjs';
 import { createAssessor, defaultDispatch } from '../src/assessment.mjs';
 import { saveProviderKey } from '../src/provider-vault.mjs';
 
@@ -164,7 +164,7 @@ test('assessment dispatch reports an unknown runtime without spawning', async ()
   assert.deepEqual(result, { ok: false, error: 'unknown_runtime', detail: 'unknown_runtime:nope' });
 });
 
-test('agent-dispatch preserves the launcher argv and assessment environment', async () => {
+test('agent-dispatch preserves the launcher argv and assessment environment', async (t) => {
   const task = {
     id: 'Parser Update', projectRoot: '/tmp/project', brief: '/tmp/project/tasks/parser.md',
     base: 'main', timeout: '45m'
@@ -172,22 +172,28 @@ test('agent-dispatch preserves the launcher argv and assessment environment', as
   const lane = { agent: 'codex' };
   const job = { id: 'asm-test', run: 2 };
   const branch = 'agent/codex/parser-update-run-2';
+  const now = () => 1700000000000;
   const bin = fileURLToPath(new URL('../bin/agent-project', import.meta.url));
   const innerArgs = [bin, '--project', task.projectRoot, '--agent', 'codex', '--brief', task.brief,
     '--branch', branch, '--bg', '--base', 'main', '--timeout', '45m'];
-  const scope = workerScope({ branch });
-  const result = await getAdapter(lane).dispatch({ task, lane, job, exec: async (command, args, options) => {
-    if (scope) {
-      assert.equal(command, 'systemd-run');
-      assert.deepEqual(args, [...scope.argv.slice(1), process.execPath, ...innerArgs]);
-      assert.deepEqual(options, { encoding: 'utf8', timeout: 120000, env: { ...process.env, ...scope.env, A2M_ASSESSMENT_ID: 'asm-test' } });
-    } else {
-      assert.equal(command, process.execPath);
-      assert.deepEqual(args, innerArgs);
-      assert.deepEqual(options, { encoding: 'utf8', timeout: 120000, env: { ...process.env, A2M_ASSESSMENT_ID: 'asm-test' } });
+  const scope = workerScope({ branch, job, now });
+  t.after(() => resetWorkerScopeProbeCache());
+  const result = await getAdapter(lane).dispatch({
+    task, lane, job, now,
+    ...(scope ? { spawn: () => ({ status: 0, stdout: '', stderr: '' }), probeCache: new Map() } : {}),
+    exec: async (command, args, options) => {
+      if (scope) {
+        assert.equal(command, 'systemd-run');
+        assert.deepEqual(args, [...scope.argv.slice(1), process.execPath, ...innerArgs]);
+        assert.deepEqual(options, { encoding: 'utf8', timeout: 120000, env: { ...process.env, ...scope.env, A2M_ASSESSMENT_ID: 'asm-test' } });
+      } else {
+        assert.equal(command, process.execPath);
+        assert.deepEqual(args, innerArgs);
+        assert.deepEqual(options, { encoding: 'utf8', timeout: 120000, env: { ...process.env, A2M_ASSESSMENT_ID: 'asm-test' } });
+      }
+      return { stdout: 'accepted\n' };
     }
-    return { stdout: 'accepted\n' };
-  } });
+  });
   assert.deepEqual(result, { ok: true, branch, detail: 'accepted', ...(scope && { scope: scope.unit }) });
 });
 
@@ -199,15 +205,20 @@ test('agent-dispatch launches both runners from the continuation branch', async 
   const lane = { agent: 'codex' };
   const job = { id: 'asm-test', run: 2 };
   const launches = [];
-  t.mock.method(childProcess, 'spawnSync', (_command, args) => {
+  t.mock.method(childProcess, 'spawnSync', (command, args) => {
+    if (command === 'systemd-run' && args.at(-1) === 'true') return { status: 0, stdout: '', stderr: '' };
     launches.push(args);
     return { status: 0 };
   });
   syncBuiltinESMExports();
-  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    resetWorkerScopeProbeCache();
+  });
 
-  assert.equal(defaultDispatch({ task, lane, job }).ok, true);
-  const asyncResult = await defaultDispatch({ task, lane, job, exec: async (_command, args) => {
+  assert.equal(defaultDispatch({ task, lane, job, probeCache: new Map() }).ok, true);
+  const asyncResult = await defaultDispatch({ task, lane, job, probeCache: new Map(), exec: async (_command, args) => {
     launches.push(args);
     return {};
   } });

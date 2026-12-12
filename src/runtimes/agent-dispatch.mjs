@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as P from '../paths.mjs';
+import { execFileAsync } from '../exec-file.mjs';
 import { readRunStatus } from '../completion.mjs';
 import { dispatchArgErrors } from '../mcp-guard.mjs';
 import { which as defaultWhich } from '../scan.mjs';
@@ -19,15 +20,57 @@ export function dispatchBranch(task, agent, run) {
   return `agent/${agent}/${slug(task.id)}${recoverySuffix}${runSuffix}`;
 }
 
+const PROBE_TTL_MS = 10 * 60 * 1000;
+const scopeProbeCache = new Map();
+
+export function resetWorkerScopeProbeCache() {
+  scopeProbeCache.clear();
+}
+
+function readProbeCache(cache, key, ts) {
+  if (!cache) return null;
+  const entry = typeof cache.get === 'function' ? cache.get(key) : cache[key];
+  if (!entry || (ts - entry.at) >= PROBE_TTL_MS) return null;
+  return entry.result;
+}
+
+function writeProbeCache(cache, key, ts, result) {
+  if (!cache) return;
+  const entry = { at: ts, result };
+  if (typeof cache.set === 'function') cache.set(key, entry);
+  else cache[key] = entry;
+}
+
+function probeCommand(env, ts) {
+  const unit = `a2m-probe-${process.pid}-${ts}.scope`;
+  return {
+    args: ['--user', '--scope', '--quiet', '--collect', '--unit', unit, '--', 'true'],
+    options: { encoding: 'utf8', timeout: 10000, env: { ...process.env, ...(env || {}) } }
+  };
+}
+
+function formatProbeResult(run) {
+  if (run && !run.error && run.status === 0) return { ok: true, reason: null };
+  const reason = run?.error
+    ? String(run.error.message || run.error.code || run.error).split(/\r?\n/)[0].slice(0, 200)
+    : String(run?.stderr || run?.stdout || '').trim().split(/\r?\n/)[0].slice(0, 200)
+      || `systemd-run exited ${run?.status ?? 'unknown'}`;
+  return { ok: false, reason };
+}
+
 export function workerScope({
   branch,
+  job = null,
+  now = Date.now,
   uid = typeof process.getuid === 'function' ? process.getuid() : null,
   runtimeDir = uid == null ? null : `/run/user/${uid}`,
   which = defaultWhich,
   exists = fs.existsSync
 } = {}) {
   if (!runtimeDir || !which('systemd-run') || !exists(runtimeDir)) return null;
-  const unitSlug = String(branch || '').replace(/[^A-Za-z0-9_.-]/g, '-').slice(0, 200) || 'worker';
+  const baseSlug = String(branch || '').replace(/[^A-Za-z0-9_.-]/g, '-') || 'worker';
+  const suffix = job ? `-${job.run ?? 1}-${sha(String(job.id ?? '') + now(), 6)}` : '';
+  const unitSlug = `${baseSlug.slice(0, Math.max(0, 200 - suffix.length))}${suffix}` || 'worker';
   const unit = `a2m-worker-${unitSlug}.scope`;
   return {
     unit,
@@ -36,12 +79,54 @@ export function workerScope({
   };
 }
 
-const isScopeFailure = (run) => Boolean(
-  (run.status !== 0 || run.error) && /systemd|Failed to connect/i.test(String(run.stderr || ''))
-);
+export function probeWorkerScope({
+  spawn = spawnSync,
+  env = null,
+  now = Date.now,
+  cache = scopeProbeCache
+} = {}) {
+  const ts = now();
+  const cacheKey = env?.XDG_RUNTIME_DIR ?? process.env.XDG_RUNTIME_DIR ?? '';
+  const cached = readProbeCache(cache, cacheKey, ts);
+  if (cached) return cached;
+  const { args, options } = probeCommand(env, ts);
+  let run;
+  try {
+    run = spawn('systemd-run', args, options);
+  } catch (error) {
+    run = { error };
+  }
+  const result = formatProbeResult(run);
+  writeProbeCache(cache, cacheKey, ts, result);
+  return result;
+}
 
-const scopeFailureReason = (run) =>
-  String(run.stderr || '').trim().split(/\r?\n/)[0].slice(0, 200) || `systemd-run exited ${run.status}`;
+async function probeWorkerScopeAsync({
+  env = null,
+  now = Date.now,
+  cache = scopeProbeCache
+} = {}) {
+  const ts = now();
+  const cacheKey = env?.XDG_RUNTIME_DIR ?? process.env.XDG_RUNTIME_DIR ?? '';
+  const cached = readProbeCache(cache, cacheKey, ts);
+  if (cached) return cached;
+  const { args, options } = probeCommand(env, ts);
+  let run;
+  try {
+    const out = await execFileAsync('systemd-run', args, options);
+    run = { ...out, status: 0 };
+  } catch (error) {
+    run = { ...error, error: typeof error.code === 'number' ? null : error, status: error.code };
+  }
+  const result = formatProbeResult(run);
+  writeProbeCache(cache, cacheKey, ts, result);
+  return result;
+}
+
+const isSpawnErrorBeforeRun = (run) => Boolean(run?.error)
+  && run.error.code !== 'ERR_ASSERTION'
+  && !run.signal
+  && !run.stdout?.length;
 
 // Preserve the synchronous CLI helper; the supervisor injects the asynchronous
 // runner below, including for newly generated review jobs.
@@ -50,12 +135,14 @@ export function defaultDispatch({
   lane,
   job,
   exec = null,
-  spawn = spawnSync,
+  spawn = undefined,
   scope: scopeOverride = undefined,
   uid,
   runtimeDir,
   which,
-  exists
+  exists,
+  now = Date.now,
+  probeCache = scopeProbeCache
 }) {
   const bin = path.join(P.ROOT, 'bin', 'agent-project');
   const branch = dispatchBranch(task, lane.agent, job.run);
@@ -70,6 +157,8 @@ export function defaultDispatch({
     ? scopeOverride
     : workerScope({
         branch,
+        job,
+        now,
         ...(uid !== undefined && { uid }),
         ...(runtimeDir !== undefined && { runtimeDir }),
         ...(which !== undefined && { which }),
@@ -91,22 +180,40 @@ export function defaultDispatch({
       (run) => ({ ...run, status: 0 }),
       (error) => ({ ...error, error: typeof error.code === 'number' ? null : error, status: error.code })
     );
-    return runExec(scopedCmd, scopedArgs, scopedOptions).then((firstRun) => {
-      if (scope && isScopeFailure(firstRun)) {
-        const reason = scopeFailureReason(firstRun);
-        return runExec(process.execPath, args, baseOptions).then((retryRun) =>
-          result(retryRun, { isolation: 'none', reason })
+    const probePromise = scope
+      ? (spawn !== undefined
+        ? Promise.resolve(probeWorkerScope({ spawn, env: scope.env, now, cache: probeCache }))
+        : probeWorkerScopeAsync({ env: scope.env, now, cache: probeCache }))
+      : Promise.resolve(null);
+    return probePromise.then((probe) => {
+      if (scope && !probe.ok) {
+        return runExec(process.execPath, args, baseOptions).then((unscopedRun) =>
+          result(unscopedRun, { isolation: 'none', reason: probe.reason })
         );
       }
-      const extra = scope && !firstRun.error && firstRun.status === 0 ? { scope: scope.unit } : {};
-      return result(firstRun, extra);
+      return runExec(scopedCmd, scopedArgs, scopedOptions).then((firstRun) => {
+        if (scope && isSpawnErrorBeforeRun(firstRun)) {
+          return runExec(process.execPath, args, baseOptions).then((retryRun) =>
+            result(retryRun, { isolation: 'none' })
+          );
+        }
+        const extra = scope && !firstRun.error && firstRun.status === 0 ? { scope: scope.unit } : {};
+        return result(firstRun, extra);
+      });
     });
   }
-  const firstRun = spawn(scopedCmd, scopedArgs, scopedOptions);
-  if (scope && isScopeFailure(firstRun)) {
-    const reason = scopeFailureReason(firstRun);
-    const retryRun = spawn(process.execPath, args, baseOptions);
-    return result(retryRun, { isolation: 'none', reason });
+  const syncSpawn = spawn || spawnSync;
+  if (scope) {
+    const probe = probeWorkerScope({ spawn: syncSpawn, env: scope.env, now, cache: probeCache });
+    if (!probe.ok) {
+      const unscopedRun = syncSpawn(process.execPath, args, baseOptions);
+      return result(unscopedRun, { isolation: 'none', reason: probe.reason });
+    }
+  }
+  const firstRun = syncSpawn(scopedCmd, scopedArgs, scopedOptions);
+  if (scope && isSpawnErrorBeforeRun(firstRun)) {
+    const retryRun = syncSpawn(process.execPath, args, baseOptions);
+    return result(retryRun, { isolation: 'none' });
   }
   const extra = scope && !firstRun.error && firstRun.status === 0 ? { scope: scope.unit } : {};
   return result(firstRun, extra);
@@ -124,8 +231,14 @@ export function cancelDispatch({
   if (!scope) {
     return { ok: false, error: 'not_supported', detail: 'agent-dispatch has no cancel; use agent-dispatch clean' };
   }
-  if (typeof scope !== 'string' || scope.startsWith('-')) {
-    return { ok: false, detail: 'invalid scope name' };
+  if (
+    typeof scope !== 'string'
+    || scope.startsWith('-')
+    || scope === '.'
+    || scope === '..'
+    || !/^[A-Za-z0-9_.-]+$/.test(scope)
+  ) {
+    return { ok: false, error: 'invalid_scope', detail: 'invalid scope name' };
   }
   const stopEnv = {
     ...process.env,
