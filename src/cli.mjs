@@ -10,7 +10,7 @@ import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs, renderAgents, renderClaude, renderGemini } from './context.mjs';
 import { docsOwner, ORCHESTRATOR_START, upsertOrchestrator } from './orchestrator.mjs';
 import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
-import { validateLane, readFleet, selectLane, laneRunModel, pinRunEvidence } from './lane.mjs';
+import { validateLane, readFleet, selectLane, laneRunModel, pinRunEvidence, probeLane } from './lane.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
 import { resolveOwner } from './orchestrator-owner.mjs';
 import { orchestratorLaunchCommand } from './role-apply.mjs';
@@ -191,14 +191,32 @@ if (cmd === 'lane') {
   const found = readFleet(project);
   const picked = found.error ? { error: found.error } : selectLane(found.fleet, { lane, agent });
   const observed = scan.agents.find((a) => a.id === picked.lane?.agent);
+  const reverify = process.argv.includes('--reverify');
+  const probe = process.argv.includes('--probe');
   let verificationBackup = null;
   let runEvidence = null;
   let runModel = picked.lane ? laneRunModel(picked.lane, observed) : null;
-  if (process.argv.includes('--reverify')) {
-    if (picked.error || !observed?.ready) {
-      console.error('lane: cannot reverify: ' + (picked.error || 'ready agent with an observed model required'));
+  if (reverify && (picked.error || !observed?.ready)) {
+    console.error('lane: cannot reverify: ' + (picked.error || 'ready agent with an observed model required'));
+    process.exit(2);
+  }
+  if (probe) {
+    if (picked.error || !observed) {
+      console.error(`probe failed: ${picked.error || `agent "${picked.lane.agent}" is not registered`}`);
       process.exit(2);
     }
+    const result = probeLane(picked.lane, observed);
+    if (!result.ok) {
+      console.error(`probe failed: ${result.reason}`);
+      process.exit(2);
+    }
+    if (!reverify) {
+      console.log(`probe ok: ${observed.id} ${result.used}`);
+      process.exit(0);
+    }
+    runEvidence = { branch: 'probe', at: result.at, used: result.used, via: 'probe' };
+    runModel = result.used;
+  } else if (reverify) {
     const { model: pin, flags } = picked.lane;
     const modelFlags = String(flags || '').matchAll(/(?:^|\s)(?:--model|-m)\s+(?:"([^"]*)"|'([^']*)'|([^\s'"]+))(?=\s|$)/g);
     if (pin && !observed.advertised?.includes(pin) && [...modelFlags].some(([, double, single, bare]) => (double ?? single ?? bare) === pin)) {
@@ -210,6 +228,8 @@ if (cmd === 'lane') {
       runEvidence = evidence;
       runModel = pin;
     }
+  }
+  if (reverify) {
     if (!runModel) {
       console.error('lane: cannot reverify: ready agent with an observed model required');
       process.exit(2);
@@ -217,7 +237,7 @@ if (cmd === 'lane') {
     verificationBackup = backupFile(found.file);
     picked.lane.model = runModel;
     picked.lane.verifiedAt = new Date().toISOString();
-    if (runEvidence) picked.lane.verifiedBy = `run ${runEvidence.branch} ${runEvidence.at}`;
+    if (runEvidence) picked.lane.verifiedBy = probe ? `probe ${runEvidence.at}` : `run ${runEvidence.branch} ${runEvidence.at}`;
     delete picked.lane.staleReason;
     fs.writeFileSync(found.file, JSON.stringify(found.fleet, null, 2) + '\n');
     if (runEvidence) {
@@ -232,7 +252,9 @@ if (cmd === 'lane') {
   const freshness = picked.lane ? laneFreshness(picked.lane, { liveModel: runModel, freshnessDays: found.fleet.policy?.freshnessDays }) : null;
   const modelMismatch = !!(freshness && picked.lane?.model && freshness.liveModel && picked.lane.model !== freshness.liveModel);
   const staleReason = freshness?.stale ? freshness.reasons.join('; ') : null;
-  const r = validateLane({ projectRoot: project, lane, agent, dispatcher, scan: scan.agents, runEvidence });
+  // Lane validation reads via as a router model. For a probe, only used names a model.
+  const modelEvidence = probe ? { used: runEvidence.used } : runEvidence;
+  const r = validateLane({ projectRoot: project, lane, agent, dispatcher, scan: scan.agents, runEvidence: modelEvidence });
   const view = {
     ok: r.ok, projectRoot: r.projectRoot, fleetPath: r.fleetPath, lane: r.lane, agent: r.agent,
     capabilities: r.lane?.capabilities || [], generalist: !!r.lane?.generalist, coverage: r.coverage,
