@@ -1,0 +1,47 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-worker-isolation-cancel-fix3",
+  "base": "06ebc3acad9bcdb0545cb5da148b82dc09e638a7",
+  "head": "144ed2ff62748d6e4b0aa5f117ca5663d01855c1",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1937,
+      "summary": "The cancel-path plan failure record drops the underlying dispatch error; the cause is preserved nowhere.",
+      "details": "When a dispatch fails after cancel, the plan failure summary is the generic 'dispatch failed after cancel; no worker started' and the evidence list is only [job.id, 'dispatch requested at ...']. Meanwhile the job's dispatch step stays at status 'requested' (the 'failed' stage write was rejected by the cancelled store) and no 'dispatch.failed' event is emitted on this path, so the concrete cause (e.g. 'spawn_failed: boom' or the thrown transport error) is recorded nowhere. The Orchestrator deciding recovery sees only the generic text. `dispatchError` and `result.detail` (or the caught error message) are in scope at this call site and could be appended to the failure summary or evidence list without changing the semantics."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1922,
+      "summary": "recordPlanDispatchFailure silently skips when updatePlan fails (stale-attempt, stale-revision, plan-cancelled).",
+      "details": "If the plan-store update does not succeed, no plan.task.failed event is emitted and, on the cancel path, the plan task can remain in 'dispatched' with no decision record. The new stale-attempt guard (task.dispatch.attemptId must equal job.id) and the existing revision guard make a silent skip unlikely and are the right safety behavior for a superseded job, so this is a note rather than a should-fix; existing call sites already share the same silent-skip shape."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1917,
+      "summary": "The refactor to updatePlan slightly changes the non-cancelled plan-failure path's failure timestamp source.",
+      "details": "The old code relied on recordFailure's default Date.now(); the new helper passes at: deps.now(), consistent with the neighboring recovery-path call site (line ~2150). recordFailure uses the value for failure.at and updatedAt via iso(), and deps.now() defaults to () => Date.now(), so observable behavior is unchanged under the default deps and tests inject the same clock either way."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "node --test test/worker-isolation.test.mjs test/runtime-adapter.test.mjs test/completion.test.mjs test/assessment-plan-recovery.test.mjs -> 75/75 passed, including the new cancel+dispatch-failure plan-failure test (both failure_result and rejected outcomes) and the updated non-plan cancel test asserting no plan.task.failed event",
+    "npm test -> 2709/2710 passed; the single failure (test/architecture-view.test.mjs:433 'provider setup and apply share authorization and reject unconfirmed writes') was reproduced with node --test at the reviewed base 06ebc3a in the existing worktree agent-agy-ql-worker-isolation-cancel-fix2, so it is pre-existing and unrelated to this diff (provider-registry HTTP surface; the diff touches only the assessment dispatch-failure path and test/worker-isolation.test.mjs)",
+    "Read markDispatched (src/plan.mjs:958) and planStore.update (src/plan.mjs:1348): markDispatched does not bump plan.revision, so updatePlan's stale-revision guard against job.task.planRevision holds on both the cancel and non-cancel paths; updatePlan re-reads and persists the plan under the plan-store file lock, replacing the old in-memory recordFailure + planStore.put without losing updates",
+    "Traced the AssessmentRunStopped path: store.put (src/assessment.mjs:539) throws with the cancelled job when decide('cancel') ran during the in-flight dispatch; the catch records the cancelStop (clearing pending) and now also records the plan failure before returning { ok: true, job: stopped }; the cancel decide handler (src/assessment.mjs:2275) does not touch the plan, so the task is still 'dispatched' with dispatch.attemptId === job.id when recordFailure runs, satisfying recordFailure's task-not-active precondition",
+    "Verified the new regression test exercises the full recovery loop: plan task returns to 'ready' with revalidationRequired, and a replacement assessment re-dispatches with attempt 2 and a new dispatch.attemptId",
+    "Scope: diff touches only src/assessment.mjs and test/worker-isolation.test.mjs; no new dependency, no agent config writes, no process signals; node --check clean"
+  ],
+  "unverified": [
+    "Interaction with a concurrent decide('cancel') landing between recordCancelStop and the plan-store update in production timing beyond the test's serialized scheduling",
+    "Behavior when the plan store file lock is contended by another process at the moment the cancel-path failure is recorded (updatePlan would propagate an I/O error out of the catch block; not tested here and consistent with the neighboring updatePlan call sites)"
+  ],
+  "notes": "The fix is surgical and correct: plan-failure recording is extracted into one helper, the cancel path now records the plan-task failure (stopped) after a successful cancelStop before returning the cancelled job, and the non-cancelled path keeps the same summary/evidence through the same helper. The new stale-attempt guard is a genuine safety improvement over the old in-memory recordFailure+put, which could have clobbered a newer attempt. Test coverage is strong (both dispatch failure modes, event assertions, persistence assertions, and a full recovery + re-dispatch round trip). Acceptance criteria met; the pre-existing unrelated test failure is documented above."
+}

@@ -1,0 +1,22 @@
+{
+  "verdict": "accept",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-worker-isolation-cancel-fix3",
+  "base": "06ebc3acad9bcdb0545cb5da148b82dc09e638a7",
+  "head": "144ed2ff62748d6e4b0aa5f117ca5663d01855c1",
+  "findings": [],
+  "checks": [
+    "Confirmed checkout HEAD equals the requested reviewed head and independently inspected the exact base-to-head diff; changes are confined to src/assessment.mjs and test/worker-isolation.test.mjs.",
+    "Traced cancellation, guarded assessment writes, recordCancelStop, updatePlan, recordFailure, plan-store locking, and authorizeRecovery. The cancelled dispatch-failure path records stopped=true through the current-plan revision/attempt guards and emits plan.task.failed before returning the cancelled job. The shared helper is a no-op for non-plan jobs.",
+    "Reviewed regression assertions for failure_result and rejected dispatch promises: cancelled job retained, cancelStop pending cleared, no runtime cancel or dispatch.failed event, exactly one plan.task.failed event, persisted awaiting-orchestrator task/failure evidence, and authorized replacement dispatch at attempt 2. Existing non-plan coverage explicitly excludes plan.task.failed.",
+    "node --check src/assessment.mjs -> passed on Node v22.23.3.",
+    "node --test test/worker-isolation.test.mjs test/runtime-adapter.test.mjs test/completion.test.mjs test/assessment-plan-recovery.test.mjs -> 75 passed, 0 failed.",
+    "npm test with temporary HOME and AGENT2MIND_AGENT_HOME, AGENT2MIND_STATE under that temporary home, and XDG_CONFIG_HOME unset -> 2710 passed, 0 failed, 0 skipped.",
+    "git diff --check 06ebc3acad9bcdb0545cb5da148b82dc09e638a7 144ed2ff62748d6e4b0aa5f117ca5663d01855c1 -> passed."
+  ],
+  "unverified": [
+    "Live dispatcher/service integration was not exercised; no live 7317/7417 requests or live agent-configuration changes were made.",
+    "No new fault-injection coverage was added for process crashes or persistence failures between the separate assessment-store, plan-store, and coordination-event writes."
+  ],
+  "notes": "No blocking or nonblocking findings in the requested diff. The change reuses the existing plan failure transition and locked update helper, preserves cancellation, and keeps recovery under explicit authorization; scope and complexity match the brief and karpathy-guidelines. The initial full-suite run had two reviewer-environment failures: an explicitly set XDG_CONFIG_HOME conflicted with a default-path assertion, and AGENT2MIND_STATE outside the temporary HOME violated target containment. Correcting only the test environment produced the fully green run above. No implementation files were modified."
+}
