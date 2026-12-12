@@ -97,6 +97,14 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
     an error/no-answer, or any other agent still goes to the operator. goose is allowed only while its
     lane passes a live run on its configured model (on 2026-12-03 gpt-6.1-sol failed with HTTP 400,
     reasoning_effort with tools; it now runs gpt-6-luna); until then route its tasks elsewhere.
+15. **Process control: stop only what you started, by PID (operator, 2026-12-12).** A worker or
+    reviewer stops a process only with `kill <PID>`, where the PID is one it saved when it started
+    that process (`$!`). Never use `pkill`, `killall`, `pgrep -f … | xargs kill` or any other
+    name- or pattern-based kill, and never signal a process you did not start. The live dashboard
+    runs as plain `node src/server.mjs`: on 2026-12-12 a worker's `pkill -INT -f 'node src/server.mjs'`,
+    meant for its own scratch server, killed the live 7317 service and, with it, every worker
+    running in that service's process group. Start scratch servers with an extra argument such as
+    `--scratch-<port>` so they can be told apart.
 
 `docs/agents/fleet.json` is the assignment source (PRD T12, 2026-11-29): Apply keeps every lane it
 already has and drops a lane only after an explicit Remove in the Projects tab
