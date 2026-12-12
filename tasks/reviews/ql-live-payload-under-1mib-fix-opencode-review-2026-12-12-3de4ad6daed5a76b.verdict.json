@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-live-payload-under-1mib-fix",
+  "base": "0479dfc609fb5d3a9709d2a5f4dbe20ad7a5f127",
+  "head": "c121f2264e71557fe3bf45492da0915bc2e00bbb",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 310,
+      "summary": "On Node < 22.15 the cache-reuse and handoff-growth behavior over HTTP is untested; the Node-20 stripping test covers stripping and summary fields only.",
+      "details": "The split moves the trace-backed assertions (one liveCoordinationView call per cache fill, refill after append, growth to two handoffs) into the registerHooks-guarded test, so below Node 22.15 only the HTTP stripping/summary assertions run. This is exactly the tradeoff the task acceptance criteria bless (\"trace test skipped when registerHooks is missing\"), and the stripped-path code (collectCoordinationEntry -> liveCoordinationView in src/server.mjs) is shared by both sources, so I record it as a known coverage gap, not a defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 397,
+      "summary": "Trace assertions depend on back-to-back HTTP requests landing within the 5 s LIVE_TTL_MS cache window.",
+      "details": "If a single request took longer than 5 s on a heavily loaded machine, the COORDINATION_CACHE would expire between polls and traceCount would exceed the asserted 1 or 2. The reliance is pre-existing (the pre-diff test polled back to back with no sleeps) and the new code documents it in comments at lines 397-398 and 412; noting it for future flake triage."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/live-feed-payload.test.mjs",
+      "line": 312,
+      "summary": "Redundant { corr: '1' } option in the first coordEvent call.",
+      "details": "coordEvent already defaults corr to the id, so the explicit { corr: '1' } is a no-op kept for symmetry with the second event that must override corr. Cosmetic only; no action required."
+    }
+  ],
+  "checks": [
+    "git diff 0479dfc609fb5d3a9709d2a5f4dbe20ad7a5f127 c121f2264e71557fe3bf45492da0915bc2e00bbb --stat -> only test/live-feed-payload.test.mjs and tasks/reports/ql-live-payload-under-1mib.md; src/ diff is empty (no src change criterion met)",
+    "node --test test/live-feed-payload.test.mjs on Node v22.23.3 -> 11 pass, 0 fail, 0 skipped (both server tests run; report's '11 passing' matches)",
+    "npm test -> 2,682 tests, 2,682 pass, 0 fail, 0 skipped (matches the report's claim exactly)",
+    "grep -n registerHooks test/live-feed-payload.test.mjs -> appears only inside the guarded trace test's preload string (lines 371-393, string literals executed by the spawned child) and the skip-guard typeof check (line 357, no call); no top-level import, so the stripping test path needs no registerHooks",
+    "Traced src/server.mjs: /api/live/state?source=orca -> collectOrcaLive -> collectCoordinationWithClaude -> collectCoordinationEntry, which calls liveCoordinationView once per 5 s COORDINATION_CACHE fill shared by /api/coordination; the HTTP stripping test therefore exercises the real stripping path with no module hooks",
+    "Traced src/orca-monitor.mjs against the fake orca stub: orcaExec appends --json, 'status' is read-only and the stub returns result.runtime.reachable=true; orchestration run-list falls to the stub's * branch returning result.runs=[] so orcaSnapshot returns available:true with no further commands",
+    "Synthetic node --test check of the skip-guard expression: condition true && 'message' -> test skipped with that message; condition false -> test runs; so the trace test is skipped on Node lacking registerHooks",
+    "test/helpers/server.mjs spawns a fresh child per test with --import preload, so hooks, fetch stub and A2M_LIVE_VIEW_TRACE are process-local and cannot leak between tests"
+  ],
+  "unverified": [
+    "Actual execution on Node 20: only Node v22.23.3 is installed here, so the skip threshold (registerHooks added in Node 22.15.0) is taken from the Node docs and the review task's B1 record; the guard's semantics were verified synthetically, not by running Node 20",
+    "Trace-test behavior on a Node where registerHooks is missing (the skip path of the real test could not be executed, only simulated)",
+    "Byte-size measurements in the report's earlier sections (base-commit content, outside this diff; only the appended 'Node 20 test fix' section was reviewed and its test counts/claims were re-verified)"
+  ],
+  "notes": "The diff is test-only plus a report append and fixes the prior B1 (registerHooks requirement) exactly as scoped: the HTTP stripping assertions now run against /api/live/state?source=orca and /api/coordination with a preload that only stubs globalThis.fetch, using a stub ORCA_CLI_COMMAND so no live Orca daemon or ports 7317/7417 are touched, while the cache-reuse trace check keeps registerHooks behind a skip guard with a defensive import * as nodeModule and typeof check inside the preload. All four acceptance criteria verified: stripping test needs no registerHooks (grep + preload inspection), trace test skipped when registerHooks is missing (guard semantics verified), no src change (empty src diff), npm test green (2,682/2,682 on this machine). The orca-source substitution for the stripping test is sound: both sources share collectCoordinationEntry, so the stripped shape, eventCount and lastType/lastAt assertions exercise the same liveCoordinationView output over HTTP. The two extra events for one handoff also give the HTTP test a multi-event summary assertion the old test lacked. No blocking findings."
+}
