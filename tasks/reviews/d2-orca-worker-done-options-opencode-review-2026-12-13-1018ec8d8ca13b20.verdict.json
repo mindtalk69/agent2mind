@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "d2-orca-worker-done-options",
+  "base": "03483437507c83c07f2047923059c59b5ff86c2b",
+  "head": "6dde8ca18833b242a55d82958a4539f9db4f5fc1",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/d2-orca-worker-done-options.md",
+      "line": 44,
+      "summary": "Non-legacy row schemas remain unverified, and the report says so instead of papering over it.",
+      "details": "The host holds only run_legacy_local with empty tasks/workers, so exact task-list/worker-show/inbox row field names for a live worker-start run are still unknown.\nThe report flags this as a verified gap (baseline note and Pre-T7 Follow-Up 1) and notes that src/orca-monitor.mjs already tolerates alias keys via pick().\nGood honest scoping; T7 should not begin without the fixture-capture follow-up."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "tasks/reports/d2-orca-worker-done-options.md",
+      "line": 149,
+      "summary": "Headless run-create/check feasibility for Option 3 is correctly marked inferred, not tested.",
+      "details": "The report derives the no_active_sender_terminal risk from the proven task-list failure (test/orca-monitor.test.mjs:70, docs/HANDOFF.md:1143) rather than running the prohibited mutating/prohibiting verbs.\nThis keeps the read-only constraint intact and leaves Option 3's primary compatibility risk explicit, which strengthens the Option 1 recommendation."
+    }
+  ],
+  "checks": [
+    "git diff 03483437507c83c07f2047923059c59b5ff86c2b..6dde8ca18833b242a55d82958a4539f9db4f5fc1 --stat -> exactly one file added: tasks/reports/d2-orca-worker-done-options.md (208 lines), no code changes",
+    "Verified repo citations against current worktree: src/runtime-adapter.mjs:9-16 (id/dispatch/status/cancel contract), src/orca-monitor.mjs:7-157 (READ_ONLY set line 13, resolveOrcaBin 18-26, orcaExec 8000 ms timeout line 28, orcaSnapshot verbs 104-135, pick() fallback 46-55), src/assessment.mjs (STATUS_ERROR_LIMIT=5 line 69, tickMs=30000 line 80, claimCompletion dedup 714-741, readStatus cancelled->failed mapping 1194-1196, remote=runtime!=='agent-dispatch' line 2286, terminal states line 2332, question->recordRuntimeQuestion 2338-2342, materializeArtifacts 2349-2360, supervisor fs.watch debounceMs=250), src/completion.mjs:7-52, src/live-state.mjs normalizeOrcaTask/orcaPollMs, src/server.mjs orca routes, src/runtimes/agent-dispatch.mjs:45-53, src/runtimes/a2a.mjs status adapter, test/orca-monitor.test.mjs refusal test, docs/HANDOFF.md T7/D2 rows, docs/prd/2026-11-27-autonomous-loop.md:95,231-232 -> all match",
+    "Independently re-ran read-only CLI as the orca user: orca-ide --version -> 1.4.304; run-list/worker-list/inbox on run_legacy_local -> outputs match the report's baseline table exactly",
+    "Verified quoted help/skill text against live 1.4.304: orchestration check --help (default consuming FIFO, --peek, --wait keepalives, --types never filters a consuming batch, watch-script warning, --retry-request), inbox --help (200-char body preview, --full), task-list --help (--full adds spec and result), worker-read --help (readable after automatic release), worker-show --help (observation.agentWait semantics), worker-start --help (--on, --retry-of, 'Not every worker has a terminal', 'Drive every worker the same way'), send --help (worker_done 'omit --to to use the Dispatch's Run mailbox'), skills get orchestration (Never poll/watch scripts; worker_done settles its Task), skills get orchestration --reference references/worker-teardown.md (settles Dispatch and Task, silent exit returns Task to ready/circuit breaker, records persist after close) -> all quotes accurate",
+    "npm test -> 2694 pass, 0 fail (includes test/orca-monitor.test.mjs refusal coverage)",
+    "Acceptance criteria: 4 options (within 2-4), each with mechanism, exact commands, loss/duplication guarantees, latency and numbered failure modes; claims systematically marked verified (with command/line evidence) or inferred; grep of the report finds both markers throughout; comparison table and Option 1 recommendation follow from the body"
+  ],
+  "unverified": [
+    "The worker's actual shell history cannot be audited; read-only-constraint compliance is inferred from the recorded commands (all non-mutating: status, run/task/worker/gate lists, worker-read, inbox, --help, skills get, worktree ps) and from the report explicitly declining to run consuming check or any worker mutation",
+    "Exact JSON row schemas for non-legacy task-list/worker-show/worker-list/inbox rows (no live worker-start run exists on this host; the report self-flags this as Pre-T7 Follow-Up 1)",
+    "Headless behavior of check --peek and of run-create/check without a sender terminal (marked inferred risk in the report; correctly not executed under the constraint)",
+    "The live JSON excerpts in the baseline table (status, worktree ps totals) were not byte-compared beyond the rows re-run in this review"
+  ],
+  "notes": "Independent review of the D2 research report at the recorded base/head. The diff is documentation only: one 208-line report, no production code touched. The research is accurate and unusually well-evidenced: every repository citation I checked (about 25 file:line references across src/assessment.mjs, src/orca-monitor.mjs, src/completion.mjs, src/live-state.mjs, src/server.mjs, src/runtime-adapter.mjs, src/runtimes/*, test/orca-monitor.test.mjs, docs/HANDOFF.md, the PRD) matches the current worktree, and every quoted orca-ide 1.4.304 help text and orchestration-skill excerpt I re-fetched matches verbatim in substance. I re-ran the read-only baseline rows (version, run-list, worker-list, inbox on run_legacy_local) and reproduced the report's outputs exactly. The four options cover the real design space (durable state projection, non-consuming inbox watch, an owned Run with consuming check, and a worktree completion file), each with loss/duplication/latency/failure analysis, and the Option 1 recommendation is well-supported: it is the only option that is headless-verified today, keeps orchestration check banned by the existing READ_ONLY invariant, and additionally surfaces silent-exit liveness and observation.agentWait that inbox-only worker_done cannot show. The report also contributes a correct forward-looking catch for T7: assessment.mjs treats every non-agent-dispatch runtime as remote and runs materializeArtifacts, which an in-repo Orca worktree adapter must special-case. Constraint compliance (never run orchestration check, never start/stop/message a worker) is consistent with everything recorded in the report. No blocking or should-fix findings; two notes record the honestly-flagged unknowns that T7 must close with a live fixture before coding the adapter."
+}
