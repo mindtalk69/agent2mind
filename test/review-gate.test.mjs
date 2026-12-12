@@ -249,6 +249,7 @@ test('review of a continued run covers both attempts from the original merge-bas
 
   const { task } = normalizeTaskPackage({ id: 'example', projectRoot: root, base: 'main', continueFrom: failedBranch });
   const dispatch = await defaultDispatch({ task, lane: { agent: 'codex' }, job: { id: 'retry', run: 2 },
+    scope: null,
     exec: async (_command, args) => {
       const branch = args[args.indexOf('--branch') + 1];
       const base = args[args.indexOf('--base') + 1];
@@ -1265,7 +1266,8 @@ test('the supervisor default dispatch and verdict reading use no synchronous chi
   let calls = 0;
   const assessor = createAssessor({ ...s.options, dispatch: undefined,
     execDispatch: async (bin, args) => {
-      assert.equal(bin, process.execPath);
+      if (bin === 'systemd-run' && args.at(-1) === 'true') return { stdout: '' };
+      assert.ok(bin === process.execPath || (bin === 'systemd-run' && args.includes(process.execPath)));
       assert.ok(args.includes('--base'));
       assert.ok(args.includes(s.job.steps.dispatch.branch));
       calls += 1;
@@ -1468,6 +1470,7 @@ test('asynchronous dispatch maps nonzero exits to exit codes and output tails', 
   const result = await defaultDispatch({
     task: { id: 'example', projectRoot: '/unused', brief: '/unused/brief.md' },
     lane: { agent: 'codex' }, job: { id: 'dispatch-exit' },
+    scope: null,
     exec: () => exec(process.execPath, ['-e',
       'process.stdout.write("omitted\\nfirst\\nsecond\\nthird"); process.stderr.write("failure detail"); process.exitCode = 1;'])
   });
@@ -1479,6 +1482,7 @@ test('asynchronous dispatch preserves spawn error codes and messages', async () 
   const result = await defaultDispatch({
     task: { id: 'example', projectRoot: '/unused', brief: '/unused/brief.md' },
     lane: { agent: 'codex' }, job: { id: 'dispatch-spawn' },
+    scope: null,
     exec: async () => { throw Object.assign(new Error('executable missing'), { code: 'ENOENT' }); }
   });
   assert.deepEqual(result, { ok: false, error: 'ENOENT',

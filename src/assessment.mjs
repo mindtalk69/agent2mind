@@ -540,15 +540,27 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         return write(structuredClone({ ...job, updatedAt: new Date().toISOString() }));
       });
     },
-    acknowledgeDispatchAfterCancel(id, { run, branch, runtime, ref, now }) {
+    acknowledgeDispatchAfterCancel(id, { run, branch, runtime, ref, scope = null, now }) {
       return withStoreLock('acknowledgeDispatchAfterCancel', () => {
         const current = readAll().get(id);
         const dispatch = current?.steps.dispatch;
         if (!stoppedDuringRun(current) || current.run !== run || !['requested', 'acknowledged'].includes(dispatch?.status)) return null;
         // Preserve the terminal decision. Only the dispatch acknowledgment may be added.
         return write(structuredClone({ ...current, updatedAt: iso(now), steps: { ...current.steps, dispatch: {
-          ...dispatch, status: 'acknowledged-after-cancel', branch, runtime, ref, at: iso(now)
+          ...dispatch, status: 'acknowledged-after-cancel', branch, runtime, ref, ...(scope && { scope }), at: iso(now)
         } } }));
+      });
+    },
+    recordCancelStop(id, { run, ok, pending = false, detail, at, onlyIfPending = false }) {
+      return withStoreLock('recordCancelStop', () => {
+        const current = readAll({ fresh: true }).get(id);
+        if (!current || current.state !== 'cancelled' || current.run !== run) return null;
+        if (onlyIfPending && !current.steps?.cancelStop?.pending) return null;
+        return write(structuredClone({
+          ...current,
+          updatedAt: at,
+          steps: { ...current.steps, cancelStop: { ok: !!ok, pending: !!pending, detail: detail ?? null, at } }
+        }));
       });
     },
     backfillDeliveries(events, now) {
@@ -1239,6 +1251,41 @@ export function createAssessor(overrides = {}) {
     const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
     return store.put(next, options);
   };
+  const stopCancelledWorker = (targetJob) => {
+    const { runtime, ref, branch } = targetJob.steps.dispatch || {};
+    const formatStop = (res) => ({
+      ok: Boolean(res?.ok),
+      pending: false,
+      detail: String(res?.detail || res?.error || (res?.ok ? 'stopped' : 'cancel failed')).slice(0, 400),
+      at: iso(deps.now())
+    });
+    const persistStop = (res) => {
+      try {
+        return store.recordCancelStop(targetJob.id, { run: targetJob.run, ...formatStop(res) });
+      } catch {
+        return null;
+      }
+    };
+    try {
+      const adapter = getAdapter({ runtime });
+      const stopResult = adapter.cancel({
+        task: targetJob.task,
+        ref: ref ?? null,
+        branch: branch ?? null,
+        job: targetJob
+      });
+      if (stopResult && typeof stopResult.then === 'function') {
+        stopResult.then(
+          (res) => persistStop(res),
+          (err) => persistStop({ ok: false, detail: err?.message || String(err) })
+        ).catch(() => {});
+        return targetJob;
+      }
+      return persistStop(stopResult) || targetJob;
+    } catch (err) {
+      return persistStop({ ok: false, detail: err?.message || String(err) }) || targetJob;
+    }
+  };
   const sameGate = (current, job) => current?.state === 'verifying' && current.run === job.run
     && JSON.stringify(current.steps.reviewGate?.jobs) === JSON.stringify(job.steps.reviewGate?.jobs);
   const saveGate = (job, patch, { ifCurrent } = {}) =>
@@ -1830,13 +1877,17 @@ export function createAssessor(overrides = {}) {
       if (result && result.ok) {
         const launchedBranch = result.branch || branch;
         const ref = result.ref ?? null;
+        const scope = result.scope ?? null;
         try {
-          job = stage(job, 'dispatch', { status: 'acknowledged', agent: local.proposed.agent, model: local.proposed.model, branch: launchedBranch, runtime, ref });
-          emit(job, 'dispatch.acknowledged', { from: local.proposed.agent, to: 'hermes', agent: local.proposed.agent, status: 'acknowledged', detail: `dispatcher accepted ${launchedBranch}${result.detail ? ': ' + result.detail : ''}`.slice(0, 600), data: { branch: launchedBranch } });
+          job = stage(job, 'dispatch', {
+            status: 'acknowledged', agent: local.proposed.agent, model: local.proposed.model,
+            branch: launchedBranch, runtime, ref, ...(scope && { scope })
+          });
+          emit(job, 'dispatch.acknowledged', { from: local.proposed.agent, to: 'hermes', agent: local.proposed.agent, status: 'acknowledged', detail: `dispatcher accepted ${launchedBranch}${result.detail ? ': ' + result.detail : ''}`.slice(0, 600), data: { branch: launchedBranch, ...(scope && { scope }) } });
           return { ok: true, job: report(job, 'dispatched', `${summaryBase} Dispatch status: acknowledged (${launchedBranch}).`, { patch: { dispatchedAt: iso(deps.now()) } }) };
         } catch (e) {
           if (!(e instanceof AssessmentRunStopped)) throw e;
-          const terminal = store.acknowledgeDispatchAfterCancel(id, { run: job.run, branch: launchedBranch, runtime, ref, now: deps.now() });
+          const terminal = store.acknowledgeDispatchAfterCancel(id, { run: job.run, branch: launchedBranch, runtime, ref, scope, now: deps.now() });
           if (!terminal) {
             const current = store.get(id);
             if (current?.run > job.run) {
@@ -1847,32 +1898,60 @@ export function createAssessor(overrides = {}) {
             }
             throw e;
           }
-          emitReport(terminal, 'blocked', `Dispatcher launched ${launchedBranch} while assessment ${id} was ${terminal.state}. Orchestrator decision needed for cleanup.`,
-            ['orchestrator-decision'], { state: terminal.state, branch: launchedBranch });
-          return { ok: true, job: terminal };
+          const finalJob = terminal.state === 'cancelled' && terminal.steps?.cancelStop?.pending
+            ? stopCancelledWorker(terminal)
+            : terminal;
+          emitReport(finalJob, 'blocked', `Dispatcher launched ${launchedBranch} while assessment ${id} was ${finalJob.state}. Orchestrator decision needed for cleanup.`,
+            ['orchestrator-decision'], { state: finalJob.state, branch: launchedBranch });
+          return { ok: true, job: finalJob };
         }
       }
-      const dispatchError = result?.error || 'dispatch failed';
-      emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${dispatchError}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: isAdvisory ? [] : ['orchestrator-decision'] });
-      if (plan) {
+      const recordPlanDispatchFailure = (summary) => {
+        if (!plan) return;
         // A failed dispatch never started a worker, so it is stopped by
         // definition; preserve the evidence and return the decision to the
         // Orchestrator. Hermes does not retry.
-        const failed = recordFailure(plan, {
-          taskId: planTaskId, agent: local.proposed.agent, stopped: true,
-          summary: `dispatch failed: ${(result && result.error) || 'unknown'}${result && result.detail ? ': ' + result.detail : ''}`,
-          evidence: [job.id, `dispatch requested at ${iso(deps.now())}`]
+        const failed = updatePlan(job, (current) => {
+          const task = current.tasks.find((row) => row.id === planTaskId);
+          if (task?.dispatch?.attemptId !== job.id) return { ok: false, error: 'stale-attempt' };
+          return recordFailure(current, {
+            taskId: planTaskId, agent: local.proposed.agent, stopped: true, summary,
+            evidence: [job.id, `dispatch requested at ${iso(deps.now())}`], at: deps.now()
+          });
         });
         if (failed.ok) {
-          plan = deps.planStore.put(failed.plan);
+          plan = failed.plan;
           emit(job, 'plan.task.failed', {
             agent: local.proposed.agent, taskId: planTaskId, status: 'failed',
             detail: failed.detail,
             data: { planId: plan.id, revision: plan.revision, state: plan.state, task: { id: planTaskId, state: 'awaiting-orchestrator', agent: local.proposed.agent, attempt: failed.task.attempt }, failure: failed.task.failure }
           });
         }
+      };
+      const dispatchError = result?.error || 'dispatch failed';
+      try {
+        job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: dispatchError });
+      } catch (e) {
+        if (!(e instanceof AssessmentRunStopped)) throw e;
+        if (e.job?.state === 'cancelled' && e.job.run === job.run && e.job.steps?.cancelStop?.pending) {
+          const detail = 'dispatch failed after cancel; no worker started';
+          const stopped = store.recordCancelStop(id, {
+            run: job.run,
+            ok: true,
+            pending: false,
+            detail,
+            at: iso(deps.now()),
+            onlyIfPending: true
+          });
+          if (stopped) {
+            recordPlanDispatchFailure(detail);
+            return { ok: true, job: stopped };
+          }
+        }
+        throw e;
       }
-      job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: dispatchError });
+      emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${dispatchError}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: isAdvisory ? [] : ['orchestrator-decision'] });
+      recordPlanDispatchFailure(`dispatch failed: ${(result && result.error) || 'unknown'}${result && result.detail ? ': ' + result.detail : ''}`);
       if (isAdvisory) {
         // The gate's advisoryVerdicts entry explains the failure from the signal;
         // the error code alone is not enough, so carry the dispatcher's detail.
@@ -2194,10 +2273,30 @@ export function createAssessor(overrides = {}) {
         return decided({ ok: true, job: authorized });
       }
       if (decision === 'cancel') {
-        const cancelled = save(job, { state: 'cancelled', lease: null }, ifCurrent ? {
+        const priorState = job.state;
+        const dispatchPending = job.steps?.dispatch?.status === 'requested';
+        const cancelled = save(job, {
+          state: 'cancelled',
+          lease: null,
+          ...(dispatchPending && {
+            steps: {
+              cancelStop: {
+                ok: false,
+                pending: true,
+                detail: 'dispatch pending; worker is stopped when the dispatch is acknowledged',
+                at: iso(deps.now())
+              }
+            }
+          })
+        }, ifCurrent ? {
           ifCurrent: (current) => isDeepStrictEqual(current, job) && ifCurrent(current)
         } : undefined);
-        return cancelled ? decided({ ok: true, job: cancelled }) : { ok: false, error: 'assessment_changed' };
+        if (!cancelled) return { ok: false, error: 'assessment_changed' };
+        let finalJob = cancelled;
+        if (!dispatchPending && ['dispatched', 'running', 'verifying'].includes(priorState)) {
+          finalJob = stopCancelledWorker(cancelled);
+        }
+        return decided({ ok: true, job: finalJob });
       }
       if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));
       if (decision === 'retry' || decision === 'reassign') {

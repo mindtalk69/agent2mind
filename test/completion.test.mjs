@@ -255,13 +255,13 @@ test('same-agent recovery dispatches to distinct deterministic branches and pres
   const s = setup(t);
   const branches = [];
   t.mock.method(childProcess, 'spawnSync', (bin, args) => {
-    assert.equal(bin, process.execPath);
+    assert.ok(bin === process.execPath || (bin === 'systemd-run' && args.includes(process.execPath)));
     branches.push(args[args.indexOf('--branch') + 1]);
     return { status: 0, stdout: 'accepted' };
   });
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-  const dispatch = (job) => defaultDispatch({ task: job.task, lane: { agent: 'codex' }, job });
+  const dispatch = (job) => defaultDispatch({ task: job.task, lane: { agent: 'codex' }, job, scope: null });
   assert.equal(dispatch(s.job).branch, 'agent/codex/parser');
   const retry = s.assessor.decide({ assessmentId: s.job.id, decision: 'retry', by: 'claude' });
   assert.equal(retry.ok, true);

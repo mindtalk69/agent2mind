@@ -231,7 +231,8 @@ test('a dispatch acknowledged after cancellation records the branch and reports 
     assert.equal(job.steps.dispatch.status, 'acknowledged-after-cancel');
     assert.equal(job.steps.dispatch.branch, branch);
     assert.deepEqual(s.store.get(s.job.id), job);
-    assert.equal(fs.readFileSync(s.store.file, 'utf8').trimEnd().split('\n').length, before + 1);
+    // One record for acknowledgeDispatchAfterCancel and one for recordCancelStop.
+    assert.equal(fs.readFileSync(s.store.file, 'utf8').trimEnd().split('\n').length, before + 2);
 
     await s.assessor.tick();
     assert.deepEqual(polled, []);
@@ -365,7 +366,8 @@ test('completion polling ignores the orphaned branch after the new run dispatche
   const polled = [];
   const s = setupRun(t, {
     dispatch: undefined,
-    execDispatch: async (_node, args) => {
+    execDispatch: async (bin, args) => {
+      if (bin === 'systemd-run' && args.at(-1) === 'true') return { stdout: '' };
       branches.push(args[args.indexOf('--branch') + 1]);
       return branches.length === 1 ? oldDispatch.call() : {};
     },
