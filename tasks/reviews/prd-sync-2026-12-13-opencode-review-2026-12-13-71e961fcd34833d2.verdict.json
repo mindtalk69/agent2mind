@@ -1,0 +1,51 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "prd-sync-2026-12-13",
+  "base": "cffef2dcfee5e978069d3196ad06a4b400478e2c",
+  "head": "3500beba4cf0fa69bbe029bbf12fb1a6435b652b",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/prd/2026-11-27-autonomous-loop.md",
+      "line": 110,
+      "summary": "T6b In-progress status cites brief commits and a worker branch but no ROUTING-LOG date or merge.",
+      "details": "The T6b row cites wave-1 commit cffef2d (tasks/t6b-ui-live-store-worker-done.md verified present), wave-2 commit 33bd312 (tasks/t6b-core-lease-terminal-atomic.md verified present) and worker branch agent/agy/t6b-ui-live-store-worker-done-run-2 (commit 5c24d04, 2026-12-13, exists). The evidence is real and verifiable, but tasks/ROUTING-LOG.md has no t6b dispatch entry yet, so the strict 'log date or merge commit' citation is met only via git commits, not the log."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "docs/prd/2026-11-27-autonomous-loop.md",
+      "line": 95,
+      "summary": "T7's 'still open 2026-12-13' date is the sync date, not a log date.",
+      "details": "The T7 status did not change state (still Open); the added annotation 'blocked on decision D2' matches the PRD's open-decision list (D2 remains unresolved). The 2026-12-13 date is the sync/review date itself rather than a ROUTING-LOG entry, which is acceptable for an unchanged Open status but is the weakest citation in the set."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "docs/prd/2026-11-27-autonomous-loop.md",
+      "line": 99,
+      "summary": "T9 'Tests per task' completion is supported by log-wide practice, not by the cited commits.",
+      "details": "The cited merges 3a29914 and da5a650 prove the README/GUIDE/HANDOFF and CLAUDE.md portions (grep -c \"does not run the dispatch queue\" CLAUDE.md = 0, verified). The 'Tests per task' clause is evidenced indirectly: every merged ROUTING-LOG entry ships test files, but no single commit or log row pins that convention as T9 deliverable."
+    }
+  ],
+  "checks": [
+    "git diff cffef2d 3500beb --name-only -> only docs/prd/2026-11-27-autonomous-loop.md changed (8 insertions, 8 deletions: statuses T5, T7, T9, T6b, T27b, T20, T30 + sync line)",
+    "Verified T5 merges: 672a956 (A2/T5 runtime adapter contract), 07faca6 (R1 completion), 4948c60 (R1b) all dated 2026-12-03 and match ROUTING-LOG rows (A2/T5, R1, R1b)",
+    "Verified T9/T21-fix merges: 3a29914 (T9-docs+fix, 2026-12-05) and da5a650 (T21+T21-fix, 2026-12-05) match ROUTING-LOG rows 352-354; grep -c \"does not run the dispatch queue\" CLAUDE.md = 0",
+    "Verified brief commits: cffef2d adds tasks/t20a-role-apply-gate.md, tasks/t6b-ui-live-store-worker-done.md, tasks/prd-sync-2026-12-13.md; 33bd312 adds tasks/t27b-pin-roles-tests.md, tasks/t30-brief-committed.md, tasks/t6b-core-lease-terminal-atomic.md - all named in the PRD rows",
+    "Verified t20a goose authorization: commit 0663486 appends '2026-12-13 | goose | core | src/role-validate.mjs test/role-apply-gate.test.mjs | authorized | t20a JEV escalated goose; rule 14 overrule'",
+    "Verified worker-isolation claim: ROUTING-LOG rows 604-615 show ql-worker-isolation-cancel-fix2 authorized 2026-12-12 and still unmerged (R1 brief explicitly held until it merges)",
+    "Verified T27b history: commit 8133b57 (2026-11-28, T6 tests pinned) exists as claimed in the retained 'was partly done' text",
+    "Verified T6b worker branch: commit 5c24d04 (2026-12-13, agent/agy/t6b-ui-live-store-worker-done-run-2) touching public/live-store.js + test/live-store-coordination-types.test.mjs",
+    "npm test -> 2694 pass / 0 fail after unsetting the host's ambient CUSTOM_OPENAI_API_KEY; with it set, 1 pre-existing env-dependent failure in test/architecture-view.test.mjs (provider-setup test expects 'needs-setup', ambient key yields 'registered'), reproduced identically and unrelated to this docs-only diff",
+    "Diff scope: no code, config, or dependency changes; no writes to ~/.config/agent2mind; no contact with live 7317/7417"
+  ],
+  "unverified": [
+    "Whether the t6b-ui worker run is still active: commit 5c24d04 exists but no branch ref points to it in this checkout, and ROUTING-LOG has no t6b dispatch row yet",
+    "Whether T20b server wiring and T20c Settings card briefs already exist (the row only says they 'follow')",
+    "The exact T5 completion-polling mapping: R1/R1b cover remote runtime completion via adapter; whether any separate 'completion polling' follow-up beyond R1b remains was not independently confirmed"
+  ],
+  "notes": "Every changed status was checked against the commits and ROUTING-LOG rows it cites, and all citations resolve: T5's three 2026-12-03 merges, T9's two 2026-12-05 merges plus the CLAUDE.md grep = 0, T20a's goose authorization (0663486), T27b/T30's worker-isolation-fix2 blocker (authorized 2026-12-12, unmerged), and the wave-1/wave-2 brief commits for T6b/T20/T27b/T30. Only the work-plan statuses and the sync line changed, matching the acceptance criteria. The three notes concern citation strength for the two still-open/in-progress rows, not factual errors. npm test is green (2694/2694) once the host's ambient CUSTOM_OPENAI_API_KEY is removed; that failure predates and is independent of this diff."
+}
