@@ -854,6 +854,7 @@ export function createLiveFeed({
       emit(message);
       return { ok: true, changed: true, seq: feed.seq };
     } catch (error) {
+      feed.lastCollectAt = null;
       feed.failures += 1;
       const detail = String((error && error.message) || error || 'source read failed');
       feed.lastError = detail;

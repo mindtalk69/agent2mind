@@ -70,11 +70,15 @@ test('HTTP patch response does not build a snapshot', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-live-poll-'));
   const preload = path.join(root, 'preload.mjs');
   const trace = path.join(root, 'snapshot-trace');
+  const { registerHooks } = await import('node:module');
+  if (typeof registerHooks !== 'function') {
+    t.skip('node:module registerHooks is unavailable');
+    return;
+  }
   fs.writeFileSync(preload, `
     import { appendFileSync } from 'node:fs';
-    import * as nodeModule from 'node:module';
-    const { registerHooks } = nodeModule;
-    if (typeof registerHooks === 'function') registerHooks({
+    import { registerHooks } from 'node:module';
+    registerHooks({
       load(url, context, nextLoad) {
         const result = nextLoad(url, context);
         if (!url.endsWith('/src/live-state.mjs')) return result;
