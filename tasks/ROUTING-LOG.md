@@ -604,3 +604,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-12 | (Hermes picks) | core | src/runtimes/agent-dispatch.mjs src/assessment.mjs tests | submitted | ql-worker-isolation-cancel: workers in their own systemd user scope (probe verified), adapter cancel stops the scope, decide cancel calls it. Follow-up ql-reassign-include-agents queued behind it (same file). Authorize-must-name-proposed-agent left as is (OV2, AGENTS rule 14)
 2026-12-12 | -> (Hermes picks) | core | tasks/ql-worker-isolation-cancel.md | reassigned | JEV escalated aider (high-impact, outside overrule authority); aider excluded
 2026-12-12 | -> goose/pi/agy | core | tasks/ql-worker-isolation-cancel.md | reassigned | JEV escalated copilot; restricted to goose/pi/agy (overrule authority set)
+2026-12-12 | agy | core | tasks/ql-worker-isolation-cancel.md | authorized | JEV escalated agy; orchestrator overrule (stall-fix authority); asm-ql-worker-isolation-cancel-b18e91bcfae79007
