@@ -259,6 +259,21 @@ export function readPiSettings() {
   try { const j = JSON.parse(raw); return { file: f, provider: j.defaultProvider, model: j.defaultModel }; } catch { return null; }
 }
 
+export function readPiModels(file = path.join(P.HOME, '.pi', 'agent', 'models.json')) {
+  try {
+    const providers = JSON.parse(fs.readFileSync(file, 'utf8'))?.providers;
+    if (!providers || typeof providers !== 'object' || Array.isArray(providers)) return [];
+    const models = [];
+    for (const [provider, config] of Object.entries(providers)) {
+      if (!config || typeof config !== 'object' || !Array.isArray(config.models)) continue;
+      for (const model of config.models) {
+        if (typeof model?.id === 'string') models.push(qualifyPiModel(model.id, provider));
+      }
+    }
+    return models;
+  } catch { return []; }
+}
+
 export function qualifyPiModel(model, provider) {
   if (typeof provider === 'string' && provider && typeof model === 'string' && model && !model.includes('/')) {
     return `${provider}/${model}`;
@@ -534,6 +549,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
   const env = readEnvFlags();
   const pi = readPiSettings();
   const piModel = qualifyPiModel(pi?.model, pi?.provider);
+  const piModels = readPiModels();
   const codex = readCodexConfig();
   const codexManaged = codexModelInConfig(codex);
   const goose = readGooseConfig();
@@ -598,7 +614,12 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     const advertised = isA2A ? [...a2aModels]
       : [...new Set([...provider, ...catModels.map((m) => m.id), ...modelsFor(binPath ? { ...def, bin: binPath } : def)])];
     if (!isA2A) {
-      if (def.catalog === 'pi' && piModel && !advertised.includes(piModel)) advertised.unshift(piModel);
+      if (def.catalog === 'pi') {
+        for (const piConfiguredModel of [...piModels].reverse()) {
+          if (!advertised.includes(piConfiguredModel)) advertised.unshift(piConfiguredModel);
+        }
+        if (piModel && !advertised.includes(piModel)) advertised.unshift(piModel);
+      }
       // A deployment name configured for a custom provider is the model the agent will use,
       // even when the vendor catalog advertises different ids.
       if (def.id === 'codex' && codexManaged && !advertised.includes(codex.model)) advertised.unshift(codex.model);
