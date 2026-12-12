@@ -12,6 +12,7 @@ import { checkTaskPaths } from '../src/mcp-guard.mjs';
 import { createAssessor, createAssessmentStore, readProjectFleet } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { createPlanStore } from '../src/plan.mjs';
+import { readPinnedRoles } from './helpers/pinned-roles.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workers = [{ id: 'codex', model: 'codex-test', currentModel: 'codex-test', enabled: true, ready: true, dispatchable: true,
@@ -39,7 +40,7 @@ const pkg = (projectRoot, brief, extra = {}) => ({
 function assessor(w, events = [], { outcome = 'accept', advisoryRoutine } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-asm-'));
   const dispatched = [];
-  const a = createAssessor({
+  const a = createAssessor({ readRoles: readPinnedRoles,
     projectRoots: [w.roots],
     config: { assessor: { advisoryRoutine } },
     store: createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') }), planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
