@@ -32,6 +32,8 @@ export const HEADLESS = {
     helpArgs: ['--help'],
     required: ['--yolo', '--json'],
     command: 'cline --yolo --json "$prompt"',
+    // agent-dispatch runs `cline -y $CLINE_FLAGS "$prompt"`; the probe matches it.
+    probe: ['cline', '-y', '{flags}', '{prompt}'],
     docs: 'https://docs.cline.bot/usage/cli-overview'
   },
   // Qwen Code 0.26.1: the positional query is one-shot by default; -p/--prompt
