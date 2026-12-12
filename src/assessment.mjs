@@ -551,10 +551,11 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         } } }));
       });
     },
-    recordCancelStop(id, { run, ok, pending = false, detail, at }) {
+    recordCancelStop(id, { run, ok, pending = false, detail, at, onlyIfPending = false }) {
       return withStoreLock('recordCancelStop', () => {
         const current = readAll({ fresh: true }).get(id);
         if (!current || current.state !== 'cancelled' || current.run !== run) return null;
+        if (onlyIfPending && !current.steps?.cancelStop?.pending) return null;
         return write(structuredClone({
           ...current,
           updatedAt: at,
@@ -1906,6 +1907,23 @@ export function createAssessor(overrides = {}) {
         }
       }
       const dispatchError = result?.error || 'dispatch failed';
+      try {
+        job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: dispatchError });
+      } catch (e) {
+        if (!(e instanceof AssessmentRunStopped)) throw e;
+        if (e.job?.state === 'cancelled' && e.job.run === job.run && e.job.steps?.cancelStop?.pending) {
+          const stopped = store.recordCancelStop(id, {
+            run: job.run,
+            ok: true,
+            pending: false,
+            detail: 'dispatch failed after cancel; no worker started',
+            at: iso(deps.now()),
+            onlyIfPending: true
+          });
+          if (stopped) return { ok: true, job: stopped };
+        }
+        throw e;
+      }
       emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${dispatchError}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: isAdvisory ? [] : ['orchestrator-decision'] });
       if (plan) {
         // A failed dispatch never started a worker, so it is stopped by
@@ -1925,7 +1943,6 @@ export function createAssessor(overrides = {}) {
           });
         }
       }
-      job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: dispatchError });
       if (isAdvisory) {
         // The gate's advisoryVerdicts entry explains the failure from the signal;
         // the error code alone is not enough, so carry the dispatcher's detail.

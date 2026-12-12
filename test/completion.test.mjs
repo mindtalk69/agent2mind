@@ -261,7 +261,7 @@ test('same-agent recovery dispatches to distinct deterministic branches and pres
   });
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-  const dispatch = (job) => defaultDispatch({ task: job.task, lane: { agent: 'codex' }, job });
+  const dispatch = (job) => defaultDispatch({ task: job.task, lane: { agent: 'codex' }, job, scope: null });
   assert.equal(dispatch(s.job).branch, 'agent/codex/parser');
   const retry = s.assessor.decide({ assessmentId: s.job.id, decision: 'retry', by: 'claude' });
   assert.equal(retry.ok, true);

@@ -366,7 +366,8 @@ test('completion polling ignores the orphaned branch after the new run dispatche
   const polled = [];
   const s = setupRun(t, {
     dispatch: undefined,
-    execDispatch: async (_node, args) => {
+    execDispatch: async (bin, args) => {
+      if (bin === 'systemd-run' && args.at(-1) === 'true') return { stdout: '' };
       branches.push(args[args.indexOf('--branch') + 1]);
       return branches.length === 1 ? oldDispatch.call() : {};
     },

@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { getAdapter, registerAdapter } from '../src/runtime-adapter.mjs';
 import {
   workerScope,
   probeWorkerScope,
+  probeWorkerScopeAsync,
   resetWorkerScopeProbeCache,
   defaultDispatch,
   cancelDispatch
@@ -16,6 +19,9 @@ import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/agent-project', import.meta.url));
+
+test.beforeEach(() => resetWorkerScopeProbeCache());
+test.afterEach(() => resetWorkerScopeProbeCache());
 
 test('workerScope builds documented argv, unit name and env, and returns null when prerequisites are missing', () => {
   const scope = workerScope({
@@ -82,11 +88,10 @@ test('defaultDispatch prefixes argv when probe succeeds on both sync and exec pa
   const job = { id: 'asm-scope-1', run: 1 };
   const branch = 'agent/codex/scope-task';
   const now = () => 1700000000000;
-  const expectedScope = workerScope({ branch, job, now, uid: 999, which: () => '/usr/bin/systemd-run', exists: () => true });
-  const expectedUnit = expectedScope.unit;
   const innerArgs = [BIN, '--project', task.projectRoot, '--agent', 'codex', '--brief', task.brief, '--branch', branch, '--bg'];
   const fakeWhich = (bin) => (bin === 'systemd-run' ? '/usr/bin/systemd-run' : null);
   const fakeExists = (dir) => dir === '/run/user/999';
+  const unitRe = /^a2m-worker-agent-codex-scope-task-1-[0-9a-f]{8}\.scope$/;
 
   const syncCalls = [];
   const syncResult = defaultDispatch({
@@ -97,13 +102,16 @@ test('defaultDispatch prefixes argv when probe succeeds on both sync and exec pa
       return { status: 0, stdout: 'accepted\n', stderr: '' };
     }
   });
-  assert.deepEqual(syncResult, { ok: true, branch, detail: 'accepted', scope: expectedUnit });
+  assert.equal(syncResult.ok, true);
+  assert.equal(syncResult.branch, branch);
+  assert.equal(syncResult.detail, 'accepted');
+  assert.match(syncResult.scope, unitRe);
   assert.equal(syncCalls.length, 2);
   assert.equal(syncCalls[0].cmd, 'systemd-run');
   assert.equal(syncCalls[0].args.at(-1), 'true');
   assert.equal(syncCalls[1].cmd, 'systemd-run');
   assert.deepEqual(syncCalls[1].args, [
-    '--user', '--scope', '--quiet', '--collect', '--unit', expectedUnit, '--',
+    '--user', '--scope', '--quiet', '--collect', '--unit', syncResult.scope, '--',
     process.execPath, ...innerArgs
   ]);
   assert.equal(syncCalls[1].opts.env.XDG_RUNTIME_DIR, '/run/user/999');
@@ -112,18 +120,27 @@ test('defaultDispatch prefixes argv when probe succeeds on both sync and exec pa
   const execCalls = [];
   const asyncResult = await defaultDispatch({
     task, lane, job, uid: 999, which: fakeWhich, exists: fakeExists, now, probeCache: new Map(),
-    spawn: () => ({ status: 0, stdout: '', stderr: '' }),
     exec: async (cmd, args, opts) => {
       execCalls.push({ cmd, args, opts });
+      if (args.at(-1) === 'true') return { stdout: '', stderr: '' };
       return { stdout: 'accepted\n' };
     }
   });
-  assert.deepEqual(asyncResult, { ok: true, branch, detail: 'accepted', scope: expectedUnit });
-  assert.equal(execCalls.length, 1);
+  assert.equal(asyncResult.ok, true);
+  assert.equal(asyncResult.branch, branch);
+  assert.equal(asyncResult.detail, 'accepted');
+  assert.match(asyncResult.scope, unitRe);
+  assert.notEqual(asyncResult.scope, syncResult.scope);
+  assert.equal(execCalls.length, 2);
   assert.equal(execCalls[0].cmd, 'systemd-run');
-  assert.deepEqual(execCalls[0].args, syncCalls[1].args);
-  assert.equal(execCalls[0].opts.env.XDG_RUNTIME_DIR, '/run/user/999');
-  assert.equal(execCalls[0].opts.env.A2M_ASSESSMENT_ID, 'asm-scope-1');
+  assert.equal(execCalls[0].args.at(-1), 'true');
+  assert.equal(execCalls[1].cmd, 'systemd-run');
+  assert.deepEqual(execCalls[1].args, [
+    '--user', '--scope', '--quiet', '--collect', '--unit', asyncResult.scope, '--',
+    process.execPath, ...innerArgs
+  ]);
+  assert.equal(execCalls[1].opts.env.XDG_RUNTIME_DIR, '/run/user/999');
+  assert.equal(execCalls[1].opts.env.A2M_ASSESSMENT_ID, 'asm-scope-1');
 });
 
 test('probeWorkerScope runs systemd-run probe with 10s timeout, caches 10m, and is resettable', (t) => {
@@ -200,21 +217,20 @@ test('defaultDispatch runs unscoped with isolation none when probe fails and nev
   });
 
   const execCalls = [];
-  const probeCalls = [];
   const asyncResult = await defaultDispatch({
     task, lane, job, uid: 999, which: fakeWhich, exists: fakeExists, probeCache: new Map(),
-    spawn: (cmd, args) => {
-      probeCalls.push({ cmd, args });
-      return { status: 1, stdout: '', stderr: 'Failed to connect to bus' };
-    },
     exec: async (cmd, args, opts) => {
       execCalls.push({ cmd, args, opts });
+      if (cmd === 'systemd-run' && args.at(-1) === 'true') {
+        throw Object.assign(new Error('Command failed'), { code: 1, stderr: 'Failed to connect to bus' });
+      }
       return { stdout: 'started\n' };
     }
   });
-  assert.equal(probeCalls.length, 1);
-  assert.equal(execCalls.length, 1);
-  assert.equal(execCalls[0].cmd, process.execPath);
+  assert.equal(execCalls.length, 2);
+  assert.equal(execCalls[0].cmd, 'systemd-run');
+  assert.equal(execCalls[0].args.at(-1), 'true');
+  assert.equal(execCalls[1].cmd, process.execPath);
   assert.deepEqual(asyncResult, {
     ok: true,
     branch,
@@ -253,14 +269,16 @@ test('defaultDispatch does not retry when probe succeeds and scoped launcher exi
   const execCalls = [];
   const asyncResult = await defaultDispatch({
     task, lane, job, uid: 999, which: fakeWhich, exists: fakeExists, probeCache: new Map(),
-    spawn: () => ({ status: 0, stdout: '', stderr: '' }),
     exec: async (cmd, args) => {
       execCalls.push({ cmd, args });
+      if (cmd === 'systemd-run' && args.at(-1) === 'true') return { stdout: '', stderr: '' };
       throw Object.assign(new Error('Command failed'), { code: 1, stderr: 'systemd mentioned by launcher' });
     }
   });
-  assert.equal(execCalls.length, 1);
+  assert.equal(execCalls.length, 2);
   assert.equal(execCalls[0].cmd, 'systemd-run');
+  assert.equal(execCalls[0].args.at(-1), 'true');
+  assert.equal(execCalls[1].cmd, 'systemd-run');
   assert.deepEqual(asyncResult, {
     ok: false,
     error: 'exit_1',
@@ -292,24 +310,38 @@ test('defaultDispatch retries unscoped once with isolation none when scoped spaw
   assert.equal(syncCalls.length, 3);
   assert.equal(syncCalls[1].cmd, 'systemd-run');
   assert.equal(syncCalls[2].cmd, process.execPath);
-  assert.deepEqual(syncResult, { ok: true, branch, detail: 'started', isolation: 'none' });
+  assert.deepEqual(syncResult, {
+    ok: true,
+    branch,
+    detail: 'started',
+    isolation: 'none',
+    reason: 'spawnSync systemd-run ENOENT'
+  });
 
   const execCalls = [];
   const asyncResult = await defaultDispatch({
     task, lane, job, uid: 999, which: fakeWhich, exists: fakeExists, probeCache: new Map(),
-    spawn: () => ({ status: 0, stdout: '', stderr: '' }),
     exec: async (cmd, args) => {
       execCalls.push({ cmd, args });
+      if (cmd === 'systemd-run' && args.at(-1) === 'true') return { stdout: '', stderr: '' };
       if (cmd === 'systemd-run') {
-        throw Object.assign(new Error('spawn systemd-run ENOENT'), { code: 'ENOENT' });
+        throw Object.assign(new Error('spawn systemd-run ENOENT\nsecond line'), { code: 'ENOENT' });
       }
       return { stdout: 'started\n' };
     }
   });
-  assert.equal(execCalls.length, 2);
+  assert.equal(execCalls.length, 3);
   assert.equal(execCalls[0].cmd, 'systemd-run');
-  assert.equal(execCalls[1].cmd, process.execPath);
-  assert.deepEqual(asyncResult, { ok: true, branch, detail: 'started', isolation: 'none' });
+  assert.equal(execCalls[0].args.at(-1), 'true');
+  assert.equal(execCalls[1].cmd, 'systemd-run');
+  assert.equal(execCalls[2].cmd, process.execPath);
+  assert.deepEqual(asyncResult, {
+    ok: true,
+    branch,
+    detail: 'started',
+    isolation: 'none',
+    reason: 'spawn systemd-run ENOENT'
+  });
 
   // A spawn error after stdout was already emitted must not retry.
   const partialCalls = [];
@@ -347,8 +379,8 @@ test('two dispatches of the same branch get distinct unit names within the 200-c
     units.push(res.scope);
   }
   assert.notEqual(units[0], units[1]);
-  assert.match(units[0], /^a2m-worker-agent-codex-same-branch-1-[0-9a-f]{6}\.scope$/);
-  assert.match(units[1], /^a2m-worker-agent-codex-same-branch-1-[0-9a-f]{6}\.scope$/);
+  assert.match(units[0], /^a2m-worker-agent-codex-same-branch-1-[0-9a-f]{8}\.scope$/);
+  assert.match(units[1], /^a2m-worker-agent-codex-same-branch-1-[0-9a-f]{8}\.scope$/);
 
   // Long branch keeps unique suffix within the 200-char slug cap.
   const longBranch = `agent/codex/${'z'.repeat(250)}`;
@@ -651,6 +683,206 @@ test('decide cancel while dispatch is requested marks cancelStop pending and sto
       assert.equal(persisted.steps.cancelStop.pending, false);
       assert.equal(persisted.steps.cancelStop.detail, `stopped ${scope}`);
       assert.ok(persisted.steps.cancelStop.at);
+    });
+  }
+});
+
+test('defaultDispatch with only an exec mock and a forced scope probes via exec and starts no real process', async (t) => {
+  for (const method of ['spawn', 'spawnSync', 'execFile', 'execFileSync']) {
+    t.mock.method(childProcess, method, () => {
+      throw new Error(`unexpected real child process call: ${method}`);
+    });
+  }
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  const forcedScope = {
+    unit: 'a2m-worker-forced-scope.scope',
+    argv: ['systemd-run', '--user', '--scope', '--quiet', '--collect', '--unit', 'a2m-worker-forced-scope.scope', '--'],
+    env: { XDG_RUNTIME_DIR: '/run/user/999' }
+  };
+  const execCalls = [];
+  const res = await defaultDispatch({
+    task: { id: 'exec-guard', projectRoot: '/tmp/proj', brief: '/tmp/proj/tasks/t.md' },
+    lane: { agent: 'codex' },
+    job: { id: 'asm-exec-guard', run: 1 },
+    scope: forcedScope,
+    probeCache: new Map(),
+    exec: async (cmd, args, opts) => {
+      execCalls.push({ cmd, args, opts });
+      return args.at(-1) === 'true' ? { stdout: '', stderr: '' } : { stdout: 'accepted\n' };
+    }
+  });
+
+  assert.deepEqual(res, {
+    ok: true,
+    branch: 'agent/codex/exec-guard',
+    detail: 'accepted',
+    scope: forcedScope.unit
+  });
+  assert.equal(execCalls.length, 2);
+  assert.equal(execCalls[0].cmd, 'systemd-run');
+  assert.deepEqual(execCalls[0].args.slice(-2), ['--', 'true']);
+  assert.equal(execCalls[1].cmd, 'systemd-run');
+  assert.ok(execCalls[1].args.includes(forcedScope.unit));
+});
+
+test('workerScope gives distinct units for two calls with the same job and same fixed clock', () => {
+  const opts = {
+    branch: 'agent/codex/same-job',
+    job: { id: 'asm-fixed', run: 1 },
+    now: () => 1700000000000,
+    uid: 999,
+    which: () => '/usr/bin/systemd-run',
+    exists: () => true
+  };
+  const first = workerScope(opts);
+  const second = workerScope(opts);
+  assert.notEqual(first.unit, second.unit);
+  assert.match(first.unit, /^a2m-worker-agent-codex-same-job-1-[0-9a-f]{8}\.scope$/);
+  assert.match(second.unit, /^a2m-worker-agent-codex-same-job-1-[0-9a-f]{8}\.scope$/);
+});
+
+test('probeWorkerScope and probeWorkerScopeAsync rethrow runner errors without caching', async () => {
+  const syncCache = new Map();
+  let syncAttempts = 0;
+  assert.throws(() => probeWorkerScope({
+    cache: syncCache,
+    now: () => 1000,
+    env: { XDG_RUNTIME_DIR: '/run/user/999' },
+    spawn: () => {
+      syncAttempts += 1;
+      assert.fail('sync mock assertion');
+    }
+  }), { code: 'ERR_ASSERTION' });
+  assert.equal(syncCache.size, 0);
+  const syncRecovered = probeWorkerScope({
+    cache: syncCache,
+    now: () => 1000,
+    env: { XDG_RUNTIME_DIR: '/run/user/999' },
+    spawn: () => {
+      syncAttempts += 1;
+      return { status: 0, stdout: '', stderr: '' };
+    }
+  });
+  assert.deepEqual(syncRecovered, { ok: true, reason: null });
+  assert.equal(syncAttempts, 2);
+
+  const asyncCache = new Map();
+  let asyncAttempts = 0;
+  await assert.rejects(() => probeWorkerScopeAsync({
+    cache: asyncCache,
+    now: () => 2000,
+    env: { XDG_RUNTIME_DIR: '/run/user/999' },
+    exec: async () => {
+      asyncAttempts += 1;
+      assert.fail('async mock assertion');
+    }
+  }), { code: 'ERR_ASSERTION' });
+  assert.equal(asyncCache.size, 0);
+
+  await assert.rejects(() => probeWorkerScopeAsync({
+    cache: asyncCache,
+    now: () => 2000,
+    env: { XDG_RUNTIME_DIR: '/run/user/999' },
+    exec: async () => {
+      asyncAttempts += 1;
+      throw new Error('unexpected runner error');
+    }
+  }), { message: 'unexpected runner error' });
+  assert.equal(asyncCache.size, 0);
+
+  const asyncRecovered = await probeWorkerScopeAsync({
+    cache: asyncCache,
+    now: () => 2000,
+    env: { XDG_RUNTIME_DIR: '/run/user/999' },
+    exec: async () => {
+      asyncAttempts += 1;
+      return { stdout: '', stderr: '' };
+    }
+  });
+  assert.deepEqual(asyncRecovered, { ok: true, reason: null });
+  assert.equal(asyncAttempts, 3);
+
+  // An assertion error during scoped dispatch must propagate rather than triggering unscoped fallback.
+  let dispatchCalls = 0;
+  await assert.rejects(() => defaultDispatch({
+    task: { id: 'assert-dispatch', projectRoot: '/tmp/proj', brief: '/tmp/proj/tasks/t.md' },
+    lane: { agent: 'codex' },
+    job: { id: 'asm-assert', run: 1 },
+    uid: 999,
+    which: () => '/usr/bin/systemd-run',
+    exists: () => true,
+    probeCache: new Map(),
+    exec: async (_cmd, args) => {
+      dispatchCalls += 1;
+      if (args.at(-1) === 'true') return { stdout: '', stderr: '' };
+      assert.fail('scoped dispatch mock assertion');
+    }
+  }), { code: 'ERR_ASSERTION' });
+  assert.equal(dispatchCalls, 2);
+});
+
+test('decide cancel while dispatch is requested clears cancelStop pending when in-flight dispatch fails', async (t) => {
+  for (const outcome of ['failure_result', 'rejected']) {
+    await t.test(outcome, async (t) => {
+      const cancelCalls = [];
+      const runtime = registerTestRuntime({
+        cancel: (args) => {
+          cancelCalls.push(args);
+          return { ok: true };
+        }
+      });
+      const enteredDispatch = Promise.withResolvers();
+      const releaseDispatch = Promise.withResolvers();
+      const f = assessmentFixture(t, {
+        runtime,
+        dispatch: async () => {
+          enteredDispatch.resolve();
+          return releaseDispatch.promise;
+        }
+      });
+
+      const { job } = f.assessor.submit({
+        id: `fail-after-cancel-${outcome}`, project: 'test', projectRoot: f.dir, objective: 'test failed dispatch after cancel',
+        deliverable: 'module', acceptance: ['tests pass'], files: ['src/a.mjs'], verify: 'npm test',
+        taskType: 'core', brief: path.join(f.dir, 'brief.md'),
+        authorization: { by: 'claude', dispatch: true }
+      });
+
+      const runPromise = f.assessor.run(job.id);
+      await enteredDispatch.promise;
+
+      const cancelled = f.assessor.decide({ assessmentId: job.id, decision: 'cancel', by: 'claude' });
+      assert.equal(cancelled.ok, true);
+      assert.equal(cancelled.job.state, 'cancelled');
+      assert.equal(cancelled.job.steps.cancelStop.pending, true);
+
+      if (outcome === 'failure_result') {
+        releaseDispatch.resolve({ ok: false, error: 'spawn_failed', detail: 'boom' });
+      } else {
+        releaseDispatch.reject(new Error('transport failed'));
+      }
+
+      const finished = await runPromise;
+      assert.equal(finished.ok, true);
+      assert.equal(finished.job.state, 'cancelled');
+      assert.equal(finished.job.steps.dispatch.status, 'requested');
+      assert.equal(cancelCalls.length, 0);
+      assert.equal(f.events.some((e) => e.type === 'dispatch.failed'), false);
+
+      const expectedStop = {
+        ok: true,
+        pending: false,
+        detail: 'dispatch failed after cancel; no worker started',
+        at: finished.job.steps.cancelStop.at
+      };
+      assert.ok(expectedStop.at);
+      assert.deepEqual(finished.job.steps.cancelStop, expectedStop);
+      assert.deepEqual(f.store.get(job.id).steps.cancelStop, expectedStop);
     });
   }
 });

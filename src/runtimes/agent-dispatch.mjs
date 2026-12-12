@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as P from '../paths.mjs';
 import { execFileAsync } from '../exec-file.mjs';
@@ -49,10 +49,13 @@ function probeCommand(env, ts) {
   };
 }
 
+const firstErrorLine = (error) =>
+  String(error?.message || error?.code || error).split(/\r?\n/)[0].slice(0, 200);
+
 function formatProbeResult(run) {
   if (run && !run.error && run.status === 0) return { ok: true, reason: null };
   const reason = run?.error
-    ? String(run.error.message || run.error.code || run.error).split(/\r?\n/)[0].slice(0, 200)
+    ? firstErrorLine(run.error)
     : String(run?.stderr || run?.stdout || '').trim().split(/\r?\n/)[0].slice(0, 200)
       || `systemd-run exited ${run?.status ?? 'unknown'}`;
   return { ok: false, reason };
@@ -69,7 +72,7 @@ export function workerScope({
 } = {}) {
   if (!runtimeDir || !which('systemd-run') || !exists(runtimeDir)) return null;
   const baseSlug = String(branch || '').replace(/[^A-Za-z0-9_.-]/g, '-') || 'worker';
-  const suffix = job ? `-${job.run ?? 1}-${sha(String(job.id ?? '') + now(), 6)}` : '';
+  const suffix = job ? `-${job.run ?? 1}-${randomBytes(4).toString('hex')}` : '';
   const unitSlug = `${baseSlug.slice(0, Math.max(0, 200 - suffix.length))}${suffix}` || 'worker';
   const unit = `a2m-worker-${unitSlug}.scope`;
   return {
@@ -78,6 +81,23 @@ export function workerScope({
     env: { XDG_RUNTIME_DIR: runtimeDir }
   };
 }
+
+const isCompletedExecError = (error) => Boolean(error) && (
+  typeof error.code === 'number'
+  || typeof error.status === 'number'
+  || Boolean(error.signal || error.killed)
+  || typeof error.errno === 'number'
+  || typeof error.syscall === 'string'
+  || (typeof error.code === 'string' && (/^E[A-Z0-9]+$/.test(error.code) || error.code.startsWith('ERR_CHILD_PROCESS_')))
+);
+
+const execErrorToRun = (error) => {
+  if (!isCompletedExecError(error)) throw error;
+  const status = typeof error.code === 'number'
+    ? error.code
+    : (typeof error.status === 'number' ? error.status : error.code);
+  return { ...error, error: typeof status === 'number' ? null : error, status };
+};
 
 export function probeWorkerScope({
   spawn = spawnSync,
@@ -90,18 +110,17 @@ export function probeWorkerScope({
   const cached = readProbeCache(cache, cacheKey, ts);
   if (cached) return cached;
   const { args, options } = probeCommand(env, ts);
-  let run;
-  try {
-    run = spawn('systemd-run', args, options);
-  } catch (error) {
-    run = { error };
+  const run = spawn('systemd-run', args, options);
+  if (!run || (typeof run.status !== 'number' && !run.error && !run.signal)) {
+    throw new Error('systemd-run probe returned an incomplete result');
   }
   const result = formatProbeResult(run);
   writeProbeCache(cache, cacheKey, ts, result);
   return result;
 }
 
-async function probeWorkerScopeAsync({
+export async function probeWorkerScopeAsync({
+  exec = execFileAsync,
   env = null,
   now = Date.now,
   cache = scopeProbeCache
@@ -113,10 +132,10 @@ async function probeWorkerScopeAsync({
   const { args, options } = probeCommand(env, ts);
   let run;
   try {
-    const out = await execFileAsync('systemd-run', args, options);
+    const out = await exec('systemd-run', args, options);
     run = { ...out, status: 0 };
   } catch (error) {
-    run = { ...error, error: typeof error.code === 'number' ? null : error, status: error.code };
+    run = execErrorToRun(error);
   }
   const result = formatProbeResult(run);
   writeProbeCache(cache, cacheKey, ts, result);
@@ -124,7 +143,6 @@ async function probeWorkerScopeAsync({
 }
 
 const isSpawnErrorBeforeRun = (run) => Boolean(run?.error)
-  && run.error.code !== 'ERR_ASSERTION'
   && !run.signal
   && !run.stdout?.length;
 
@@ -176,14 +194,14 @@ export function defaultDispatch({
     return run.status === 0 ? { ok: true, branch, detail: tail, ...extra } : { ok: false, error: `exit_${run.status}`, detail: tail, branch, ...extra };
   };
   if (exec) {
-    const runExec = (cmd, cmdArgs, opts) => exec(cmd, cmdArgs, opts).then(
-      (run) => ({ ...run, status: 0 }),
-      (error) => ({ ...error, error: typeof error.code === 'number' ? null : error, status: error.code })
-    );
+    const runExec = (cmd, cmdArgs, opts) => Promise.resolve()
+      .then(() => exec(cmd, cmdArgs, opts))
+      .then(
+        (run) => ({ ...run, status: 0 }),
+        execErrorToRun
+      );
     const probePromise = scope
-      ? (spawn !== undefined
-        ? Promise.resolve(probeWorkerScope({ spawn, env: scope.env, now, cache: probeCache }))
-        : probeWorkerScopeAsync({ env: scope.env, now, cache: probeCache }))
+      ? probeWorkerScopeAsync({ exec, env: scope.env, now, cache: probeCache })
       : Promise.resolve(null);
     return probePromise.then((probe) => {
       if (scope && !probe.ok) {
@@ -194,7 +212,7 @@ export function defaultDispatch({
       return runExec(scopedCmd, scopedArgs, scopedOptions).then((firstRun) => {
         if (scope && isSpawnErrorBeforeRun(firstRun)) {
           return runExec(process.execPath, args, baseOptions).then((retryRun) =>
-            result(retryRun, { isolation: 'none' })
+            result(retryRun, { isolation: 'none', reason: firstErrorLine(firstRun.error) })
           );
         }
         const extra = scope && !firstRun.error && firstRun.status === 0 ? { scope: scope.unit } : {};
@@ -213,7 +231,7 @@ export function defaultDispatch({
   const firstRun = syncSpawn(scopedCmd, scopedArgs, scopedOptions);
   if (scope && isSpawnErrorBeforeRun(firstRun)) {
     const retryRun = syncSpawn(process.execPath, args, baseOptions);
-    return result(retryRun, { isolation: 'none' });
+    return result(retryRun, { isolation: 'none', reason: firstErrorLine(firstRun.error) });
   }
   const extra = scope && !firstRun.error && firstRun.status === 0 ? { scope: scope.unit } : {};
   return result(firstRun, extra);

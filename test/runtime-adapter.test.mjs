@@ -165,6 +165,8 @@ test('assessment dispatch reports an unknown runtime without spawning', async ()
 });
 
 test('agent-dispatch preserves the launcher argv and assessment environment', async (t) => {
+  resetWorkerScopeProbeCache();
+  t.after(() => resetWorkerScopeProbeCache());
   const task = {
     id: 'Parser Update', projectRoot: '/tmp/project', brief: '/tmp/project/tasks/parser.md',
     base: 'main', timeout: '45m'
@@ -177,14 +179,19 @@ test('agent-dispatch preserves the launcher argv and assessment environment', as
   const innerArgs = [bin, '--project', task.projectRoot, '--agent', 'codex', '--brief', task.brief,
     '--branch', branch, '--bg', '--base', 'main', '--timeout', '45m'];
   const scope = workerScope({ branch, job, now });
-  t.after(() => resetWorkerScopeProbeCache());
+  let dispatchedUnit = null;
   const result = await getAdapter(lane).dispatch({
     task, lane, job, now,
-    ...(scope ? { spawn: () => ({ status: 0, stdout: '', stderr: '' }), probeCache: new Map() } : {}),
+    ...(scope ? { probeCache: new Map() } : {}),
     exec: async (command, args, options) => {
       if (scope) {
         assert.equal(command, 'systemd-run');
-        assert.deepEqual(args, [...scope.argv.slice(1), process.execPath, ...innerArgs]);
+        if (args.at(-1) === 'true') return { stdout: '' };
+        const unitIndex = args.indexOf('--unit');
+        assert.notEqual(unitIndex, -1);
+        dispatchedUnit = args[unitIndex + 1];
+        assert.match(dispatchedUnit, /^a2m-worker-agent-codex-parser-update-run-2-2-[0-9a-f]{8}\.scope$/);
+        assert.deepEqual(args, ['--user', '--scope', '--quiet', '--collect', '--unit', dispatchedUnit, '--', process.execPath, ...innerArgs]);
         assert.deepEqual(options, { encoding: 'utf8', timeout: 120000, env: { ...process.env, ...scope.env, A2M_ASSESSMENT_ID: 'asm-test' } });
       } else {
         assert.equal(command, process.execPath);
@@ -194,7 +201,7 @@ test('agent-dispatch preserves the launcher argv and assessment environment', as
       return { stdout: 'accepted\n' };
     }
   });
-  assert.deepEqual(result, { ok: true, branch, detail: 'accepted', ...(scope && { scope: scope.unit }) });
+  assert.deepEqual(result, { ok: true, branch, detail: 'accepted', ...(scope && { scope: dispatchedUnit }) });
 });
 
 test('agent-dispatch launches both runners from the continuation branch', async (t) => {
@@ -205,8 +212,7 @@ test('agent-dispatch launches both runners from the continuation branch', async 
   const lane = { agent: 'codex' };
   const job = { id: 'asm-test', run: 2 };
   const launches = [];
-  t.mock.method(childProcess, 'spawnSync', (command, args) => {
-    if (command === 'systemd-run' && args.at(-1) === 'true') return { status: 0, stdout: '', stderr: '' };
+  t.mock.method(childProcess, 'spawnSync', (_command, args) => {
     launches.push(args);
     return { status: 0 };
   });
@@ -214,11 +220,10 @@ test('agent-dispatch launches both runners from the continuation branch', async 
   t.after(() => {
     t.mock.restoreAll();
     syncBuiltinESMExports();
-    resetWorkerScopeProbeCache();
   });
 
-  assert.equal(defaultDispatch({ task, lane, job, probeCache: new Map() }).ok, true);
-  const asyncResult = await defaultDispatch({ task, lane, job, probeCache: new Map(), exec: async (_command, args) => {
+  assert.equal(defaultDispatch({ task, lane, job, scope: null }).ok, true);
+  const asyncResult = await defaultDispatch({ task, lane, job, scope: null, exec: async (_command, args) => {
     launches.push(args);
     return {};
   } });
@@ -231,7 +236,7 @@ test('agent-dispatch launches both runners from the continuation branch', async 
 test('agent-dispatch refuses an option-looking continuation before launching', async () => {
   const result = await defaultDispatch({
     task: { id: 'parser-update', base: 'main', continueFrom: '--foo' }, lane: { agent: 'codex' },
-    job: { id: 'asm-test', run: 2 }, exec: async () => assert.fail('dispatcher must not spawn')
+    job: { id: 'asm-test', run: 2 }, scope: null, exec: async () => assert.fail('dispatcher must not spawn')
   });
   assert.equal(result.error, 'invalid_dispatch_args');
   assert.match(result.detail, /"--foo" is not a plain git ref/);
