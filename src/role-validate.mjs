@@ -194,6 +194,44 @@ export function validateRoleAssignment(roleId, cfg = {}, providers = [], { agent
   return { ok: errors.length === 0, errors, roleId, provider, model, reasoningEffort: extra.reasoningEffort, fallback: extra.fallback };
 }
 
+// Pure T20 apply gate. It only evaluates supplied evidence; callers own probing,
+// JEV requests, persistence, and writes.
+export function validateRoleApply(roleId, cfg = {}, providers = [], {
+  agents = [], test = null, jev = null, override = null, now = Date.now(), testMaxAgeMs = 10 * 60 * 1000
+} = {}) {
+  const assignment = validateRoleAssignment(roleId, cfg, providers, { agents });
+  const errors = [...assignment.errors];
+  const model = assignment.model;
+  const provider = assignment.provider;
+
+  const minClass = roleId !== 'orchestrator' || meetsOrchestratorClass('claude', model);
+  if (!minClass) errors.push(`model "${model}" is below the orchestrator minimum class for claude`);
+
+  const testedAt = typeof test?.at === 'string' ? Date.parse(test.at) : NaN;
+  const liveTest = test?.ok === true
+    && test?.modelFound !== false
+    && test?.roleId === roleId
+    && test?.provider === provider
+    && test?.model === model
+    && Number.isFinite(testedAt)
+    && testedAt <= now
+    && now - testedAt <= testMaxAgeMs;
+  if (!liveTest) errors.push('a current matching successful live test is required');
+
+  const hasOverride = typeof override?.by === 'string' && override.by.trim() !== ''
+    && typeof override?.reason === 'string' && override.reason.trim() !== '';
+  const jevAccepted = jev?.decision === 'accept';
+  const jevPasses = jevAccepted || hasOverride;
+  if (!jevPasses) errors.push('JEV must accept the role change or an operator override with by and reason is required');
+
+  const recordedOverride = !jevAccepted && hasOverride
+    ? { by: override.by, reason: override.reason, at: new Date(now).toISOString() }
+    : null;
+  const checks = { assignment: assignment.ok, minClass, liveTest, jev: jevPasses };
+  const blocked = errors.length > 0;
+  return { ok: !blocked, blocked, checks, errors, override: recordedOverride };
+}
+
 // T20 effort + fallback check. Effort must be one of the values the role's runtime supports
 // (role-capabilities.mjs); each fallback must be a registered provider and, when that provider
 // lists models, one of them. Unset effort / empty fallback are always valid.
