@@ -1,0 +1,31 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "t6b-ui-live-store-worker-done",
+  "base": "cffef2dcfee5e978069d3196ad06a4b400478e2c",
+  "head": "5c24d046f6c744772f6e949acd5e270c24ed9439",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/live-store.js",
+      "line": 391,
+      "summary": "worker.done (and the other newly covered types) have no COORDINATION_LEGACY entry, so their timeline events fall back to the generic 'coordination.event' type with the default cyan tone.",
+      "details": "coordinationEffectsFor now maps worker.done to a return effect, but COORDINATION_LEGACY still maps only the pre-existing types. A worker.done timeline row therefore gets type 'coordination.event' instead of a named bucket like 'coordination.result'.\nThis is display-only (the event keeps coordinationType: 'worker.done' and the return effect is unaffected) and matches how the other newly added types (plan.*, evidence.*, objective.proposed, ...) already behave, so it is not a regression and does not block."
+    }
+  ],
+  "checks": [
+    "git diff cffef2d..5c24d04 touches only public/live-store.js and test/live-store-coordination-types.test.mjs, matching the task Files allowlist",
+    "Cross-check via node import: src/coordination.mjs COORDINATION_EVENT_TYPES has 38 members; LS.COORDINATION_TYPES has 38 entries; missing = [] and extra = [] (exact bijection)",
+    "node --check public/live-store.js -> passed",
+    "node --test test/live-store-coordination-types.test.mjs test/live-store.test.mjs test/coordination.test.mjs -> 35 tests, 0 fail",
+    "npm test -> 2697 tests, 0 fail, 0 skipped",
+    "Read applyLocalEvent / applyCoordinationEvent / coordinationEffectsFor in full: worker.done with source 'live' routes through the coordination path (COORDINATION_TYPES membership), duplicates are rejected by store.seen and store.coordinationSeen with reason 'duplicate', and the return effect is filtered out only for an already-terminal task (existing behavior, shared with result.reported)",
+    "Verified the diff preserves result.reported behavior identically (same return-effect shape, label fallback order detail -> objective -> 'result reported')"
+  ],
+  "unverified": [
+    "Browser-side consumption of the new return effect (dashboard animation wiring in public/*.html/js) was not exercised; the store contract is verified by tests only",
+    "No live-server check (constraint: never contact live 7317/7417); coordination event production for worker.done in src/coordination.mjs was read but not run against a real coordination log"
+  ],
+  "notes": "Independently reviewed base cffef2d -> head 5c24d04. The two acceptance criteria hold: (1) the store's COORDINATION_TYPES set now covers every COORDINATION_EVENT_TYPES member exactly, enforced by the new test/live-store-coordination-types.test.mjs, which imports both modules and asserts the missing list is empty; (2) a worker.done event with an agent yields a single { kind: 'return' } effect through both applyLocalEvent and applyCoordinationEvent, with no effect when the agent is absent, and duplicate ids are ignored via both seen maps. The change is surgical: the set literal, one effectsFor branch, and one new test file. Full npm test suite is green (2697/2697). No new dependency, no agent-config writes, no live-server contact."
+}
