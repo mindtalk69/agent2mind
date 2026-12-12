@@ -121,13 +121,12 @@ function runLiveCommand(bin, args, options) {
   ], options);
 }
 
-function liveCheck(run, strategy, runLive) {
+export function liveCheck(run, flags, runLive = runLiveCommand) {
   const label = 'live headless test';
   if (!Array.isArray(run) || !run.length) return fail('live', label, 'no run template is configured');
   let cwd;
   try {
     cwd = fs.mkdtempSync(path.join(tmpdir(), 'a2m-headless-'));
-    const flags = compose(strategy).split(/\s+/).filter(Boolean);
     const [bin, ...prefix] = run;
     const args = [...prefix, ...flags, 'Reply with exactly: OK'];
     const output = String(runLive(bin, args, { cwd, timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' }));
@@ -256,7 +255,9 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
     steps.push(dispatcherStep(a, run));
   }
 
-  if (live) checks.push(isA2a ? skip('live', 'live headless test', 'A2A dispatch does not use a CLI run template') : liveCheck(run, { ...s, id: a.id }, runLive));
+  if (live) checks.push(isA2a
+    ? skip('live', 'live headless test', 'A2A dispatch does not use a CLI run template')
+    : liveCheck(run, compose({ ...s, id: a.id }).split(/\s+/).filter(Boolean), runLive));
 
   const supported = orcaId === null ? !!ORCA_AGENT[a.id] : !!orcaId;
   if (supported) checks.push(pass('orca', 'Orca deploy', `agent id ${ORCA_AGENT[a.id] || orcaId}`));

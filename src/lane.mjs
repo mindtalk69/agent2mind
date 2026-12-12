@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import * as P from './paths.mjs';
-import { envVar } from './agents.mjs';
+import { envVar, runTemplate } from './agents.mjs';
 import { dispatcherBranches, scanAgents } from './scan.mjs';
+import { liveCheck } from './verify.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
@@ -103,6 +104,20 @@ export function laneRunModel(lane, agent) {
   const pin = lane && lane.model;
   if (pin && agent && agent.flag && Array.isArray(agent.advertised) && agent.advertised.includes(pin)) return pin;
   return (agent && agent.model && (agent.model.value || null)) || null;
+}
+
+export function splitFlags(flags) {
+  const tokens = (flags || '').match(/(?:[^\s'"]+|"[^"]*"|'[^']*')+/g) || [];
+  return tokens.map((token) => token.replace(/"([^"]*)"|'([^']*)'/g, (_, double, single) => double ?? single));
+}
+
+export function probeLane(lane, agent, { runLive, now = () => new Date() } = {}) {
+  const run = runTemplate(agent);
+  if (!run) return { ok: false, reason: 'no run template is configured' };
+  const { status, detail, output } = liveCheck(run, splitFlags(lane.flags), runLive);
+  return status === 'pass'
+    ? { ok: true, at: now().toISOString(), used: lane.model, output }
+    : { ok: false, reason: detail, output };
 }
 
 export function pinRunEvidence(lane, runs, { flagsChangedAt = null, routerModels = [] } = {}) {
