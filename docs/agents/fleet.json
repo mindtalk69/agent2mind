@@ -355,6 +355,31 @@
       "usedHere": false,
       "note": "Added 2026-12-08 (operator): review lane. Model comes from kilocode state (~/.local/state/kilo/model.json, code mode); run template A2M_RUN_KILOCODE=kilocode run --auto",
       "verifiedAt": "2026-12-08T12:46:17.017Z"
+    },
+    {
+      "agent": "cline",
+      "lane": "core implementation",
+      "model": "glm-5.3-flash",
+      "ready": true,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "core"
+      ],
+      "log_lines": 0,
+      "flags": "",
+      "note": "Added by the operator on 2026-12-13 (\"add cline as lane ok\"; \"cline back to sumopod and glm\"). Headless cline --yolo --json; sumopod (openai-compatible) glm-5.3-flash via env.sh CLINE_FLAGS. Live test OK 2026-12-13.",
+      "caveats": [
+        "New lane: no merged work in this project yet; keep to bounded, low-impact tasks until it has evidence."
+      ],
+      "effort": null,
+      "provider": "sumopod",
+      "providerFallback": [],
+      "fallbackModels": [],
+      "usedHere": false,
+      "verified": null,
+      "verifiedAt": "2026-12-12T18:33:16.520Z"
     }
   ],
   "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits).",
