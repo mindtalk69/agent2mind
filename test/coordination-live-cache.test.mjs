@@ -88,7 +88,7 @@ describe('live coordination cache (server)', () => {
       args: ['--import', preload],
       env: {
         A2M_TOKEN: TOKEN, A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
-        A2M_CAPABILITY_REGISTRY: 'off',
+        A2M_CAPABILITY_REGISTRY: 'off', A2M_COORDINATION_TTL_MS: '2000',
         AGENT2MIND_DATA: root, AGENT2MIND_STATE: root,
         AGENT2MIND_AGENT_HOME: root, AGENT2MIND_PROJECT_ROOTS: root,
         AGENT2MIND_COORDINATION_LOG: coord,
@@ -140,7 +140,7 @@ describe('live coordination cache (server)', () => {
     // unchanged: with the logs unreadable the re-read yields no handoffs.
     fs.chmodSync(coord, 0o000);
     fs.chmodSync(shared, 0o000);
-    await delay(30500);
+    await delay(2500);
     const expired = await getCoordination();
     assert.equal(expired.handoffs.length, 0);
     fs.chmodSync(coord, 0o600);
