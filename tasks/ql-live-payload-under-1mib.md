@@ -60,3 +60,8 @@ Files: src/server.mjs, src/live-state.mjs, test/live-feed-payload.test.mjs, task
 ```bash
 node --check src/server.mjs && node --check src/live-state.mjs && node --test test/live-feed-payload.test.mjs test/live-state.test.mjs test/live-store.test.mjs test/coordination.test.mjs && grep -q 'liveCoordinationView' src/server.mjs && npm test
 ```
+
+## Continuation (2026-12-12)
+goose hit a rate limit after commit `e4bdec7`, which adds `liveCoordinationView` to
+`src/live-state.mjs`. Your base is that commit. Review the helper, keep it if it is correct, and
+finish the rest: server wiring with a cached view per fill, tests, and the measurement report.
