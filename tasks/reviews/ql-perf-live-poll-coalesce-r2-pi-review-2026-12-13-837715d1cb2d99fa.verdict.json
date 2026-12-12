@@ -1,0 +1,48 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-perf-live-poll-coalesce-r2",
+  "base": "a4632b262cf58f750969164bb8e579b2dd3d456f",
+  "head": "fc4021c6ab2bef2acc5f6c8c4a6a61d71d83a11d",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "tasks/reports/ql-perf-live-poll-coalesce.md",
+      "line": 23,
+      "summary": "The required committed-head performance measurement and raw logs are missing.",
+      "details": "The report explicitly defers the five-minute base/head A/B measurement, and the reviewed head contains no files under tasks/reports/ql-perf-live-poll-coalesce/. Thus the committed-head measurement acceptance criterion is not met; passing functional tests does not establish the performance result. Run the specified isolated committed-code measurement, retain the raw logs and start/end CPU tick evidence, and update the report with the measured CPU, live-poll mean/p95 server time, and empty-patch counts. Preserve the prohibition on contacting live 7317/7417 and on modifying the real configuration."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/live-state.mjs",
+      "line": 974,
+      "summary": "A failed refresh does not invalidate freshness from an earlier successful collection.",
+      "details": "Reproduced with the injected clock: a successful refresh at t=0, a forced refresh() throwing 'source offline' at t=100, then refresh({maxAgeMs:1000}) at t=101 after restoring the collector. The last call returns {ok:true,cached:true}, collection count remains 2, and connection.state remains 'reconnecting'. The previous lastCollectAt survives the failure, so the cache-hit guard suppresses recovery despite the failed-collect-is-not-fresh requirement. Forced refreshes are real server paths, including initial SSE reads. Invalidate freshness on collection failure (and publish the success timestamp only after successful processing), then add a regression covering failure inside an earlier success window; the existing failure test only fails after that window has expired."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/live-poll-coalesce.test.mjs",
+      "line": 98,
+      "summary": "Assert that snapshot instrumentation actually ran before clearing its trace.",
+      "details": "The preload conditionally installs registerHooks, and the source replacement is also unchecked. The test then unconditionally creates/truncates the trace before asserting that the patch response leaves it empty. If hooks are unavailable or the replacement stops matching, the test passes without observing any snapshot calls. Assert that the first snapshot response produced a trace entry before clearing it, and explicitly skip with a reason or use a supported instrumentation fallback when hooks are unavailable."
+    }
+  ],
+  "checks": [
+    "Confirmed the worktree HEAD is fc4021c6ab2bef2acc5f6c8c4a6a61d71d83a11d and the worktree was initially clean; reviewed the exact two-endpoint diff and surrounding feed, HTTP/SSE, and coordination-cache code.",
+    "node --check src/live-state.mjs && node --check src/server.mjs -> passed.",
+    "node --test test/live-poll-coalesce.test.mjs test/live-feed-payload.test.mjs test/live-state.test.mjs test/coordination-live-cache.test.mjs -> 30 tests passed, zero failures. Includes HTTP patch behavior, journal invalidation, coordination TTL expiry, and notice-cache behavior.",
+    "npm test -> 2698 tests passed, zero failures, skips, or cancellations on Node v22.23.3; approximately 43.3 seconds. Output retained at /tmp/ql-perf-live-poll-review-837715d1cb2d99fa-npm-test.log.",
+    "Ran a deterministic inline createLiveFeed probe for success at t=0, forced failure at t=100, and maxAgeMs=1000 retry at t=101; confirmed cached success without a third collection and a reconnecting feed (B2).",
+    "git diff --check a4632b262cf58f750969164bb8e579b2dd3d456f fc4021c6ab2bef2acc5f6c8c4a6a61d71d83a11d -> passed.",
+    "Checked the report and reviewed-head tree: the performance report defers measurement and the required raw-log directory has no tracked artifacts."
+  ],
+  "unverified": [
+    "Committed-base versus committed-head five-minute performance measurements and quantitative performance improvement; evidence is absent and this review did not generate replacement implementation deliverables.",
+    "Runtime behavior on Node versions other than v22.23.3, including the package's Node 20 minimum.",
+    "Production dashboard and real Orca integration; no live 7317/7417 requests were made."
+  ],
+  "notes": "Independent review against the supplied acceptance criteria and pinned diff, following the Karpathy guidelines. The in-flight refresh sharing, deferred HTTP snapshot construction, separate default 30-second coordination TTL, and journal-signature invalidation are implemented with focused changes. Existing functional tests pass, but they do not cover failure within a previous success window and cannot substitute for the explicitly required performance evidence. No implementation files were changed, no other verdict was used, and only this review artifact was written in the repository."
+}

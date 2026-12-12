@@ -1,0 +1,29 @@
+{
+  "verdict": "reject",
+  "reviewer": "codebuddy/kimi-k3.1-pro",
+  "task": "ql-perf-live-poll-coalesce-r2",
+  "base": "a4632b262cf58f750969164bb8e579b2dd3d456f",
+  "head": "fc4021c6ab2bef2acc5f6c8c4a6a61d71d83a11d",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "tasks/reports/ql-perf-live-poll-coalesce.md",
+      "line": 23,
+      "summary": "The required committed-head A/B measurement and raw logs are missing.",
+      "details": "The acceptance criteria require a committed-head measurement with raw logs under tasks/reports/ql-perf-live-poll-coalesce/. The reviewed head contains only the Markdown report, and its Measurement section explicitly says that the A/B run was not performed and that raw logs are absent. Add the committed-head base/head measurements and preserve the raw logs before acceptance."
+    }
+  ],
+  "checks": [
+    "git diff --check a4632b262cf58f750969164bb8e579b2dd3d456f fc4021c6ab2bef2acc5f6c8c4a6a61d71d83a11d -> passed",
+    "node --check src/live-state.mjs && node --check src/server.mjs -> passed",
+    "node --test test/live-poll-coalesce.test.mjs test/live-feed-payload.test.mjs test/live-state.test.mjs -> passed (26/26)",
+    "npm test -> passed (2698/2698, 0 failed)",
+    "Inspected the reviewed head report tree -> only tasks/reports/ql-perf-live-poll-coalesce.md present; no raw-log directory"
+  ],
+  "unverified": [
+    "Five-minute committed-head base/head A/B performance, CPU, latency, and empty-patch measurements; the implementation supplied no raw logs to review.",
+    "Behavior under real production HTTP/SSE load was not exercised."
+  ],
+  "notes": "Reviewed the exact requested diff and the surrounding refresh, scheduler, HTTP replay, and coordination-cache code. The functional changes are consistent with the requested coalescing, freshness, patch-response, and separate 30-second coordination TTL behavior. The rejection is limited to the missing required measurement deliverable. No live service on ports 7317 or 7417 was contacted."
+}

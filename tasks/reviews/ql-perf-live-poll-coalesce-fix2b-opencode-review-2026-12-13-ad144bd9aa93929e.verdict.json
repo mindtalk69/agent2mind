@@ -1,0 +1,29 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-live-poll-coalesce-fix2b",
+  "base": "dc14808d2d309d18f687941c9b819f7e63131349",
+  "head": "1e87252924a169f88549edb6ec6969ef75bfdb69",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/coordination-live-cache.test.mjs",
+      "line": 143,
+      "summary": "The 2500 ms expiry delay has a 500 ms margin over the 2000 ms TTL; a still-tight but adequate bound.",
+      "details": "src/server.mjs:346 parses A2M_COORDINATION_TTL_MS at module load (Number(env) || 30000), so '2000' is honored. The cache entry that must expire is written by the 'grown' request (line 132), and delay(2500) runs after it, so the 500 ms margin is measured correctly against the right timestamp. A CI-stall could theoretically eat the margin, but a larger margin trades away the test-speed win this change delivers; the current bound is a reasonable trade and matches the R2 O1 intent."
+    }
+  ],
+  "checks": [
+    "git diff dc14808..1e87252 --stat -> only test/coordination-live-cache.test.mjs, 2 insertions / 2 deletions, within the task's Files allowlist",
+    "! grep -n 'delay(30500)' test/coordination-live-cache.test.mjs -> no match (30 s wait removed)",
+    "TTL mechanism verified: src/server.mjs:346 reads A2M_COORDINATION_TTL_MS at startup and line 369 uses it in the cache-hit check, so the env override drives the expiry path the test exercises",
+    "node --test test/coordination-live-cache.test.mjs test/live-feed-payload.test.mjs test/live-poll-coalesce.test.mjs -> 19 pass / 0 fail",
+    "npm test (full suite) -> 2697 pass / 1 fail; the failure is test/architecture-view.test.mjs:433 'provider setup and apply share authorization and reject unconfirmed writes' (actual 'registered' vs expected 'needs-setup')",
+    "Reproduced the architecture-view failure on the base commit dc14808 in a scratch clone under /tmp/opencode -> same 54 pass / 1 fail, so it is pre-existing/environmental (this machine has a registered provider) and unrelated to this diff"
+  ],
+  "unverified": [
+    "Behavior under a heavily loaded CI runner where the 500 ms TTL margin could be eaten (timing assertion, not run under artificial load)"
+  ],
+  "notes": "R2 O1 is satisfied: the coordination cache test no longer waits 30 s. The test sets A2M_COORDINATION_TTL_MS=2000 in the spawned server's env and waits 2500 ms to cross the TTL, which exercises the same expiry branch (signature unchanged, value re-derived) the 30500 ms wait did. The delay is now inside the same 'it' body whose cache entry it must expire, so the margin is measured against the correct request. No other file changed in the diff; live-feed-payload.test.mjs and live-poll-coalesce.test.mjs were named in the task's Files but needed no change and pass green. The one full-suite failure was proven pre-existing at the base commit and is out of scope for this review."
+}
