@@ -101,7 +101,7 @@ export function submitReadyPlanTasks({ planStore, store, submit, briefDir, now =
   const skip = (planId, taskId, reason) => skipped.push({ planId, taskId, reason });
   const errorText = (error) => String(error?.message || error);
   try {
-    const jobs = store.list();
+    const jobs = typeof store.view === 'function' ? store.view() : store.list();
     const at = typeof now === 'function' ? now() : now;
     for (const plan of planStore.list()) {
       for (const { task, activeJob, gate } of checkPlanTasks(plan, jobs, at)) {
