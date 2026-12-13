@@ -28,6 +28,14 @@ projectRoot and the dispatch branch.
    supervisor cycle (tick plus watcher refresh), and report them as two separate rows. Re-run on the current
    `main` as base and on your head, 50 cycles each. Update the report.
 
+5. **Second review (opencode, verdict accept, should-fix).** Two sibling write sites near `src/assessment.mjs:661`
+   still spread frozen cached records without `structuredClone`: the superseded-revision loop
+   (`write({ ...other, state: 'superseded', ... })`) and the `peers` map
+   (`({ ...peer, state: 'queued', ... })`). Apply the same pattern as the other hardened writers
+   (`write(structuredClone({ ... }))`), or show in the report that `write()` never mutates nested fields so no
+   clone is needed. Add a test that exercises the superseded path against `view()` objects. Also record in the
+   report that the head clone count of 0 depends on the journal contents (no tasks needing a clone), not only on the change.
+
 Files: src/assessment.mjs, test/assessment-supervisor-events.test.mjs, test/assessment-view.test.mjs, tasks/reports/ql-perf-supervisor-no-clone.md, tasks/reports/ql-perf-supervisor-no-clone/
 
 ## How to verify
