@@ -1,0 +1,8 @@
+  note      A2M_TOKEN is set; the token is required from every peer, including loopback
+agent2mind  http://127.0.0.1:7331  (token required)
+[quality gate sweep] removed 0 directories []
+[quality gate sweep] removed 0 directories []
+  home      /home/orca
+  agents    15/16 ready
+  projects  17 (2 with this strategy applied)
+  history   1467 dispatches logged

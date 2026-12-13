@@ -1,0 +1,156 @@
+src/role-config.mjs:36:export const rolesFile = () => process.env.AGENT2MIND_ROLES || P.dataFile('roles.json');
+src/assessor.mjs:39:    endpoint: endpoint || process.env.LAYA_ENDPOINT || 'http://127.0.0.1:8765/v1/systemone',
+src/assessor.mjs:48:    key: readLayaKey(keyFile || process.env.LAYA_KEY_FILE)
+src/assessor.mjs:82:  const routes = config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off'
+src/assessor.mjs:109:  const rawProvider = config.provider ?? process.env.A2M_ASSESSOR_PROVIDER ?? 'jev';
+src/assessor.mjs:142:  if (config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off') return primary;
+src/geo.mjs:139:  const declared = [configured(process.env.AGENT2MIND_HOST_GEO), configured(host.geo)].find((p) => projectEquirectangular(p));
+src/geo.mjs:238:    if (host.ipGeo === true || process.env.A2M_GEO_HOST_IP === 'on') return ipPoint('', fetchImpl);
+src/scan.mjs:30:  ? (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean).map((e) => e.toLowerCase())
+src/scan.mjs:42:    ...(process.env.PATH || '').split(path.delimiter),
+src/scan.mjs:81:  try { return userInfo().username; } catch { return process.env.USER || process.env.LOGNAME || null; }
+src/scan.mjs:325:    const endpoint = process.env.AZURE_OPENAI_ENDPOINT || process.env.CODEX_AZURE_BASE_URL || null;
+src/provider-kinds.mjs:41:    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:57:    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:73:    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:89:    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:106:    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:126:    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:147:    cliHint: 'test -n "$DASHSCOPE_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$DASHSCOPE_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:164:    cliHint: 'test -n "$ZAI_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$ZAI_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:182:    cliHint: 'test -n "$MOONSHOT_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$MOONSHOT_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:199:    cliHint: 'test -n "$DEEPSEEK_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$DEEPSEEK_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:223:    cliHint: 'test -n "$CODEBUDDY_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$CODEBUDDY_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:243:    cliHint: 'test -n "$GITHUB_TOKEN" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$GITHUB_TOKEN" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:264:    cliHint: 'test -n "$TYPESAFE_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$TYPESAFE_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/provider-kinds.mjs:287:    cliHint: 'test -n "$GEMINI_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$GEMINI_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+src/agy.mjs:26:    ? (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean).map((e) => e.toLowerCase())
+src/agy.mjs:29:    ...(process.env.PATH || '').split(path.delimiter),
+src/agy.mjs:67:    env: process.env,
+src/runtimes/agent-dispatch.mjs:48:    options: { encoding: 'utf8', timeout: 10000, env: { ...process.env, ...(env || {}) } }
+src/runtimes/agent-dispatch.mjs:109:  const cacheKey = env?.XDG_RUNTIME_DIR ?? process.env.XDG_RUNTIME_DIR ?? '';
+src/runtimes/agent-dispatch.mjs:129:  const cacheKey = env?.XDG_RUNTIME_DIR ?? process.env.XDG_RUNTIME_DIR ?? '';
+src/runtimes/agent-dispatch.mjs:185:  const baseOptions = { encoding: 'utf8', timeout: 120000, env: { ...process.env, A2M_ASSESSMENT_ID: job.id } };
+src/runtimes/agent-dispatch.mjs:189:    ? { ...baseOptions, env: { ...process.env, ...scope.env, A2M_ASSESSMENT_ID: job.id } }
+src/runtimes/agent-dispatch.mjs:262:    ...process.env,
+src/keys.mjs:32:export function aaKeyInfo({ home = P.HOME, stateDir = P.STATE_DIR, env = process.env } = {}) {
+src/keys.mjs:58:  if (info.source === 'AA_API_KEY environment') return process.env.AA_API_KEY;
+src/openrouter.mjs:15:  if (process.env.OPENROUTER_API_KEY) return { key: process.env.OPENROUTER_API_KEY, source: 'OPENROUTER_API_KEY' };
+src/orca-deploy.mjs:36:    const r = spawnSync(bin, args, { cwd: project.dir, encoding: 'utf8', timeout: 120000, env: process.env });
+src/tooling.mjs:145:    env: { ...process.env, ...env }
+src/cli.mjs:139:      console.log(info.found ? `AA key: ${info.masked}  from ${info.source}` : 'no AA key (env AA_API_KEY, ~/.config/agent2mind/aa.key, ~/.hermes/.env)');
+src/cli.mjs:168:    console.log(info.found ? `key: ${info.masked}  from ${info.source}` : 'no key found (env OPENROUTER_API_KEY, ~/.config/agent2mind/openrouter.key, pi auth.json, opencode auth.json)');
+src/coordination.mjs:96:  return process.env.AGENT2MIND_COORDINATION_LOG || path.join(P.STATE_DIR, 'coordination.jsonl');
+src/coordination.mjs:100:  return process.env.AGENT2MIND_SHARED_COORDINATION_LOG || P.dataFile('coordination.jsonl');
+src/coordination.mjs:122:  return process.env.AGENT2MIND_COORDINATION_INBOX || path.join(P.STATE_DIR, 'coordination-inbox.jsonl');
+src/coordination.mjs:271:  if (process.env.AGENT2MIND_COORDINATION === 'off') return { ok: false, disabled: true, error: 'coordination recording is disabled' };
+src/paths.mjs:7:export const HOME = process.env.AGENT2MIND_AGENT_HOME || process.env.HOME || os.homedir();
+src/paths.mjs:9:export const STATE_DIR = process.env.AGENT2MIND_STATE || path.join(HOME, '.config', 'agent2mind');
+src/paths.mjs:16:export const DATA_DIR = process.env.AGENT2MIND_DATA
+src/paths.mjs:17:  ? path.resolve(process.env.AGENT2MIND_DATA)
+src/paths.mjs:25:export const GATE_LOG = process.env.JEV_LOG || '/var/log/jev/gate.jsonl';
+src/paths.mjs:26:export const DISPATCH = process.env.AGENT2MIND_DISPATCH || '/usr/local/bin/agent-dispatch';
+src/paths.mjs:29:export const PROJECT_ROOTS = (process.env.AGENT2MIND_PROJECT_ROOTS || path.join(HOME, 'projects')).split(path.delimiter);
+src/orca-monitor.mjs:18:export function resolveOrcaBin(env = process.env, find = which) {
+src/strategy.mjs:388:  if (!hasProviderOpenRouter && s.agents.some((a) => a.enabled && isOpenRouterId(a.model)) && !process.env.OPENROUTER_API_KEY) {
+src/strategy.mjs:391:    lines.push('export OPENROUTER_API_KEY="$(cat \"$HOME/.config/agent2mind/openrouter.key\" 2>/dev/null || jq -r \'.openrouter.key // empty\' \"$HOME/.pi/agent/auth.json\" 2>/dev/null)"');
+src/strategy.mjs:401:    lines.push('export AA_API_KEY="$(cat \"$HOME/.config/agent2mind/aa.key\" 2>/dev/null)"');
+src/strategy.mjs:1009:  L.push('', '## To change a model', '', '1. Pick the model in the dashboard (sources: orca catalog, current config, history).', '2. Preview the plan — every file change is shown before it is written.', '3. Apply. `agent-dispatch` sources `~/.config/agent2mind/env.sh` on every run; it supplies defaults, and a project lane pin passed by `bin/agent-project` wins.', '4. If a lane keeps failing after a model change, the brief is the problem, not the model — check "Left the brief".', '');
+src/sweeps.mjs:14:export const DEFAULT_SWEEP_BRIEF_ROOT = process.env.A2M_SWEEP_BRIEF_ROOT || '/srv/orca/briefs';
+src/service.mjs:12:export const HERMES_GATEWAY_UNIT = process.env.A2M_HERMES_UNIT || 'hermes-gateway.service';
+src/service.mjs:13:export const HERMES_GATEWAY_USER = process.env.A2M_HERMES_USER || 'mlk';
+src/service.mjs:14:export const HERMES_GATEWAY_UID = process.env.A2M_HERMES_UID || '1000';
+src/service.mjs:15:export const HERMES_GATEWAY_RESTART = process.env.A2M_HERMES_RESTART !== 'off';
+src/service.mjs:16:export const RESTART_FILE = () => process.env.AGENT2MIND_RESTART_FILE || path.join(P.STATE_DIR, 'restart-request');
+src/fleetgeo.mjs:13:export const FLEETGEO_DIR = process.env.AGENT2MIND_FLEETGEO_DIR ||
+src/jev.mjs:12:  return process.env.JEV_KEY_FILE || '/etc/jev/api-key';
+src/jev.mjs:16:  if (process.env.TYPESAFE_API_KEY) return { key: process.env.TYPESAFE_API_KEY.trim(), source: 'env', path: null };
+src/jev.mjs:23:  const override = process.env.AGENT2MIND_JEV_PAYLOADS;
+src/jev.mjs:25:  if (process.env.AGENT2MIND_COORDINATION === 'off') return null;
+src/role-apply.mjs:287:export function readRole(roleId, { home = process.env.HOME } = {}) {
+src/role-apply.mjs:293:export function applyRole(roleId, cfg, { home = process.env.HOME, backup = true } = {}) {
+src/role-runtime.mjs:10:export const modelUsageFile = () => process.env.AGENT2MIND_MODEL_USAGE || path.join(P.STATE_DIR, 'model-usage.jsonl');
+src/install-service.mjs:67:  pathEnv = process.env.PATH || '',
+src/install-service.mjs:77:  if (opts.state) env.AGENT2MIND_STATE = stateDir;
+src/install-service.mjs:259:  const token = needsToken ? (process.env.A2M_TOKEN || crypto.randomBytes(24).toString('hex')) : '';
+src/delegation.mjs:585:  return process.env.AGENT2MIND_ASSIGNMENT_LOG || path.join(P.STATE_DIR, 'assignments.jsonl');
+src/delegation.mjs:593:  return process.env.AGENT2MIND_SHARED_ASSIGNMENT_LOG || P.dataFile('assignments.jsonl');
+src/server.mjs:68:const PORT = Number(process.env.PORT || 7317);
+src/server.mjs:69:const HOST = process.env.HOST || '127.0.0.1';
+src/server.mjs:70:const TOKEN = process.env.A2M_TOKEN || '';
+src/server.mjs:71:const ALLOWED_HOSTS = new Set((process.env.A2M_ALLOWED_HOSTS || '').split(',').map(host => host.trim().toLowerCase()).filter(Boolean));
+src/server.mjs:118:const STATE_TTL_MS = Number(process.env.A2M_STATE_TTL_MS) || 15000;
+src/server.mjs:119:const BACKGROUND_STATE_TTL_MS = Number(process.env.A2M_BACKGROUND_STATE_TTL_MS) || 60000;
+src/server.mjs:177:        if (process.env.A2M_SCAN_TRACE) {
+src/server.mjs:178:          try { fs.appendFileSync(process.env.A2M_SCAN_TRACE, new Date().toISOString() + '\n'); } catch {} // best-effort: a trace failure must not fail the refresh
+src/server.mjs:209:const SPEND_WORKER_TIMEOUT_MS = Number(process.env.A2M_SPEND_TIMEOUT_MS) || 30e3;
+src/server.mjs:308:const REGISTRY = process.env.A2M_CAPABILITY_REGISTRY === 'off' ? null : createRegistryScheduler({
+src/server.mjs:310:  refreshMs: (Number(process.env.A2M_CAPABILITY_REFRESH_HOURS) || 24) * 3600e3,
+src/server.mjs:345:const LIVE_POLL_FRESH_MS = Number(process.env.A2M_LIVE_POLL_FRESH_MS) || 1000;
+src/server.mjs:346:const COORDINATION_TTL_MS = Number(process.env.A2M_COORDINATION_TTL_MS) || 30000;
+src/server.mjs:499:const TEST_SERVER = process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === 'test';
+src/server.mjs:500:const ASSESSMENTS_ENABLED = process.env.A2M_ASSESSMENTS !== 'off';
+src/server.mjs:541:if (process.env.A2M_FLEET_AUDIT !== 'off' && !TEST_SERVER) {
+src/server.mjs:1954:if (process.env.A2M_GEO_REFRESH !== 'off' && !TEST_SERVER) {
+src/lane.mjs:44:export function allowedDispatchers(env = process.env) {
+src/lane.mjs:48:export function checkProjectDispatcher(file, { env = process.env, uid = typeof process.getuid === 'function' ? process.getuid() : null } = {}) {
+src/strategy-store.mjs:18:export const strategiesDir = (dir) => dir || process.env.AGENT2MIND_STRATEGIES || P.dataFile('strategies');
+src/quality-gate.mjs:110:  return process.env.A2M_GATE_TMPDIR || path.join(home, '.cache', 'agent2mind', 'gates');
+src/quality-gate.mjs:114:  const root = process.env.A2M_GATE_CARGO_DIR || path.join(home, '.cache', 'agent2mind', 'cargo-target');
+src/quality-gate.mjs:127:  const gb = Number(process.env.A2M_GATE_CARGO_MAX_GB);
+src/quality-gate.mjs:233:      const env = { ...process.env, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? cargoDir,
+src/quality-gate.mjs:234:        CARGO_PROFILE_DEV_DEBUG: process.env.CARGO_PROFILE_DEV_DEBUG ?? '0',
+src/quality-gate.mjs:235:        CARGO_PROFILE_TEST_DEBUG: process.env.CARGO_PROFILE_TEST_DEBUG ?? '0',
+src/quality-gate.mjs:236:        CARGO_INCREMENTAL: process.env.CARGO_INCREMENTAL ?? '0' };
+src/quality-gate.mjs:251:    if (!process.env.CARGO_TARGET_DIR && existsSync(path.join(headTree, 'Cargo.toml'))) {
+src/quality-gate.mjs:270:              env: { ...process.env, A2M_CARGO_DIR: cargoDir } });
+src/capability-registry.mjs:256:  return process.env.AGENT2MIND_CAPABILITY_DIR || path.join(P.STATE_DIR, 'capability-snapshots');
+src/provider-adapters.mjs:143:export function codexProfile(provider, { model = '', home = process.env.HOME } = {}) {
+src/provider-adapters.mjs:196:export function gooseConfig(raw, provider, { model = '', home = process.env.HOME } = {}) {
+src/provider-adapters.mjs:271:export function piModels(raw, provider, { model = '', home = process.env.HOME } = {}) {
+src/provider-adapters.mjs:310:export function opencodeConfig(raw, provider, { model = '', home = process.env.HOME } = {}) {
+src/provider-adapters.mjs:378:export function clineConfig(raw, provider, { model = '', home = process.env.HOME } = {}) {
+src/provider-adapters.mjs:514:export function providerConfigChange(agentId, provider, { model = '', home = process.env.HOME, readFile = read } = {}) {
+src/provider-adapters.mjs:549:export function providerConfigChanges(agentId, provider, { model = '', home = process.env.HOME, readFile = read } = {}) {
+src/h2o-decision.mjs:10:  const endpoint = config.endpoint ?? process.env.H2O_DECISION_ENDPOINT ?? process.env.H2O_LIGHTNING_ENDPOINT ?? null;
+src/h2o-decision.mjs:11:  const modelPath = config.modelPath ?? process.env.H2O_MODEL_PATH ?? null;
+src/h2o-decision.mjs:15:  const hasApiKey = Boolean(config.key ?? process.env.H2O_API_KEY);
+src/h2o-decision.mjs:24:    provider: 'h2o-lightning', model: config.model ?? process.env.H2O_DECISION_MODEL ?? H2O_MODEL_ID,
+src/h2o-decision.mjs:31:    const key = config.key ?? process.env.H2O_API_KEY;
+src/h2o-decision.mjs:36:      body: JSON.stringify({ model: config.deployment ?? process.env.H2O_DECISION_MODEL ?? H2O_MODEL_ID,
+src/file-lock.mjs:8:  const waitMs = Number(process.env.A2M_STORE_LOCK_WAIT_MS?.trim() || defaultWaitMs);
+src/model-evidence.mjs:133:  return process.env.AGENT2MIND_EVIDENCE_CACHE || path.join(P.STATE_DIR, 'evidence-cache.json');
+src/model-evidence.mjs:240:  if (!client && !apiKey) return { ok: false, error: 'no_credentials', detail: 'no Artificial Analysis key for this account (AA_API_KEY, ~/.config/agent2mind/aa.key, ~/.hermes/.env)' };
+src/runs.mjs:20:export function runtimeContext(env = process.env, user = currentUser()) {
+src/tokeneconomizer.mjs:35:export function findTeClone(home = P.HOME, env = process.env) {
+src/tokeneconomizer.mjs:168:export function planTokeneconomizer({ home = P.HOME, env = process.env, bins } = {}) {
+src/tokeneconomizer.mjs:213:    encoding: 'utf8', timeout, input: '', env: { ...process.env, ...env }
+src/build-info.mjs:36:export function createBuildInfo({ root = P.ROOT, spawnImpl = spawnSync, now = () => Date.now(), env = process.env } = {}) {
+src/planner.mjs:120:    env: process.env,
+src/planner.mjs:167:  const models = [process.env.A2M_PLANNER_MODEL || 'openrouter/free', 'nvidia/nemotron-3-ultra-550b-a55b:free'];
+src/planner.mjs:216:  const freeModel = process.env.A2M_PLANNER_MODEL || 'openrouter/free';
+src/assessment.mjs:303:  return process.env.AGENT2MIND_ASSESSMENTS || path.join(P.STATE_DIR, 'assessments.jsonl');
+src/assessment.mjs:807:  return process.env.AGENT2MIND_CAPABILITIES || P.dataFile('capabilities.json');
+src/assessment.mjs:1217:    owner: overrides.owner || `${process.pid}@${process.env.USER || 'unknown'}`,
+src/live-state.mjs:691:  coordinationRefreshMs = Number(process.env.A2M_LIVE_COORDINATION_REFRESH_MS) || 30_000,
+src/hermes-runtime.mjs:14:  const user = process.env.USER || null;
+src/admin-actions.mjs:21:const GATEWAY_UNIT = /^[A-Za-z0-9_.@:-]+$/.test(process.env.A2M_SERVICE_HERMES_UNIT || '') ? process.env.A2M_SERVICE_HERMES_UNIT : 'hermes-gateway.service';
+src/admin-actions.mjs:36:  return process.env.AGENT2MIND_ADMIN_LOG || path.join(P.STATE_DIR, 'admin-actions.jsonl');
+src/admin-actions.mjs:106:      const env = { ...process.env, XDG_RUNTIME_DIR: `/run/user/${account.uid}`, DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${account.uid}/bus` };
+src/provider-apply.mjs:108:    const keyOptions = { stateDir: target.statePath, envKey: providerEnvKey(provider), env: options.env || process.env };
+src/orca-sync.mjs:36:    ...(process.env.PATH || '').split(path.delimiter).filter(Boolean),
+src/mcp-register.mjs:34:    env: { ...process.env, ...env }
+src/mcp-register.mjs:85:export function museSettingsPath({ home = process.env.HOME, xdgConfigHome = process.env.XDG_CONFIG_HOME } = {}) {
+src/mcp-register.mjs:149:export function planMcpRegistration({ home = process.env.HOME, whichFn = which, runFn = run, xdgConfigHome = process.env.XDG_CONFIG_HOME } = {}) {
+src/capacity.mjs:210:        env: process.env
+src/plan.mjs:1300:  return process.env.AGENT2MIND_PLANS || path.join(P.STATE_DIR, 'plans.jsonl');
+src/provider-vault.mjs:40:export function providerKeyInfo(id, { kind, envKey, stateDir = P.STATE_DIR, env = process.env } = {}) {
+src/provider-vault.mjs:55:export function readProviderKey(id, { envKey, stateDir = P.STATE_DIR, env = process.env } = {}) {
+src/provider-vault.mjs:182:export async function validateProviderRegistration(provider, { key = '', method = 'api-key', stateDir = P.STATE_DIR, env = process.env, fetchImpl = fetch, timeoutMs = 15000 } = {}) {
+src/role-validate.mjs:278:export function validateRoleConfig(roleId, cfg, providers = [], { stateDir, env = process.env, agents = [] } = {}) {
+src/role-validate.mjs:302:  stateDir, env = process.env, timeoutMs = 15000, discoverImpl = discoverProviderModels, keyImpl = readProviderKey, agents = []
+src/provider-registry.mjs:16:export const providersFile = () => process.env.AGENT2MIND_PROVIDERS || P.dataFile('providers.json');
+src/provider-registry.mjs:90:      ? path.resolve(raw.providersPath) : targetPath({ home }, raw.providersPath || '.config/agent2mind/providers.json'),
+src/provider-registry.mjs:91:    statePath: targetPath({ home }, raw.statePath || '.config/agent2mind'),
+src/provider-registry.mjs:196:// and never fall back to process.env.HOME for a named target.
+src/provider-registry.mjs:603:export function providerState(strategy, scan, { file = providersFile(), stateDir = P.STATE_DIR, env = process.env } = {}) {
