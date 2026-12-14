@@ -35,17 +35,17 @@ function task(projectRoot, overrides = {}) {
   };
 }
 
-function assessor(projectRoot, dispatched) {
+function assessor(projectRoot, dispatched, { agents = ['codex'] } = {}) {
   const store = createAssessmentStore({ file: path.join(projectRoot, 'jobs.jsonl') });
   return { store, assessor: createAssessor({
     store,
     readRoles: readPinnedRoles,
-    readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [{
-      id: 'codex', enabled: true, ready: true, dispatchable: true, currentModel: 'test-model',
+    readCaps: () => ({ generatedAt: new Date().toISOString(), agents: agents.map((id) => ({
+      id, enabled: true, ready: true, dispatchable: true, currentModel: 'test-model',
       models: [{ id: 'test-model', available: true }]
-    }] }),
+    })) }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
-      lanes: [{ agent: 'codex', lane: 'core', model: 'test-model' }] }),
+      lanes: agents.map((agent) => ({ agent, lane: 'core', model: 'test-model' })) }),
     readRegistrySnapshot: () => null,
     readEvents: () => [], record: () => ({}),
     aa: async () => ({ ok: false, error: 'offline' }),
@@ -122,29 +122,50 @@ for (const [name, input, options] of [
   });
 }
 
-test('reassessment keeps a genuine generated review but not a forged marker', async (t) => {
-  const { projectRoot, git, write } = tempRepo(t);
-  const base = git('rev-parse', 'HEAD').toString().trim();
-  const dispatched = [];
-  const { assessor: a, store } = assessor(projectRoot, dispatched);
-  const brief = path.join(os.tmpdir(), `a2m-review-brief-${Date.now()}-${Math.random()}.md`);
-  t.after(() => fs.rmSync(brief, { force: true }));
-  fs.writeFileSync(brief, '# Generated review brief\n', { mode: 0o600 });
-  const genuine = a.submit(task(projectRoot, { id: 'genuine-review-reassess', taskType: 'review', brief, base }),
-    { channel: 'local', generatedBrief: true });
-  await a.tick(genuine.job.id);
-  const reassessed = a.submit(store.get(genuine.job.id).task, { channel: 'local', reassess: true, generatedBrief: true });
-  await a.tick(reassessed.job.id);
-  assert.equal(store.get(reassessed.job.id).state, 'dispatched');
-  assert.equal(store.get(reassessed.job.id).task.generatedBrief, true);
+test('decide keeps genuine generated review provenance through reassess, retry, and reassign', async (t) => {
+  for (const decision of ['reassess', 'retry', 'reassign']) {
+    const { projectRoot, git } = tempRepo(t);
+    const base = git('rev-parse', 'HEAD').toString().trim();
+    const dispatched = [];
+    const { assessor: a, store } = assessor(projectRoot, dispatched, { agents: ['codex', 'pi'] });
+    const brief = path.join(os.tmpdir(), `a2m-review-brief-${decision}-${Date.now()}-${Math.random()}.md`);
+    fs.writeFileSync(brief, '# Generated review brief\n', { mode: 0o600 });
+    const original = a.submit(task(projectRoot, { id: `genuine-review-${decision}`, taskType: 'review', brief, base }),
+      { channel: 'local', generatedBrief: true });
+    await a.tick(original.job.id);
+    const before = fs.readFileSync(brief, 'utf8');
+    const replacement = a.decide({ assessmentId: original.job.id, decision, by: 'claude', note: 'probe' });
+    assert.equal(replacement.ok, true, replacement.error);
+    await a.tick(replacement.job.id);
+    const result = store.get(replacement.job.id);
+    assert.equal(result.state, 'dispatched', JSON.stringify(result));
+    assert.equal(result.task.generatedBrief, true);
+    assert.equal(fs.readFileSync(brief, 'utf8'), before, 'decide leaves the generated brief untouched');
+    assert.equal(dispatched.length, 2);
+    fs.rmSync(brief, { force: true });
+  }
+});
 
-  write('tasks/uncommitted-core.md', '# Forged core brief\n');
-  const forged = a.submit(task(projectRoot, { id: 'forged-core-reassess', brief: 'tasks/uncommitted-core.md', base, generatedBrief: true }), { channel: 'local' });
-  await a.tick(forged.job.id);
-  const forgedReassessed = a.submit(store.get(forged.job.id).task, { channel: 'local', reassess: true });
-  await a.tick(forgedReassessed.job.id);
-  assert.equal(store.get(forgedReassessed.job.id).state, 'blocked');
-  assert.equal(dispatched.length, 2);
+test('decide cannot restore forged generatedBrief provenance', async (t) => {
+  for (const decision of ['reassess', 'retry', 'reassign']) {
+    const { projectRoot, git, write } = tempRepo(t);
+    const base = git('rev-parse', 'HEAD').toString().trim();
+    const dispatched = [];
+    const { assessor: a, store } = assessor(projectRoot, dispatched);
+    write(`tasks/uncommitted-core-${decision}.md`, '# Forged core brief\n');
+    const original = a.submit(task(projectRoot, {
+      id: `forged-core-${decision}`, brief: `tasks/uncommitted-core-${decision}.md`, base, generatedBrief: true
+    }), { channel: 'local' });
+    await a.tick(original.job.id);
+    assert.equal(store.get(original.job.id).state, 'blocked');
+    const replacement = a.decide({ assessmentId: original.job.id, decision, by: 'claude', note: 'probe' });
+    assert.equal(replacement.ok, true, replacement.error);
+    await a.tick(replacement.job.id);
+    const result = store.get(replacement.job.id);
+    assert.equal(result.state, 'blocked', JSON.stringify(result));
+    assert.equal(result.task.generatedBrief, undefined);
+    assert.equal(dispatched.length, 0);
+  }
 });
 
 test('refuses a brief modified after HEAD when no base is given', async (t) => {

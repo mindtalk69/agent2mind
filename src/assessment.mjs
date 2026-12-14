@@ -2031,7 +2031,7 @@ export function createAssessor(overrides = {}) {
   const api = {
     dryAgents: () => [...dryAgents().values()],
     deps,
-    submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null, generatedBrief = false } = {}) {
+    submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null, generatedBrief = false, carry = null } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
       if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
 
@@ -2049,7 +2049,7 @@ export function createAssessor(overrides = {}) {
         if (paths.brief) task.brief = paths.brief;
       }
       const precheck = !task.reviewOf && !reassess ? relatedTests(task) : null;
-      const { job, duplicate, error } = store.submit(task, { now: deps.now(), reassess, sourceEventId, gateReplacement });
+      const { job, duplicate, error } = store.submit(task, { now: deps.now(), reassess, sourceEventId, gateReplacement, carry });
       if (error) return { ok: false, error };
       if (!duplicate && !input.fromCoordination) {
         emit(job, 'objective.submitted', {
@@ -2361,7 +2361,10 @@ export function createAssessor(overrides = {}) {
         }
         return decided({ ok: true, job: finalJob });
       }
-      if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));
+      if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, {
+        reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy',
+        generatedBrief: job.task.generatedBrief === true
+      }));
       if (decision === 'retry' || decision === 'reassign') {
         if (job.state === 'cancelled') return { ok: false, error: 'assessment_cancelled', job };
         if (advisoryReview(job)) return { ok: false, error: 'advisory reviews are never replaced' };
@@ -2424,7 +2427,9 @@ export function createAssessor(overrides = {}) {
           if (!authorized.ok) return authorized;
         }
         save(job, { state: 'superseded', lease: null });
-        return decided(api.submit({ ...job.task, continueFrom, recovery, correlationId: job.correlationId }, { channel: job.task.channel || 'legacy' }));
+        return decided(api.submit({ ...job.task, continueFrom, recovery, correlationId: job.correlationId }, {
+          channel: job.task.channel || 'legacy', generatedBrief: job.task.generatedBrief === true
+        }));
       }
       return { ok: false, error: `unsupported decision: ${decision}` };
     },
@@ -2904,7 +2909,10 @@ export function createAssessor(overrides = {}) {
             namedAgent: override.namedAgent ?? job.steps.local?.proposed?.agent ?? null,
             namedModel: override.namedModel ?? job.steps.local?.proposed?.model ?? null
           } : null;
-          const r = store.submit(job.task, { now, reassess: reason, ...(carry ? { carry } : {}) });
+          const r = api.submit({ ...job.task, correlationId: job.correlationId }, {
+            reassess: reason, channel: job.task.channel || 'legacy', generatedBrief: job.task.generatedBrief === true,
+            ...(carry ? { carry } : {})
+          });
           if (!r.duplicate) triggered.push({ id: r.job.id, reason });
         }
       }

@@ -8,12 +8,13 @@
 ## Change
 The committed-brief exemption is private provenance, not caller package data. `normalizeTaskPackage()` drops `generatedBrief` for every input channel. Only `submitGateReview()` can pass the separate internal `generatedBrief` option to `api.submit()` after it has written the review brief in Hermes' private store directory with mode `600`; that option is persisted on the stored job so genuine review recovery can use it.
 
-The public CLI, direct API callers, MCP, and coordination all submit task JSON through normalisation, so a `generatedBrief` field in caller data never reaches the stored task. Reassessment, retry, reassign, auto-recovery, and restart take provenance from the stored job task: genuine gate reviews retain it, while forged public packages never gain it.
+The public CLI, direct API callers, MCP, and coordination all submit task JSON through normalisation, so a `generatedBrief` field in caller data never reaches the stored task. `decide` reassess, retry, and reassign now read provenance only from `job.task.generatedBrief` on the stored job and pass it back through the private `api.submit` option. The scheduled reassessment route uses the same private option. Genuine gate reviews retain the exemption; forged public packages never gain it.
 
 ## Routes traced
 - **Private writer:** `submitGateReview()` → internal `api.submit(..., { generatedBrief: true })` → stored review job.
 - **Public package routes:** CLI/local, package-declared or omitted channels, coordination, and MCP → `normalizeTaskPackage()` → no provenance marker.
-- **Recovery routes:** explicit reassessment and retry/reassign use the stored task; scheduled reassessment calls `store.submit(job.task, ...)`; replacement reviews return through `submitGateReview()`.
+- **Recovery routes traced:** `decide` reassess, retry, and reassign pass the private marker only when the stored job has it; scheduled reassessment does the same through `api.submit`; automatic recovery reaches `decide`; gate replacement creates a fresh private brief through `submitGateReview()`; plan intake submits normal package data and cannot grant provenance.
+- **Not independently exercised here:** scheduled auto-recovery, gate replacement, and plan-intake were traced in `src/assessment.mjs` but are covered by their existing route tests rather than the focused brief-guard test.
 
 ## Verification
 Run:
