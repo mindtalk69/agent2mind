@@ -43,7 +43,7 @@ import * as PD from './provider-discovery.mjs';
 import { providerEnvKey } from './provider-kinds.mjs';
 import * as RC from './role-config.mjs';
 import * as RA from './role-apply.mjs';
-import { createRoleTestStore, gateRoleApply } from './role-apply.mjs';
+import { createRoleTestStore, gateRoleApply, roleApplyResponse } from './role-gate.mjs';
 import * as RV from './role-validate.mjs';
 import { roleCapabilities } from './role-capabilities.mjs';
 import { DEFAULT_PROFILE, orchestratorProfiles } from './orchestrator-owner.mjs';
@@ -1073,7 +1073,7 @@ const server = http.createServer(async (req, res) => {
       // The cached scan answers provider "native" (a ready agent on its own CLI login).
       const result = await RV.testRoleConnection(b.roleId, b.config, providers, { agents: (await state()).scan.agents || [] });
       const stamped = { ...result, at: new Date().toISOString() };
-      roleTests.remember(b.roleId, stamped);
+      if (RC.ROLES.includes(b.roleId)) roleTests.remember(b.roleId, stamped);
       return json(res, 200, stamped);
     }
     if (url.pathname === '/api/roles/apply' && req.method === 'POST') {
@@ -1098,23 +1098,7 @@ const server = http.createServer(async (req, res) => {
       if (!result || result.ok !== true) return json(res, 500, { ok: false, error: (result && result.error) || 'apply failed', roleId: v.roleId });
       // writeClaudeModel reports its own `before`; everything else uses the
       // previously applied (file) or recorded (roles store) model.
-      const response = { ok: true, roleId: v.roleId, provider: v.provider, model: v.model,
-        before: result.before ?? before, checks: v.checks };
-      if (gate.override) {
-        response.override = gate.override;
-        try {
-          const file = path.join(STATE_DIR, 'role-apply-overrides.jsonl');
-          fs.mkdirSync(STATE_DIR, { recursive: true });
-          const line = JSON.stringify({ at: gate.override.at, roleId: v.roleId, provider: v.provider,
-            model: v.model, before: response.before, by: gate.override.by, reason: gate.override.reason,
-            jev: { decision: gate.jev.decision, ref: gate.jev.ref, p: gate.jev.p } }) + '\n';
-          const fd = fs.openSync(file, 'a', 0o600);
-          try { fs.fchmodSync(fd, 0o600); fs.writeFileSync(fd, line); } finally { fs.closeSync(fd); }
-        } catch {
-          response.warnings = ['override not recorded'];
-        }
-      }
-      return json(res, 200, response);
+      return json(res, 200, roleApplyResponse(gate, result.before ?? before, STATE_DIR));
     }
     if (url.pathname === '/api/roles/backups' && req.method === 'GET') {
       return json(res, 200, { ok: true, backups: RC.listRoleBackups() });

@@ -1,8 +1,10 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { once } from 'node:events';
 
 import { startServer } from './helpers/server.mjs';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-roles-routes-'));
@@ -48,18 +50,34 @@ fs.writeFileSync(path.join(dir, 'agents.json'), JSON.stringify({ agents: [
 ] }));
 // listed: object model rows (one with a deployment); free: empty array; legacy: no models key.
 const listedModels = [{ id: 'listed-model-a', deployment: 'dep-a' }, { id: 'listed-model-b' }];
-fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [
-  { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', endpoint: 'https://anthropic.invalid/v1', models: [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5' }], auth: { mode: 'api-key' } },
-  { id: 'listed', label: 'Listed', kind: 'custom-openai', endpoint: 'https://listed.invalid/v1', models: listedModels, auth: { mode: 'api-key' } },
-  { id: 'free', label: 'Free', kind: 'custom-openai', endpoint: 'https://free.invalid/v1', models: [], auth: { mode: 'api-key' } },
-  { id: 'legacy', label: 'Legacy', kind: 'custom-openai', endpoint: 'https://legacy.invalid/v1', auth: { mode: 'api-key' } }
-] }));
+const providerServer = http.createServer((req, res) => {
+  const models = {
+    '/listed/v1/models': ['dep-a'],
+    '/free/v1/models': ['anything-1', 'anything-2']
+  }[req.url];
+  if (!models) { res.writeHead(404).end(); return; }
+  res.setHeader('content-type', 'application/json');
+  res.end(JSON.stringify({ data: models.map((id) => ({ id })) }));
+});
 
 let base;
 const headers = { authorization: 'Bearer rr-test-token', 'content-type': 'application/json' };
 
 let server = null;
 before(async () => {
+  providerServer.listen(0, '127.0.0.1');
+  await once(providerServer, 'listening');
+  const providerBase = `http://127.0.0.1:${providerServer.address().port}`;
+  fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [
+    { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', endpoint: 'https://anthropic.invalid/v1', models: [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5' }], auth: { mode: 'api-key' } },
+    { id: 'listed', label: 'Listed', kind: 'custom-openai', endpoint: `${providerBase}/listed/v1`, models: listedModels, auth: { mode: 'api-key' } },
+    { id: 'free', label: 'Free', kind: 'custom-openai', endpoint: `${providerBase}/free/v1`, models: [], auth: { mode: 'api-key' } },
+    { id: 'legacy', label: 'Legacy', kind: 'custom-openai', endpoint: 'https://legacy.invalid/v1', auth: { mode: 'api-key' } }
+  ] }));
+  fs.mkdirSync(path.join(dir, 'providers'));
+  for (const provider of ['listed', 'free']) {
+    fs.writeFileSync(path.join(dir, 'providers', `${provider}.key`), 'local-fixture-key', { mode: 0o600 });
+  }
   server = await startServer({
     env: { A2M_TOKEN: 'rr-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
       AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: home,
@@ -74,11 +92,30 @@ after(async () => {
   if (server) {
     await server.stop();
   }
+  if (providerServer.listening) await new Promise((resolve) => providerServer.close(resolve));
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
 const post = (route, payload) => fetch(base + route, { method: 'POST', headers, body: JSON.stringify(payload) });
 const get = (route) => fetch(base + route, { headers });
+const checks = { assignment: true, minClass: true, liveTest: true, jev: true };
+const override = { reason: 'offline route fixture' };
+
+async function testAndApply(roleId, provider, model) {
+  const tested = await post('/api/roles/test', { roleId, config: { provider, model } });
+  assert.equal(tested.status, 200);
+  const result = await tested.json();
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.modelFound, true);
+  return post('/api/roles/apply', { roleId, provider, model, override });
+}
+
+async function assertApplied(response, expected) {
+  assert.equal(response.status, 200);
+  const { override: used, ...applied } = await response.json();
+  assert.deepEqual(applied, { ok: true, ...expected, checks });
+  assert.deepEqual(used, { ...override, by: 'operator', at: new Date(used.at).toISOString() });
+}
 
 test('roles routes keep the existing 401 without a token', async () => {
   assert.equal((await fetch(base + '/api/roles')).status, 401);
@@ -117,11 +154,17 @@ test('apply rejects unknown roles, unregistered providers and bad models with 40
   assert.equal(fs.existsSync(rolesFile), false);
 });
 
-test('apply accepts a listed model and reads back the previous value', async () => {
-  const res = await post('/api/roles/apply', { roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5' });
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5', before: 'old-model' });
-  assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8')).model, 'claude-opus-5-5');
+test('apply without a prior test blocks even when the request supplies evidence and an override', async () => {
+  const role = { roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5' };
+  const evidence = { ...role, ok: true, modelFound: true, at: new Date().toISOString() };
+  const res = await post('/api/roles/apply', { ...role, test: evidence, liveTest: evidence, override });
+  assert.equal(res.status, 400);
+  const out = await res.json();
+  assert.equal(out.blocked, true);
+  assert.equal(out.checks.liveTest, false);
+  assert.match(out.error, /current matching successful live test/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8')).model, 'old-model');
+  assert.equal(fs.existsSync(path.join(dir, 'role-apply-overrides.jsonl')), false);
 });
 
 test('T20: apply blocks a non-Anthropic orchestrator, bad effort and bad fallbacks; writes nothing', async () => {
@@ -163,24 +206,20 @@ test('T20: apply checks the saved effort/fallback when the request omits them', 
   const res = await post('/api/roles/apply', { roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5' });
   assert.equal(res.status, 400);
   assert.match((await res.json()).error, /effort "turbo" is not supported/);
-  const ok = await post('/api/roles/apply', { roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5', reasoningEffort: 'high', fallback: ['claude-sonnet-5-5'] });
-  assert.equal(ok.status, 200);
   await post('/api/roles/save', { roles: {} });
 });
 
 test('apply accepts a deployment the registry row holds for hermes', async () => {
-  const res = await post('/api/roles/apply', { roleId: 'hermes', provider: 'listed', model: 'dep-a' });
-  assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, roleId: 'hermes', provider: 'listed', model: 'dep-a', before: 'deepseek-chat' });
+  const res = await testAndApply('hermes', 'listed', 'dep-a');
+  await assertApplied(res, { roleId: 'hermes', provider: 'listed', model: 'dep-a', before: 'deepseek-chat' });
   assert.match(fs.readFileSync(path.join(home, '.hermes', 'config.yaml'), 'utf8'), /default: "dep-a"/);
 });
 
 test('apply records runtime roles in the roles store with consistent readback', async () => {
-  const first = await (await post('/api/roles/apply', { roleId: 'reviewer', provider: 'free', model: 'anything-1' })).json();
-  assert.deepEqual(first, { ok: true, roleId: 'reviewer', provider: 'free', model: 'anything-1', before: null });
-  const second = await post('/api/roles/apply', { roleId: 'reviewer', provider: 'free', model: 'anything-2' });
-  assert.equal(second.status, 200);
-  assert.deepEqual(await second.json(), { ok: true, roleId: 'reviewer', provider: 'free', model: 'anything-2', before: 'anything-1' });
+  const first = await testAndApply('reviewer', 'free', 'anything-1');
+  await assertApplied(first, { roleId: 'reviewer', provider: 'free', model: 'anything-1', before: null });
+  const second = await testAndApply('reviewer', 'free', 'anything-2');
+  await assertApplied(second, { roleId: 'reviewer', provider: 'free', model: 'anything-2', before: 'anything-1' });
   const stored = JSON.parse(fs.readFileSync(rolesFile, 'utf8'));
   assert.equal(stored.roles.reviewer.provider, 'free');
   assert.equal(stored.roles.reviewer.model, 'anything-2');
@@ -215,18 +254,25 @@ test('reviewer native: test and apply use the cached scan; other roles reject na
   assert.equal(passed.agent, 'codebuddy', 'the ready scanned agent answers without any probe');
   assert.equal(passed.modelFound, true);
   assert.equal(passed.latencyMs, null);
+  assert.equal(passed.at, new Date(passed.at).toISOString());
+
+  const request = { roleId: 'reviewer', provider: 'native', model: 'hy3' };
+  const refused = await post('/api/roles/apply', request);
+  assert.equal(refused.status, 400);
+  const blocked = await refused.json();
+  assert.equal(blocked.checks.liveTest, true);
+  assert.equal(blocked.checks.jev, false);
+
+  const applied = await post('/api/roles/apply', { ...request, override: { ...override, by: 'client' } });
+  await assertApplied(applied, { ...request, before: null });
+  const stored = JSON.parse(fs.readFileSync(rolesFile, 'utf8'));
+  assert.equal(stored.roles.reviewer.provider, 'native');
+  assert.equal(stored.roles.reviewer.model, 'hy3');
 
   const ghost = await (await post('/api/roles/test', { roleId: 'reviewer', config: { provider: 'native', model: 'no-such-model-7' } })).json();
   assert.equal(ghost.ok, false);
   assert.equal(ghost.error, 'invalid config');
   assert.match(ghost.errors.join('\n'), /no ready agent runs "no-such-model-7" on its own login/);
-
-  const applied = await post('/api/roles/apply', { roleId: 'reviewer', provider: 'native', model: 'hy3' });
-  assert.equal(applied.status, 200);
-  assert.equal((await applied.json()).ok, true);
-  const stored = JSON.parse(fs.readFileSync(rolesFile, 'utf8'));
-  assert.equal(stored.roles.reviewer.provider, 'native');
-  assert.equal(stored.roles.reviewer.model, 'hy3');
 
   for (const roleId of ['orchestrator', 'hermes', 'jev-decision', 'ms-decision']) {
     const res = await post('/api/roles/apply', { roleId, provider: 'native', model: 'hy3' });
