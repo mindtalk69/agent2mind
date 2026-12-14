@@ -446,7 +446,10 @@
     const { st, label } = statusHTML(id);
     el.className = `role-status ${st}`;
     el.innerHTML = `<i aria-hidden="true"></i><span>${esc(label)}</span>`;
-    if (typeof el.setAttribute === 'function') el.setAttribute('role', 'status');
+    if (typeof el.setAttribute === 'function') {
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
+    }
   }
 
   function paintAllStatuses() {
@@ -463,7 +466,25 @@
     el.innerHTML = html;
   }
 
+  const APPLY_CAVEAT_TEXT = 'Apply runs four checks: runtime fit, minimum class, a live Test in the last 10 minutes, and JEV confirmation. JEV unavailable or escalating can be overridden with a reason, which is recorded. Other role changes (Save, Restore, strategy assignment, project owners) are not checked yet.';
+  let caveatMounted = false;
+
+  function ensureApplyCaveat() {
+    if (caveatMounted || byId('roles-apply-caveat')) return;
+    const gate = byId('roles-gate');
+    if (!gate) return;
+    const card = document.createElement('div');
+    card.id = 'roles-apply-caveat';
+    card.className = 'roles-caveat';
+    if (typeof card.setAttribute === 'function') card.setAttribute('role', 'note');
+    card.textContent = APPLY_CAVEAT_TEXT;
+    if (typeof gate.after === 'function') gate.after(card);
+    else if (gate.parentNode) gate.parentNode.insertBefore(card, gate.nextSibling);
+    caveatMounted = true;
+  }
+
   function renderGate() {
+    ensureApplyCaveat();
     // Contextual alert only: nothing rendered when roles are configured and
     // no error is active (no permanent empty amber bar). Reviewer `invalid`
     // entries are advisory: stored profiles the backend ignores.
@@ -579,8 +600,9 @@
         <button type="button" class="btn ghost" data-act="test">Test</button>
         <button type="button" class="btn" data-act="apply">Apply</button>
         <span class="spacer"></span>
-        <span class="role-status st-untested" data-status role="status"></span>
-      </div>`;
+        <span class="role-status st-untested" data-status role="status" aria-live="polite"></span>
+      </div>
+      <div class="role-override" data-apply-override hidden></div>`;
   }
 
   function roleHead(id) {
@@ -1538,6 +1560,7 @@
 
   async function testRole(id) {
     const focusId = focusedTableRole();
+    setApplyOverrideForm(id, false);
     testState[id] = { state: 'testing' };
     paintStatus(id);
     if (view === 'table') renderTable();
@@ -1566,6 +1589,7 @@
     try {
       for (const id of ORDER) {
         // Read each config fresh so edits made mid-run still test correctly.
+        setApplyOverrideForm(id, false);
         testState[id] = { state: 'testing' };
         paintStatus(id);
       }
@@ -1594,36 +1618,135 @@
     }
   }
 
-  async function applyRole(id) {
+  const APPLY_CHECKS = [
+    { key: 'assignment', label: 'assignment (runtime fit, provider and model valid)' },
+    { key: 'minClass', label: 'minimum class (orchestrator needs a top-tier Claude model)' },
+    { key: 'liveTest', label: 'live test (a successful Test of this exact role, provider and model in the last 10 minutes)' },
+    { key: 'jev', label: 'JEV confirmation' },
+  ];
+
+  function onlyJevFailed(checks) {
+    return Boolean(checks && checks.assignment && checks.minClass && checks.liveTest && !checks.jev);
+  }
+
+  function renderApplyChecksHTML(checks, errorText) {
+    const head = `<div class="apply-blocked-head"><i aria-hidden="true"></i><span>${esc(errorText || 'Apply blocked')}</span></div>`;
+    const items = APPLY_CHECKS.map((c) => {
+      const ok = Boolean(checks[c.key]);
+      const mark = ok ? '\u2713' : '\u2717';
+      const stateWord = ok ? 'passed' : 'failed';
+      return `<li class="apply-check ${ok ? 'is-pass' : 'is-fail'}">` +
+        `<span class="apply-check-mark" aria-hidden="true">${mark}</span>` +
+        `<span class="sr-only">${esc(stateWord)}: </span>` +
+        `<span>${esc(c.label)}</span>` +
+        `</li>`;
+    }).join('');
+    return `${head}<ul class="apply-checks">${items}</ul>`;
+  }
+
+  function setApplyOverrideForm(id, show) {
+    const card = document.querySelector(`[data-role="${id}"]`);
+    if (!card || typeof card.querySelector !== 'function') return;
+    const box = card.querySelector('[data-apply-override]');
+    if (!box) return;
+    if (!show) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    const inputId = `apply-override-reason-${id}`;
+    box.hidden = false;
+    box.innerHTML = `<form class="role-override-form" data-apply-override-form="${esc(id)}">` +
+      `<label for="${esc(inputId)}">Reason for applying without JEV confirmation</label>` +
+      `<div class="role-override-row">` +
+      `<input id="${esc(inputId)}" type="text" data-apply-override-reason required maxlength="500" autocomplete="off" />` +
+      `<button type="submit" class="btn" data-apply-override-submit>Apply with override</button>` +
+      `</div></form>`;
+  }
+
+  async function applyRole(id, override) {
+    const card = document.querySelector(`[data-role="${id}"]`);
+    const applyBtn = card && typeof card.querySelector === 'function' ? card.querySelector('[data-act="apply"]') : null;
+    const overrideBtn = card && typeof card.querySelector === 'function' ? card.querySelector('[data-apply-override-submit]') : null;
+    if (applyBtn) applyBtn.disabled = true;
+    if (overrideBtn) overrideBtn.disabled = true;
     testState[id] = { state: 'testing' };
     paintStatus(id);
     if (view === 'table') renderTable();
-    const statusText = async (st, label) => {
+    const setStatus = (st, html) => {
       const el = document.querySelector(`[data-role="${id}"] [data-status]`);
-      if (el) { el.className = `role-status ${st}`; el.innerHTML = `<i aria-hidden="true"></i><span>${esc(label)}</span>`; }
+      if (el) {
+        el.className = `role-status ${st}`;
+        if (typeof el.setAttribute === 'function') {
+          el.setAttribute('role', 'status');
+          el.setAttribute('aria-live', 'polite');
+        }
+        el.innerHTML = html;
+      }
     };
-    await statusText('st-testing', 'Applying\u2026');
+    setStatus('st-testing', `<i aria-hidden="true"></i><span>Applying\u2026</span>`);
     try {
       const c = cfg(id);
-      const r = await api('/api/roles/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, provider: c.provider, model: c.model }) });
-      if (r.ok) {
+      const payload = { roleId: id, provider: c.provider, model: c.model };
+      if (override && override.reason) payload.override = { reason: override.reason };
+      const resp = await fetch('/api/roles/apply', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      let r = null;
+      try { r = resp.json ? await resp.json() : null; } catch { r = null; }
+      if (resp.ok && r && r.ok) {
         testState[id] = undefined;
         if (view === 'table') renderTable();
-        await statusText('st-ok', `Applied${r.before != null ? ` (was ${r.before})` : ''}`);
-      } else {
+        setApplyOverrideForm(id, false);
+        const usedReason = (r.override && typeof r.override.reason === 'string' && r.override.reason)
+          || (!r.checks && override && override.reason)
+          || '';
+        const beforePart = r.before != null ? ` (was ${r.before})` : '';
+        const baseMsg = usedReason
+          ? `Applied under override: ${usedReason}${beforePart}`
+          : `Applied${beforePart}`;
+        const warnList = Array.isArray(r.warnings) ? r.warnings.filter(Boolean) : [];
+        const warnHTML = warnList.length
+          ? `<span class="apply-warning" role="note">${esc(warnList.join('; '))}</span>`
+          : '';
+        setStatus('st-ok', `<i aria-hidden="true"></i><span>${esc(baseMsg)}</span>${warnHTML}`);
+      } else if (r && r.blocked && r.checks) {
         // Record the failure so the table view clears its testing spinner.
-        const text = (r.error || 'apply failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : '');
+        const errList = Array.isArray(r.errors) ? r.errors.filter(Boolean) : [];
+        const summary = r.error || (errList.length ? errList.join('; ') : 'apply blocked');
+        const text = errList.length && r.error && r.error !== errList.join('; ')
+          ? `${r.error} \u00b7 ${errList.join('; ')}`
+          : summary;
         testState[id] = { state: 'bad', text };
         paintStatus(id);
         if (view === 'table') renderTable();
-        await statusText('st-bad', text);
+        setStatus('st-bad has-checks', renderApplyChecksHTML(r.checks, summary));
+        setApplyOverrideForm(id, onlyJevFailed(r.checks));
+      } else {
+        const fallbackErr = (r && (r.error || r.message)) || (!resp.ok ? `request failed${resp.status ? ` (${resp.status})` : ''}` : 'apply failed');
+        const errList = r && Array.isArray(r.errors) && r.errors.length ? r.errors : null;
+        const text = fallbackErr + (errList ? ' \u00b7 ' + errList.join('; ') : '');
+        testState[id] = { state: 'bad', text };
+        paintStatus(id);
+        if (view === 'table') renderTable();
+        setApplyOverrideForm(id, false);
+        setStatus('st-bad', `<i aria-hidden="true"></i><span>${esc(text)}</span>`);
       }
     } catch (e) {
       const text = (e && e.message) || String(e);
       testState[id] = { state: 'bad', text };
       paintStatus(id);
       if (view === 'table') renderTable();
-      await statusText('st-bad', text);
+      setApplyOverrideForm(id, false);
+      setStatus('st-bad', `<i aria-hidden="true"></i><span>${esc(text)}</span>`);
+    } finally {
+      if (applyBtn) applyBtn.disabled = false;
+      const liveCard = document.querySelector(`[data-role="${id}"]`);
+      const liveOverrideBtn = liveCard && typeof liveCard.querySelector === 'function'
+        ? liveCard.querySelector('[data-apply-override-submit]') : null;
+      if (liveOverrideBtn) liveOverrideBtn.disabled = false;
     }
   }
 
@@ -1746,7 +1869,7 @@
       return;
     }
     const btn = t.closest('[data-act]');
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
     const scope = btn.closest('[data-for]') || btn.closest('[data-role]');
     const id = (btn.dataset && btn.dataset.for) || (scope && scope.dataset && (scope.dataset.for || scope.dataset.role));
     if (!id) return;
@@ -1790,7 +1913,10 @@
       const logo = card.querySelector('[data-logo]');
       if (logo) logo.innerHTML = catalogIcon(prov.value);
       const roleId = card.dataset && card.dataset.role;
-      if (roleId) userEdited[roleId] = true;
+      if (roleId) {
+        userEdited[roleId] = true;
+        setApplyOverrideForm(roleId, false);
+      }
       markDirty();
       if (roleId) fetchCapabilities(roleId, prov.value, related);
       return;
@@ -1799,7 +1925,10 @@
     if (modelEl) {
       const card = modelEl.closest('[data-role]');
       const roleId = card && card.dataset && card.dataset.role;
-      if (roleId) userEdited[roleId] = true;
+      if (roleId) {
+        userEdited[roleId] = true;
+        setApplyOverrideForm(roleId, false);
+      }
       markDirty();
       if (roleId) {
         const provVal = card.querySelector('[data-f="provider"]')?.value ?? '';
@@ -1890,6 +2019,17 @@
   document.addEventListener('submit', (e) => {
     const t = e.target;
     if (!t || typeof t.closest !== 'function') return;
+    const overrideForm = t.closest('[data-apply-override-form]');
+    if (overrideForm) {
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      const roleId = (overrideForm.dataset && overrideForm.dataset.applyOverrideForm) ||
+        (overrideForm.getAttribute && overrideForm.getAttribute('data-apply-override-form')) || '';
+      const input = overrideForm.querySelector ? overrideForm.querySelector('[data-apply-override-reason]') : null;
+      const reason = String((input && input.value) ?? '').trim();
+      if (!roleId || !reason) return;
+      applyRole(roleId, { reason });
+      return;
+    }
     for (const section of profileSections) {
       const form = t.closest(`#${section.ids.form}`);
       if (!form) continue;

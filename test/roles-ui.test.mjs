@@ -35,7 +35,9 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
   const statuses = new Map();
   const cards = new Map();
   const hosts = new Map();
+  const buttons = new Map();
   const focusCalls = [];
+  const consoleCalls = [];
 
   const panels = () => els['roles-panels'].innerHTML;
 
@@ -126,10 +128,21 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
       const absOpen = start + m.index;
       const span = findBalancedDiv(html, absOpen);
       assert.ok(span, `balanced ${attrName} container`);
-      return { html, openEnd: absOpen + m[0].length, closeStart: span.end - '</div>'.length };
+      return { html, openStart: absOpen, openTag: m[0], openEnd: absOpen + m[0].length, closeStart: span.end - '</div>'.length };
     };
     return {
       roleId,
+      get hidden() {
+        const f = find();
+        return f ? /\bhidden\b/.test(f.openTag) : true;
+      },
+      set hidden(v) {
+        const f = find();
+        assert.ok(f, `${attrName} container present for ${roleId}`);
+        const cleaned = f.openTag.replace(/\s+hidden(?=[ >])/, '');
+        const nextTag = v ? cleaned.replace(/>$/, ' hidden>') : cleaned;
+        els['roles-panels'].innerHTML = f.html.slice(0, f.openStart) + nextTag + f.html.slice(f.openEnd);
+      },
       get innerHTML() {
         const f = find();
         return f ? f.html.slice(f.openEnd, f.closeStart) : '';
@@ -215,8 +228,26 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
             const { chunk } = cardChunk(roleId);
             return /data-fallback-fixed/.test(chunk) ? {} : null;
           }
+          if (/\[data-apply-override\]/.test(flat)) {
+            const { chunk } = cardChunk(roleId);
+            return /data-apply-override/.test(chunk) ? containerEl(roleId, 'data-apply-override') : null;
+          }
+          if (/\[data-act=apply\]/.test(flat)) {
+            if (!buttons.has(`${roleId}:apply`)) buttons.set(`${roleId}:apply`, { disabled: false });
+            return buttons.get(`${roleId}:apply`);
+          }
+          if (/\[data-apply-override-submit\]/.test(flat)) {
+            const { chunk } = cardChunk(roleId);
+            if (!/data-apply-override-submit/.test(chunk)) return null;
+            if (!buttons.has(`${roleId}:overrideSubmit`)) buttons.set(`${roleId}:overrideSubmit`, { disabled: false });
+            return buttons.get(`${roleId}:overrideSubmit`);
+          }
           if (/\[data-status\]/.test(flat)) {
-            if (!statuses.has(roleId)) statuses.set(roleId, { textContent: '', className: '', innerHTML: '' });
+            if (!statuses.has(roleId)) {
+              const st = { textContent: '', className: '', innerHTML: '', attrs: {},
+                setAttribute(k, v) { st.attrs[k] = v; } };
+              statuses.set(roleId, st);
+            }
             return statuses.get(roleId);
           }
           if (/\[data-dirty\]/.test(flat)) return decision ? null : dot;
@@ -285,6 +316,11 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
     return e;
   };
   mk('roles-gate'); mk('roles-overview'); mk('roles-panels'); mk('roles-providers');
+  const gateSiblings = [];
+  els['roles-gate'].after = (node) => {
+    if (node && node.id) els[node.id] = node;
+    gateSiblings.push(node);
+  };
   mk('roles-table-wrap'); mk('roles-test-all'); mk('roles-discard');
   mk('roles-view-cards'); mk('roles-view-table'); mk('roles-unsaved');
   mk('roles-save', 'Save configuration'); mk('roles-restore', 'Restore previous'); mk('tab-settings');
@@ -304,7 +340,11 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
       if (s.startsWith('#') && !s.includes(' ')) return els[s.slice(1)] || null;
       const two = s.match(/\[data-role="([^"]+)"\] \[data-status\]/);
       if (two) {
-        if (!statuses.has(two[1])) statuses.set(two[1], { textContent: '', className: '', innerHTML: '' });
+        if (!statuses.has(two[1])) {
+          const st = { textContent: '', className: '', innerHTML: '', attrs: {},
+            setAttribute(k, v) { st.attrs[k] = v; } };
+          statuses.set(two[1], st);
+        }
         return statuses.get(two[1]);
       }
       const one = s.match(/\[data-role="([^"]+)"\]/);
@@ -331,11 +371,17 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
     if (url === '/api/roles/restore') return ok({ ok: true });
     throw new Error('unexpected fetch ' + url);
   };
-  const sandbox = { document, fetch, setTimeout: () => 0, clearTimeout: () => {}, console };
+  const fakeConsole = {
+    log: (...a) => consoleCalls.push(['log', ...a]),
+    info: (...a) => consoleCalls.push(['info', ...a]),
+    warn: (...a) => consoleCalls.push(['warn', ...a]),
+    error: (...a) => consoleCalls.push(['error', ...a]),
+  };
+  const sandbox = { document, fetch, setTimeout: () => 0, clearTimeout: () => {}, console: fakeConsole };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(SRC, sandbox, { filename: 'roles.js' });
-  return { els, calls, docListeners, document, panels, cardChunk, cardEl, fieldEl, readField, readFallbackRows, hosts, focusCalls, setInputValue, setSelected, setSelectedModel, setFallbackSelect, statusOf: (id) => statuses.get(id), fire: async (ev, arg = {}) => { for (const h of (docListeners[ev] || [])) await h(arg); } };
+  return { els, calls, docListeners, document, panels, cardChunk, cardEl, fieldEl, readField, readFallbackRows, hosts, focusCalls, gateSiblings, consoleCalls, buttonState: (id, kind) => buttons.get(`${id}:${kind}`), setInputValue, setSelected, setSelectedModel, setFallbackSelect, statusOf: (id) => statuses.get(id), fire: async (ev, arg = {}) => { for (const h of (docListeners[ev] || [])) await h(arg); } };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 25));
@@ -1235,4 +1281,274 @@ test('native reviewer result renders "native · <agent> ready" (testRole and tes
   await t.els['roles-test-all'].clicks[0]();
   await flush();
   assert.ok(t.statusOf('reviewer').innerHTML.includes('native \u00b7 codebuddy ready'), 'test all keeps the native label');
+});
+
+test('blocked apply with all four checks failing shows four failed lines and no override form (T20c)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') {
+      return ok({
+        ok: false,
+        blocked: true,
+        error: 'apply blocked',
+        errors: ['bad assignment', 'below class', 'no live test', 'jev required'],
+        checks: { assignment: false, minClass: false, liveTest: false, jev: false },
+      }, 400);
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  t.els['roles-view-table'].clicks[0]();
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+
+  const st = t.statusOf('orchestrator');
+  assert.ok(st.className.includes('st-bad'), 'status uses st-bad');
+  assert.equal(st.attrs['aria-live'], 'polite', 'status area is aria-live=polite');
+  assert.equal((st.innerHTML.match(/apply-check is-fail/g) || []).length, 4, 'four failed lines rendered');
+  assert.equal((st.innerHTML.match(/apply-check is-pass/g) || []).length, 0, 'no passed lines rendered');
+  assert.ok(st.innerHTML.includes('runtime fit, provider and model valid'));
+  assert.ok(st.innerHTML.includes('orchestrator needs a top-tier Claude model'));
+  assert.ok(st.innerHTML.includes('a successful Test of this exact role, provider and model in the last 10 minutes'));
+  assert.ok(st.innerHTML.includes('JEV confirmation'));
+  const chunk = t.cardChunk('orchestrator').chunk;
+  assert.doesNotMatch(chunk, /data-apply-override-form/, 'no override form when all checks fail');
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.doesNotMatch(table, /is-testing/, 'table view clears spinner after blocked apply');
+});
+
+test('blocked apply with only jev failed shows override form, skips empty submit, and applies under override (T20c)', async () => {
+  let applyCount = 0;
+  let releaseSecond = null;
+  const secondGate = new Promise((resolve) => { releaseSecond = resolve; });
+  const t = await boot(PAYLOAD, { fetch: async (url, opts = {}) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') {
+      applyCount += 1;
+      const body = JSON.parse(opts.body || '{}');
+      if (applyCount === 1) {
+        return ok({
+          ok: false,
+          blocked: true,
+          error: 'JEV confirmation required',
+          errors: ['JEV must accept'],
+          checks: { assignment: true, minClass: true, liveTest: true, jev: false },
+        }, 400);
+      }
+      await secondGate;
+      return ok({
+        ok: true,
+        roleId: body.roleId,
+        provider: body.provider,
+        model: body.model,
+        before: 'sonnet-old',
+        checks: { assignment: true, minClass: true, liveTest: true, jev: true },
+        override: { by: 'operator', reason: body.override.reason, at: '2026-12-15T00:00:00.000Z' },
+      });
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+
+  const st = t.statusOf('orchestrator');
+  assert.equal((st.innerHTML.match(/apply-check is-pass/g) || []).length, 3, 'three checks passed');
+  assert.equal((st.innerHTML.match(/apply-check is-fail/g) || []).length, 1, 'one check failed (jev)');
+
+  const chunk = t.cardChunk('orchestrator').chunk;
+  assert.ok(chunk.includes('data-apply-override-form="orchestrator"'), 'override form shown');
+  assert.ok(chunk.includes('for="apply-override-reason-orchestrator"'), 'label tied to input via for=');
+  assert.ok(chunk.includes('id="apply-override-reason-orchestrator"'), 'input has matching id');
+  assert.ok(chunk.includes('Reason for applying without JEV confirmation'), 'labelled input copy present');
+  assert.ok(chunk.includes('required') && chunk.includes('maxlength="500"'), 'input enforces required and maxlength 500');
+  assert.ok(chunk.includes('Apply with override'), 'submit button labelled');
+  assert.doesNotMatch(chunk, /\son(?:click|submit|error|load)=/i, 'no inline event handlers');
+
+  const submitForm = (reasonVal) => {
+    const form = {
+      dataset: { applyOverrideForm: 'orchestrator' },
+      closest: (sel) => (sel === '[data-apply-override-form]' ? form : null),
+      querySelector: (sel) => (sel === '[data-apply-override-reason]' ? { value: reasonVal } : null),
+    };
+    return t.fire('submit', { target: form, preventDefault() {} });
+  };
+
+  // Empty or whitespace-only reason does nothing.
+  await submitForm('   ');
+  await flush();
+  assert.equal(t.calls.filter((c) => c.url === '/api/roles/apply').length, 1, 'empty reason sends no request');
+
+  // Submitting with a real reason disables buttons while in flight and sends override: { reason }.
+  const reason = 'JEV endpoint unreachable during incident';
+  const pending = submitForm(reason);
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, true, 'apply button disabled while running');
+  assert.equal(t.buttonState('orchestrator', 'overrideSubmit').disabled, true, 'override button disabled while running');
+  releaseSecond();
+  await pending;
+  await flush();
+
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, false, 'apply button re-enabled after response');
+  const applyCalls = t.calls.filter((c) => c.url === '/api/roles/apply');
+  assert.equal(applyCalls.length, 2, 'second request sent');
+  assert.deepEqual(JSON.parse(applyCalls[1].body), {
+    roleId: 'orchestrator',
+    provider: 'p1',
+    model: 'm2',
+    override: { reason },
+  });
+  assert.ok(st.className.includes('st-ok'), 'status becomes st-ok');
+  assert.ok(st.innerHTML.includes('Applied under override'), 'success text says Applied under override');
+  assert.ok(st.innerHTML.includes(reason), 'success text includes reason');
+  assert.ok(st.innerHTML.includes('(was sonnet-old)'), 'success text includes (was <before>)');
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, /data-apply-override-form/, 'override form cleared after success');
+  assert.equal(t.consoleCalls.some((args) => args.join(' ').includes(reason)), false, 'reason is never logged to console');
+});
+
+test('blocked apply with liveTest failed and jev failed shows no override form (T20c)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') {
+      return ok({
+        ok: false,
+        blocked: true,
+        error: 'liveTest and jev failed',
+        errors: ['a current matching successful live test is required', 'JEV must accept'],
+        checks: { assignment: true, minClass: true, liveTest: false, jev: false },
+      }, 400);
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  const st = t.statusOf('orchestrator');
+  assert.equal((st.innerHTML.match(/apply-check is-pass/g) || []).length, 2, 'two passed lines');
+  assert.equal((st.innerHTML.match(/apply-check is-fail/g) || []).length, 2, 'two failed lines');
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, /data-apply-override-form/, 'no override form when liveTest also fails');
+});
+
+test('apply warnings response is rendered as a visible note (T20c)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') {
+      return ok({
+        ok: true,
+        roleId: 'orchestrator',
+        provider: 'p1',
+        model: 'm2',
+        before: 'old',
+        checks: { assignment: true, minClass: true, liveTest: true, jev: true },
+        override: { by: 'operator', reason: 'emergency', at: '2026-12-15T00:00:00.000Z' },
+        warnings: ['override not recorded'],
+      });
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  const st = t.statusOf('orchestrator');
+  assert.ok(st.className.includes('st-ok'));
+  assert.ok(st.innerHTML.includes('apply-warning'), 'warning element rendered');
+  assert.ok(st.innerHTML.includes('override not recorded'), 'warning text rendered');
+});
+
+test('blocked response without checks keeps the old one-line error text (T20c)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') return ok({ ok: false, error: 'disk read-only' }, 500);
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  const st = t.statusOf('orchestrator');
+  assert.equal(st.className, 'role-status st-bad', 'keeps single-line st-bad class');
+  assert.equal(st.innerHTML, '<i aria-hidden="true"></i><span>disk read-only</span>', 'keeps one-line error text');
+});
+
+test('text from the server containing <img onerror> is escaped in apply status (T20c)', async () => {
+  let step = 0;
+  const xss = '<img onerror=alert(1)>';
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') {
+      step += 1;
+      if (step === 1) {
+        return ok({
+          ok: false,
+          blocked: true,
+          error: xss,
+          errors: [xss],
+          checks: { assignment: false, minClass: true, liveTest: true, jev: true },
+        }, 400);
+      }
+      return ok({
+        ok: true,
+        roleId: 'orchestrator',
+        provider: 'p1',
+        model: 'm2',
+        before: xss,
+        checks: { assignment: true, minClass: true, liveTest: true, jev: true },
+        override: { by: 'operator', reason: xss, at: '2026-12-15T00:00:00.000Z' },
+        warnings: [xss],
+      });
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  const st1 = t.statusOf('orchestrator').innerHTML;
+  assert.ok(st1.includes('&lt;img onerror=alert(1)&gt;'), 'blocked error text escaped');
+  assert.doesNotMatch(st1, /<img\b/, 'no raw <img> tag in blocked status');
+
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  const st2 = t.statusOf('orchestrator').innerHTML;
+  assert.ok(st2.includes('&lt;img onerror=alert(1)&gt;'), 'override/warning/before text escaped');
+  assert.doesNotMatch(st2, /<img\b/, 'no raw <img> tag in allowed status');
+});
+
+test('the Apply caveat card is present once near the gate (T20c)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.els['roles-discard'].clicks[0]();
+  await flush();
+  assert.equal(t.gateSiblings.length, 1, 'caveat card inserted exactly once across re-renders');
+  const caveat = t.els['roles-apply-caveat'];
+  assert.ok(caveat, 'caveat card element created');
+  assert.equal(caveat.className, 'roles-caveat');
+  assert.ok(caveat.textContent.includes('Apply runs four checks: runtime fit, minimum class, a live Test in the last 10 minutes, and JEV confirmation.'));
+  assert.ok(caveat.textContent.includes('JEV unavailable or escalating can be overridden with a reason, which is recorded.'));
+  assert.ok(caveat.textContent.includes('Other role changes (Save, Restore, strategy assignment, project owners) are not checked yet.'));
+  assert.equal(t.els['roles-gate'].hidden, true, 'roles-gate itself stays hidden when configured');
 });
