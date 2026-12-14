@@ -125,14 +125,27 @@
     deps = deps || {};
     var win = deps.win || (typeof window !== 'undefined' ? window : null);
     var doc = deps.doc || (typeof document !== 'undefined' ? document : null);
-    if (!win || !doc || !shouldDraw(win, deps.storage || win.localStorage)) return null;
+    if (!win || !doc) return null;
+    var platform = platformOf(win);
+    if (!platform) return null;
+    var html = doc.documentElement;
     var storage = deps.storage || win.localStorage;
-    var invoke = deps.invoke || (win.__TAURI__ && win.__TAURI__.core && win.__TAURI__.core.invoke);
     var reload = deps.reload || function () { win.location.reload(); };
+    if (!shouldDraw(win, storage)) {
+      if (html && typeof html.setAttribute === 'function') html.setAttribute('data-oa2m-chrome', 'off');
+      if (platform !== 'macos' && storage && storage.getItem('a2m-native-titlebar') === '1') {
+        var pop = doc.querySelector ? doc.querySelector('#header-menu .overflow-pop') : null;
+        if (pop) {
+          var back = button(doc, '', 'custom-titlebar', null, 'Use custom title bar');
+          back.addEventListener('click', function () { storage.removeItem('a2m-native-titlebar'); reload(); });
+          pop.appendChild(back);
+        }
+      }
+      return { bar: null, controller: null };
+    }
+    var invoke = deps.invoke || (win.__TAURI__ && win.__TAURI__.core && win.__TAURI__.core.invoke);
     var now = deps.now || function () { return Date.now(); };
     var raf = deps.raf || win.requestAnimationFrame || function (fn) { return setTimeout(fn, 0); };
-    var platform = platformOf(win);
-    var html = doc.documentElement;
     if (doc.getElementById && doc.getElementById('oa2m-titlebar')) return null;
     var msg;
     var msgTimer;
@@ -194,7 +207,7 @@
       moreMenu = el(doc, 'div', 'oa2m-tb-menu'); moreMenu.setAttribute('role', 'menu'); moreMenu.hidden = true;
       moreMenu.appendChild(item(doc, 'reload', 'Reload dashboard'));
       moreMenu.appendChild(item(doc, 'forget-saved', 'Forget saved token'));
-      nativeItem = item(doc, 'native-titlebar', 'Use native title bar', 'menuitemcheckbox'); nativeItem.setAttribute('aria-checked', 'false'); moreMenu.appendChild(nativeItem);
+      nativeItem = item(doc, 'native-titlebar', 'Use native title bar'); moreMenu.appendChild(nativeItem);
       moreWrap.appendChild(more); moreWrap.appendChild(moreMenu); bar.appendChild(moreWrap);
       var controls = el(doc, 'div', 'oa2m-tb-controls');
       [['minimize', 'Minimize', 'M1 5h8'], ['maximize', 'Maximize', 'M1 1h8v8H1z'], ['close', 'Close', 'M1 1l8 8M9 1L1 9']].forEach(function (entry) {
@@ -213,9 +226,12 @@
       wsHost.textContent = label.host; wsPath.textContent = label.path; current.textContent = label.path ? label.host + ' · ' + label.path : label.host;
     }
     syncWorkspace();
+    var observers = [];
     if (typeof MutationObserver !== 'undefined') {
-      ['#machine', '#orca'].forEach(function (selector) { var node = doc.querySelector(selector); if (node) new MutationObserver(syncWorkspace).observe(node, { childList: true, characterData: true, subtree: true }); });
+      ['#machine', '#orca'].forEach(function (selector) { var node = doc.querySelector(selector); if (node) { var observer = new MutationObserver(syncWorkspace); observer.observe(node, { childList: true, characterData: true, subtree: true }); observers.push(observer); } });
     }
+    var winListeners = [], docListeners = [], barListeners = [];
+    function tracked(target, list, type, fn) { target.addEventListener(type, fn); list.push([type, fn]); }
 
     var open = null;
     function enabled(menu) { return Array.prototype.filter.call(menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]'), function (node) { return !node.disabled && node.getAttribute('aria-disabled') !== 'true'; }); }
@@ -238,10 +254,16 @@
         if (next) { event.preventDefault(); next.focus(); }
       });
     });
-    doc.addEventListener('mousedown', function (event) { if (open && !closest(event.target, '.oa2m-tb-ws, .oa2m-tb-more-wrap')) closeMenu(open); });
+    tracked(doc, docListeners, 'mousedown', function (event) { if (open && !closest(event.target, '.oa2m-tb-ws, .oa2m-tb-more-wrap')) closeMenu(open); });
 
-    var forgetArmedAt = null;
-    bar.addEventListener('click', function (event) {
+    var forgetArmedAt = null, forgetTimer = null;
+    function disarmForget(actionNode) {
+      forgetArmedAt = null;
+      if (forgetTimer) { clearTimeout(forgetTimer); forgetTimer = null; }
+      if (actionNode) actionNode.textContent = 'Forget saved token';
+      if (msg) msg.hidden = true;
+    }
+    tracked(bar, barListeners, 'click', function (event) {
       var actionNode = closest(event.target, '[data-action]'); if (!actionNode) return;
       var action = actionNode.getAttribute('data-action');
       if (action === 'minimize') controller.minimize();
@@ -252,30 +274,49 @@
       else if (action === 'native-titlebar') { storage.setItem('a2m-native-titlebar', '1'); reload(); }
       else if (action === 'forget-saved') {
         closeMenu(moreMenu);
-        if (forgetArmedAt !== null && now() - forgetArmedAt <= 4000) { forgetArmedAt = null; actionNode.textContent = 'Forget saved token'; controller.forgetSaved(); }
-        else { forgetArmedAt = now(); actionNode.textContent = 'Click again to forget the saved token'; msg.textContent = 'Click again to forget the saved token.'; msg.hidden = false; setTimeout(function () { if (forgetArmedAt !== null && now() - forgetArmedAt >= 4000) { forgetArmedAt = null; actionNode.textContent = 'Forget saved token'; } }, 4000); }
+        if (forgetArmedAt !== null && now() - forgetArmedAt <= 4000) { disarmForget(actionNode); controller.forgetSaved(); }
+        else {
+          forgetArmedAt = now(); actionNode.textContent = 'Click again to forget the saved token'; msg.textContent = 'Click again to forget the saved token.'; msg.hidden = false;
+          if (forgetTimer) clearTimeout(forgetTimer);
+          forgetTimer = setTimeout(function () { forgetTimer = null; if (forgetArmedAt !== null && now() - forgetArmedAt >= 4000) disarmForget(actionNode); }, 4000);
+        }
       }
     });
-    bar.addEventListener('mousedown', function (event) { if (isDragStart(event)) controller.startDrag(); });
-    bar.addEventListener('dblclick', function (event) { if (closest(event.target, '[data-oa2m-drag]') && !closest(event.target, INTERACTIVE)) controller.toggleMaximize(); });
+    tracked(bar, barListeners, 'mousedown', function (event) { if (isDragStart(event)) controller.startDrag(); });
+    tracked(bar, barListeners, 'dblclick', function (event) { if (closest(event.target, '[data-oa2m-drag]') && !closest(event.target, INTERACTIVE)) controller.toggleMaximize(); });
 
+    var dead = false;
     var inFlight = false, lastState = 0, pending = false, stateTimer = null;
     function applyState(result) {
       if (!result || !result.ok || !result.value) return;
       var state = result.value; bar.setAttribute('data-maximized', state.maximized ? 'true' : 'false'); bar.setAttribute('data-focused', state.focused ? 'true' : 'false');
       var max = bar.querySelector('[data-action="maximize"]'); if (max) max.setAttribute('aria-label', state.maximized ? 'Restore' : 'Maximize');
     }
-    function stateNow() { if (inFlight) { pending = true; return; } inFlight = true; lastState = now(); controller.state().then(function (result) { applyState(result); }).then(function () { inFlight = false; if (pending) { pending = false; scheduleState(); } }); }
-    function scheduleState() { var wait = Math.max(0, 100 - (now() - lastState)); if (inFlight) { pending = true; return; } if (wait) { if (!stateTimer) stateTimer = setTimeout(function () { stateTimer = null; stateNow(); }, wait); } else stateNow(); }
-    ['resize', 'focus', 'blur'].forEach(function (type) { win.addEventListener(type, scheduleState); }); scheduleState();
+    function settleState() { inFlight = false; if (pending) { pending = false; scheduleState(); } }
+    function stateNow() { if (inFlight) { pending = true; return; } inFlight = true; lastState = now(); controller.state().then(function (result) { applyState(result); }).then(settleState, settleState); }
+    function scheduleState() { if (dead) return; var wait = Math.max(0, 100 - (now() - lastState)); if (inFlight) { pending = true; return; } if (wait) { if (!stateTimer) stateTimer = setTimeout(function () { stateTimer = null; stateNow(); }, wait); } else stateNow(); }
+    ['resize', 'focus', 'blur'].forEach(function (type) { tracked(win, winListeners, type, scheduleState); }); scheduleState();
+    function teardown() {
+      dead = true;
+      winListeners.forEach(function (entry) { win.removeEventListener(entry[0], entry[1]); });
+      docListeners.forEach(function (entry) { doc.removeEventListener(entry[0], entry[1]); });
+      barListeners.forEach(function (entry) { bar.removeEventListener(entry[0], entry[1]); });
+      winListeners.length = 0; docListeners.length = 0; barListeners.length = 0;
+      observers.forEach(function (observer) { observer.disconnect(); });
+      observers.length = 0;
+      if (msgTimer) { clearTimeout(msgTimer); msgTimer = null; }
+      if (stateTimer) { clearTimeout(stateTimer); stateTimer = null; }
+      if (forgetTimer) { clearTimeout(forgetTimer); forgetTimer = null; }
+    }
 
     controller.chromeReady().then(function (ok) {
-      if (ok) return;
+      if (ok || dead) return;
+      teardown();
       if (bar.parentNode) bar.parentNode.removeChild(bar);
-      moved.forEach(function (entry) { entry.parent.insertBefore(entry.node, entry.next); });
+      moved.slice().reverse().forEach(function (entry) { entry.parent.insertBefore(entry.node, entry.next); });
       html.setAttribute('data-oa2m-chrome', 'off');
     });
-    win.addEventListener('pageshow', function (event) { if (event.persisted) controller.chromeReady(); });
+    tracked(win, winListeners, 'pageshow', function (event) { if (!dead && event.persisted) controller.chromeReady(); });
     return { bar: bar, controller: controller };
   }
 
