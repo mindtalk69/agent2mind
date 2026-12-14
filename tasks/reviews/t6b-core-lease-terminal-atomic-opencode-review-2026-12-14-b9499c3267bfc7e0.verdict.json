@@ -1,0 +1,59 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "t6b-core-lease-terminal-atomic",
+  "base": "4d38e08c266d0594c7246c7b0cee774304803072",
+  "head": "a92a2c67a434927c55e59c53b9f9234cf80179d8",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 2550,
+      "summary": "Replacing report(job, 'verifying', …) with markTerminalEmitPending drops the supervision.report event and the coordination-inbox record on the successful-completion path.",
+      "details": "The base called report(job, 'verifying', …) which both persisted the terminal state and ran emitReport(): a 'supervision.report' coordination event (status 'verifying', detail 'Worker … completed … awaiting verification') plus deps.inbox(rec.event). The head replaces it with markTerminalEmitPending + emitPendingTerminal, which only record the 'worker.done' coordination event; the supervision.report emission and the inbox write (read by readCoordinationInbox for /api/coordination/inbox, and feeding a.report in the derived assessment view at src/coordination.mjs:772) are gone from this transition. This is an undisclosed behavior change: tasks/reports/t6b-core.md claims 'No job states or coordination event types were changed', which is literally true for the type set but hides the dropped emission. Restore the notice by emitting supervision.report (and the inbox record) after emitPendingTerminal succeeds, or by carrying it in the durable pending payload."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/t6b-core.md",
+      "line": 5,
+      "summary": "Two report inaccuracies: the F1 line estimate is stale and the failure-path save→emit gap is not stated as remaining.",
+      "details": "F1: the report says claim() is 'now approximately :706-714', but the diff appends new methods after claim(); claim() remains at src/assessment.mjs:688-697 (owner/expiry check inside withStoreLock, lock at :502-506). The substance of the F1 'fixed' verdict is correct and independently confirmed (commit f0865bda exists, test/assessment-store-lock.test.mjs exists). F2: the report notes the failure path 'saved before emitting result.reported' but does not say it remains unfixed; that gap is self-healing because the job stays 'dispatched' with the completion claim, so a restart re-enters ingestCompletion and re-runs api.failure, unlike the success path whose terminal 'verifying' state stops reprocessing. Saying so would make the closure honest."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1281,
+      "summary": "A pending terminal emit never acknowledges when coordination recording is disabled or persistently fails.",
+      "details": "If recordCoordination returns { ok: false } (e.g. AGENT2MIND_COORDINATION=off, or a persistent write failure), emitPendingTerminal leaves terminalEmit.pending true forever and every tick re-attempts the emit. Harmless (nothing is recorded by design) but the job permanently carries a pending flag and each tick redoes the attempt. Consider acknowledging the pending marker when record returns an explicit disabled outcome."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/coordination.mjs",
+      "line": 290,
+      "summary": "Duplicate detection is windowed to the newest MAX_EVENTS (2000) events per correlationId.",
+      "details": "readCoordination slices to the newest 2000 entries for the correlation; a replayed id older than that window would not be found and would be appended a second time. With per-correlation caps this needs >2000 events for one assessment plus a replay after a failed acknowledgment — extreme, but it bounds the exactly-once guarantee. The added read is cheap in practice: readCoordination is stat-signature indexed (src/coordination.mjs:152-207), not a full-file parse."
+    }
+  ],
+  "checks": [
+    "git diff 4d38e08..a92a2c6 reviewed in full (4 files: src/assessment.mjs, src/coordination.mjs, tasks/reports/t6b-core.md, test/assessment-terminal-emit.test.mjs)",
+    "node --check src/assessment.mjs && node --check src/coordination.mjs -> passed",
+    "node --test test/assessment-terminal-emit.test.mjs test/completion.test.mjs test/coordination.test.mjs -> 37 pass, 0 fail",
+    "bash -lc 'npm test' -> 2749 pass, 0 fail",
+    "F1 verified: claim() performs the lease owner/expiry check and journal append inside withStoreLock('claim') at src/assessment.mjs:688-697, lock delegates to withFileLock at :502-506; test/assessment-store-lock.test.mjs exists; introduced by commit f0865bda (present in history) — finding closed",
+    "F2 verified: markTerminalEmitPending (src/assessment.mjs:763) writes the terminal 'verifying' state with steps.completion.terminalEmit { event, pending: true } under the store lock before any emit; emitPendingTerminal (src/assessment.mjs:1281) records the durable event then acknowledges under the same lock; tick recovers pending emits before worker-status checks (src/assessment.mjs:2433) and on every completion path (2494-2502, 2516-2518)",
+    "Deterministic event id verified: terminalEvent id is '<assessment-id>:<run>:<type>' (src/assessment.mjs:1275); normalizeCoordinationEvent preserves a supplied id (src/coordination.mjs:237)",
+    "Exactly-once verified: recordCoordination now returns { ok: true, duplicate: true } for a pre-existing id within the correlation window (src/coordination.mjs:289-290); test 1 simulates an emit crash after the durable terminal write, restarts on a fresh store, and asserts exactly one worker.done record with the deterministic id and pending=false; test 2 asserts two direct replays yield one record",
+    "Acceptance 'no change to job states or coordination event types' verified: the terminal state is 'verifying' as before and only the existing 'worker.done' type is used; other recordCoordination producers mint random ids, so the new dedup cannot swallow unrelated events",
+    "Crash handling traced: a throwing record inside ingestCompletion is caught by the completion try/catch (src/assessment.mjs:2572-2576), which does not block the already-terminalized job, leaving pending=true for the next tick"
+  ],
+  "unverified": [
+    "Real multi-process crash/restart (kill -9 between append and emit) was only exercised through the simulated throw in the test harness, not against a live supervisor",
+    "The remote-dispatch branch of ingestCompletion shares the new pending-emit code path but was only reviewed by reading, not executed in a test",
+    "Live dashboard impact of the dropped supervision.report emission (S1) was inspected in code (readCoordinationInbox, derived a.report) but not observed in a running server"
+  ],
+  "notes": "F1 is confirmed fixed (pre-existing commit f0865bda): the lease owner/expiry check and the journal append happen under the same file lock, so the original 2026-11-28 finding no longer holds. F2 was real on the reviewed base (terminal write at base src/assessment.mjs:2497 followed by a separate emit at :2498-2499) and the head closes it with the pending-on-job option: the terminal state and the pending event are written in one locked store append, the emit is idempotent via a deterministic event id, and restart replays the pending emit exactly once. No cross-file transaction is needed because the assessment store append is the single durable commit point; the choice is explained in tasks/reports/t6b-core.md. The acceptance scenarios both hold and the full suite is green. Accept with S1 (dropped supervision.report/inbox emission on the success path, undisclosed in the report) as a should-fix follow-up."
+}

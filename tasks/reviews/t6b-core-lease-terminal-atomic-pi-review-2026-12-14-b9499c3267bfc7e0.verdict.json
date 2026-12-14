@@ -1,0 +1,49 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "t6b-core-lease-terminal-atomic",
+  "base": "4d38e08c266d0594c7246c7b0cee774304803072",
+  "head": "a92a2c67a434927c55e59c53b9f9234cf80179d8",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 2217,
+      "summary": "F2 is only partially closed: failure result emissions still lack durable pending state and deterministic IDs.",
+      "details": "The new outbox is used only for worker.done at lines 2550-2557. failure() still saves failure metadata and calls the ordinary emit(result.reported) at lines 2216-2217, with no terminalEmit marker and a randomly generated coordination ID. The closure report at tasks/reports/t6b-core.md:13 incorrectly says this failure path is fixed too.\nIndependent fixture-based reproduction: make a worker fail, let result.reported append, preserve the assessment journal exactly as it stood at that emission (state dispatched), and restart with a fresh store after the completion lease expires. The restarted supervisor emits another result.reported with a different ID: two coordination events for the same failed run. A separate reproduction throwing at result.reported leaves the job awaiting-orchestrator through the ingestion catch, with failure metadata saved, no pending marker, and zero result.reported events even after two restart ticks.\nExtend recoverability and deterministic identity to the failure outcome without changing its recovery/state semantics; test both interruption boundaries and update the report to describe the actual coverage. The successful-completion test alone does not close F2."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 2552,
+      "summary": "Replacing report() silently removes the successful-completion supervision report and orchestrator inbox notification.",
+      "details": "Previously the success path called report(job, 'verifying', ...), which invokes emitReport() and routes a supervision.report to the project owner and deps.inbox (lines 1393-1407 and 1430-1436). markTerminalEmitPending() only saves the assessment; emitPendingTerminal() only emits worker.done, addressed to Hermes. No replacement owner report or inbox delivery exists.\nIndependent happy-path reproduction with reviewer policy disabled produced state verifying, coordination types [objective.submitted, worker.done], and zero inbox calls. Thus an ordinary successful worker no longer delivers the existing completion notice to its orchestrator, independently of any crash.\nPreserve the existing supervision.report/inbox behavior alongside the recoverable worker.done emission, and add a regression asserting the owner receives the verifying completion notice."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/coordination.mjs",
+      "line": 289,
+      "summary": "The idempotency lookup searches a bounded display window rather than all recorded event IDs.",
+      "details": "readCoordination(... limit: MAX_EVENTS) returns only the newest 2,000 events for the correlation. Once a recorded terminal ID falls outside that window, replay is appended again. Independent reproduction: record worker.done with ID old-terminal, append 2,000 newer records for the same correlation, then replay old-terminal. recordCoordination returned no duplicate flag and the raw JSONL contained two old-terminal records.\nUse an all-history ID lookup (preferably the existing index rather than materializing a bounded event view). Assert raw JSONL counts in replay tests: readCoordination already deduplicates IDs, so the current test's returned-event count cannot establish that only one record was appended. Cross-process lookup-and-append serialization also deserves coverage; it was not exercised in this review."
+    }
+  ],
+  "checks": [
+    "Confirmed HEAD equals a92a2c67a434927c55e59c53b9f9234cf80179d8 and reviewed exactly git diff 4d38e08c266d0594c7246c7b0cee774304803072 a92a2c67a434927c55e59c53b9f9234cf80179d8, covering all four changed files and surrounding store, completion, reporting, and coordination code.",
+    "node --check src/assessment.mjs && node --check src/coordination.mjs -> passed.",
+    "node --test test/assessment-terminal-emit.test.mjs test/completion.test.mjs test/coordination.test.mjs test/assessment-store-lock.test.mjs -> 41 passed, 0 failed.",
+    "bash -lc 'npm test' -> 2749 passed, 0 failed, 0 skipped; exit 0. package.json defines no separate lint script.",
+    "git diff --check 4d38e08c266d0594c7246c7b0cee774304803072 a92a2c67a434927c55e59c53b9f9234cf80179d8 -> passed.",
+    "Isolated fixture-based success-path probe -> verifying state, no supervision.report, zero orchestrator inbox calls.",
+    "Isolated failure-emitter exception followed by two fresh-store restart ticks -> awaiting-orchestrator, saved failure, no pending emission, zero result.reported events.",
+    "Isolated failure journal-snapshot interruption after result.reported append, followed by restart after lease expiry -> two result.reported events with different IDs for the same run.",
+    "Isolated replay beyond the 2000-event correlation window -> duplicate not detected; two matching records in raw JSONL."
+  ],
+  "unverified": [
+    "Actual process termination or power-loss durability: interruption probes used a throwing emitter and a captured assessment-journal boundary rather than killing the service.",
+    "Concurrent coordination writers in separate processes, shared-mirror partial-write recovery, and live runtime/supervisor integration were not exercised."
+  ],
+  "notes": "F1 is fixed in the reviewed head, without a change in this diff: src/assessment.mjs:688-696 performs the lease-owner/expiry check and append inside withStoreLock, whose implementation is at lines 502-506. The existing lock regression verifies a cancellation appended between cache warming and lock acquisition is observed before claim; it passed independently. The report's suggested new claim location around 706-714 is inaccurate: the current location remains 688-696.\nF2's pending-on-job design is appropriately small and its successful worker.done replay test passes, but failure coverage and preserved reporting behavior prevent acceptance. No job-state or event-type definitions were changed. Review followed the supplied acceptance criteria and karpathy-guidelines, examining standards and behavior inline without launching additional workers. No implementation files were modified and no other verdict was used."
+}
