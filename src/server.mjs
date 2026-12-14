@@ -64,6 +64,7 @@ import { createPlanStore, planSummary } from './plan.mjs';
 import { createAdminActions } from './admin-actions.mjs';
 import { createBuildInfo, buildLabel } from './build-info.mjs';
 import { createClaudeMonitor } from './claude-hooks.mjs';
+import { applySecurityHeaders } from './security-headers.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -555,9 +556,7 @@ const server = http.createServer(async (req, res) => {
   const host = req.headers.host ?? 'localhost';
   const base = 'http://' + (host || 'localhost');
   res.setHeader('cache-control', 'no-store');
-  // Same-origin only: the Architecture tab embeds /characters/*-loop.html.
-  res.setHeader('x-frame-options', 'SAMEORIGIN');
-  res.setHeader('referrer-policy', 'no-referrer');
+  applySecurityHeaders(res);
   try {
     if (!TOKEN) {
       const [, ipv6, name] = /^(?:\[([0-9a-f:.]+)\]|([a-z0-9._-]+))(?::\d+)?$/i.exec(host) || [];
