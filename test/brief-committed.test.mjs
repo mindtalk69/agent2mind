@@ -75,6 +75,43 @@ test('blocks a working-tree-only brief before dispatch', async (t) => {
   assert.equal(dispatched.length, 0);
 });
 
+test('dispatches a Hermes-generated gate review brief outside projectRoot', async (t) => {
+  const { projectRoot, git } = tempRepo(t);
+  const base = git('rev-parse', 'HEAD').toString().trim();
+  const dispatched = [];
+  const { assessor: a, store } = assessor(projectRoot, dispatched);
+  const brief = path.join(os.tmpdir(), `a2m-review-brief-${Date.now()}-${Math.random()}.md`);
+  t.after(() => fs.rmSync(brief, { force: true }));
+  fs.writeFileSync(brief, '# Generated review brief\n');
+  const submitted = a.submit(task(projectRoot, {
+    id: 'generated-review', taskType: 'review', brief, base, generatedBrief: true
+  }), { channel: 'local' });
+  await a.tick(submitted.job.id);
+  assert.equal(store.get(submitted.job.id).state, 'dispatched', JSON.stringify(store.get(submitted.job.id)));
+  assert.equal(dispatched.length, 1);
+});
+
+test('an assessment_submit package cannot bypass the brief guard with generatedBrief', async (t) => {
+  const { projectRoot, git, write } = tempRepo(t);
+  const base = git('rev-parse', 'HEAD').toString().trim();
+  const dispatched = [];
+  const { assessor: a, store } = assessor(projectRoot, dispatched);
+  a.deps.projectRoots = [path.dirname(projectRoot)];
+  fs.mkdirSync(path.join(projectRoot, 'docs', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(projectRoot, 'docs', 'agents', 'fleet.json'), '{}');
+  write('tasks/uncommitted-review.md', '# Submitted review brief\n');
+  const submitted = a.submit(task(projectRoot, {
+    id: 'submitted-review', brief: 'tasks/uncommitted-review.md', base, generatedBrief: true
+  }), { channel: 'mcp' });
+  assert.equal(submitted.ok, true, JSON.stringify(submitted));
+  await a.tick(submitted.job.id);
+  const result = store.get(submitted.job.id);
+  assert.equal(result.task.generatedBrief, undefined);
+  assert.equal(result.state, 'blocked');
+  assert.match(result.summary, /brief .* is not committed at .*:/);
+  assert.equal(dispatched.length, 0);
+});
+
 test('refuses a brief modified after HEAD when no base is given', async (t) => {
   const { projectRoot, write } = tempRepo(t);
   write('tasks/brief.md', '# Modified\n');

@@ -262,7 +262,8 @@ export function normalizeTaskPackage(input = {}) {
       authorizedBy: t.recovery.authorizedBy ? String(t.recovery.authorizedBy) : null,
       failedAttempt: t.recovery.failedAttempt ? String(t.recovery.failedAttempt) : null,
       excludeAgents: list(t.recovery.excludeAgents)
-    } : null
+    } : null,
+    ...(t.generatedBrief === true && { generatedBrief: true })
   };
   const missing = [];
   if (!task.objective) missing.push('objective');
@@ -1527,6 +1528,7 @@ export function createAssessor(overrides = {}) {
 
   const submitGateReview = (task, gateReplacement) => {
     task.brief = path.join(path.dirname(store.file), 'review-briefs', `${task.id}.md`);
+    task.generatedBrief = true;
     fs.mkdirSync(path.dirname(task.brief), { recursive: true, mode: 0o700 });
     fs.writeFileSync(task.brief, task.briefText, { mode: 0o600 });
     return api.submit(task, { channel: 'local', gateReplacement });
@@ -1653,7 +1655,7 @@ export function createAssessor(overrides = {}) {
         return { ok: true, job: block(job, local.reasons.join('; '), ['orchestrator-decision'],
           authorizationHold ? 'awaiting-orchestrator' : 'blocked', { ineligible: local.ineligible, excluded: local.excluded }) };
       }
-      if (t.authorization.dispatch) {
+      if (t.authorization.dispatch && !t.generatedBrief) {
         const committed = await deps.briefCommitted({ projectRoot: t.projectRoot, brief: t.brief, base: t.base });
         if (!committed.ok) {
           const at = t.base || 'HEAD';
@@ -2034,10 +2036,14 @@ export function createAssessor(overrides = {}) {
     submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
       if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
+
       // The channel decides trust. An explicit option (MCP) or a coordination event wins over a
       // channel named inside the package, so a package cannot declare itself local; internal
       // resubmits ({ ...job.task }) keep the stored channel (security review S-B3, T17b).
       task.channel = channel || (input && input.fromCoordination ? 'coordination' : (input && typeof input.channel === 'string' ? input.channel : 'local'));
+      // Only Hermes' in-process gate-review path may bypass the committed-brief
+      // check. Never retain a caller-supplied marker from an untrusted submit.
+      if (isUntrusted(task.channel)) delete task.generatedBrief;
       if (isUntrusted(task.channel)) {
         const paths = checkTaskPaths(task, { roots: deps.projectRoots });
         if (!paths.ok) return { ok: false, error: 'rejected_at_boundary', errors: paths.errors, detail: paths.errors.join('; ') };
