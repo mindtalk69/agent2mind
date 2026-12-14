@@ -768,7 +768,8 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         return write(structuredClone({
           ...current, state, summary, reportedAt: iso(now), requires, lease: null, updatedAt: iso(now),
           failure: completion.failure ?? current.failure,
-          steps: { ...current.steps, completion: { ...completion, terminalEmit: { event, pending: true } } }
+          steps: { ...current.steps, completion: { ...completion, terminalEmit: { event, pending: true } } },
+          ...(event.type === 'result.reported' ? { failureTerminal: true } : {})
         }));
       });
     },
@@ -2074,6 +2075,10 @@ export function createAssessor(overrides = {}) {
       let job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
       const { completedAt, statusError, statusErrors, artifactError } = job.steps.completion || {};
+      if (job.failureTerminal) {
+        emitPendingTerminal(job);
+        return { ok: true, duplicate: true, job };
+      }
       if (!stopped && (!statusError || job.state !== 'dispatched')) {
         return { ok: false, error: 'execution_not_confirmed_stopped', detail: 'confirm the attempt has stopped before reporting a failure' };
       }
@@ -2083,6 +2088,11 @@ export function createAssessor(overrides = {}) {
         ? { class: statusError ? 'network' : 'task', signal: statusError || artifactError, exitCode, commits }
         : classifyFailure({ log: log || summary, exitCode: exitCode ?? evidence.exitCode ?? null,
           commits: commits ?? evidence.commits ?? null, orphaned: evidence.orphaned === true });
+      if (store.get(assessmentId)?.failureTerminal) {
+        const current = store.get(assessmentId);
+        emitPendingTerminal(current);
+        return { ok: true, duplicate: true, job: current };
+      }
       // A stopped worker's 402 is capacity evidence even if the task's plan
       // became stale or the recovery advice is still pending.
       if (failureClass.class === 'credits' && agent) {
