@@ -12,3 +12,8 @@ export function applySecurityHeaders(res) {
     res.setHeader(name, value);
   }
 }
+
+// Keep the policies separate so the browser enforces both.
+export function withFramePolicy(existing) {
+  return [existing, FRAME_POLICY];
+}
