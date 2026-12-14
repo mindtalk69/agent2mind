@@ -35,7 +35,7 @@ function task(projectRoot, overrides = {}) {
   };
 }
 
-function assessor(projectRoot, dispatched, { agents = ['codex'] } = {}) {
+function assessor(projectRoot, dispatched, { agents = ['codex'], record = () => ({}) } = {}) {
   const store = createAssessmentStore({ file: path.join(projectRoot, 'jobs.jsonl') });
   return { store, assessor: createAssessor({
     store,
@@ -47,7 +47,7 @@ function assessor(projectRoot, dispatched, { agents = ['codex'] } = {}) {
     readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
       lanes: agents.map((agent) => ({ agent, lane: 'core', model: 'test-model' })) }),
     readRegistrySnapshot: () => null,
-    readEvents: () => [], record: () => ({}),
+    readEvents: () => [], record,
     aa: async () => ({ ok: false, error: 'offline' }),
     modelgrep: async () => ({ ok: false, error: 'offline' }),
     jev: async () => ({ ok: true, outcome: 'accept', probability: 0.9, provider: 'jev', model: 'test' }),
@@ -166,6 +166,56 @@ test('decide cannot restore forged generatedBrief provenance', async (t) => {
     assert.equal(result.task.generatedBrief, undefined);
     assert.equal(dispatched.length, 0);
   }
+});
+
+test('fleet reassessment keeps stored generated-review provenance private', async (t) => {
+  const { projectRoot, git, write } = tempRepo(t);
+  const base = git('rev-parse', 'HEAD').toString().trim();
+  const dispatched = [];
+  const events = [];
+  let fleetHash = 'fleet-before';
+  const { assessor: a, store } = assessor(projectRoot, dispatched, {
+    record: (event) => { events.push(event.type); return {}; }
+  });
+  a.deps.projectRoots = [path.dirname(projectRoot)];
+  fs.mkdirSync(path.join(projectRoot, 'docs', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(projectRoot, 'docs', 'agents', 'fleet.json'), '{}');
+  a.deps.readFleet = () => ({ ok: true, assignmentSource: 'local', hash: fleetHash, policy: { exclude: [] },
+    lanes: [{ agent: 'codex', lane: 'core', model: 'test-model' }] });
+  const reviewBrief = path.join(os.tmpdir(), `a2m-tick-review-${Date.now()}-${Math.random()}.md`);
+  t.after(() => fs.rmSync(reviewBrief, { force: true }));
+  fs.writeFileSync(reviewBrief, '# Generated review brief\n', { mode: 0o600 });
+  const review = a.submit(task(projectRoot, {
+    id: 'tick-generated-review', taskType: 'review', brief: reviewBrief, base
+  }), { channel: 'local', generatedBrief: true });
+  assert.equal(review.ok, true, JSON.stringify(review));
+  assert.equal(review.job.task.channel, 'local');
+  assert.equal((await a.run(review.job.id)).job.state, 'dispatched');
+  const qualified = store.get(review.job.id);
+  qualified.state = 'qualified';
+  qualified.lease = null;
+  store.put(qualified);
+  fleetHash = 'fleet-after';
+  events.length = 0;
+  const reviewTick = await a.tick();
+  assert.deepEqual(reviewTick.triggered, [{ id: review.job.id, reason: 'fleet assignment changed' }]);
+  assert.equal(store.get(review.job.id).state, 'dispatched');
+  assert.equal(store.get(review.job.id).task.generatedBrief, true);
+  assert.equal(events.includes('objective.submitted'), false, 'tick reassessment does not emit objective.submitted');
+
+  write('tasks/tick-forged-core.md', '# Forged core brief\n');
+  fleetHash = 'fleet-forged-before';
+  const forged = a.submit(task(projectRoot, {
+    id: 'tick-forged-core', brief: 'tasks/tick-forged-core.md', base, generatedBrief: true
+  }), { channel: 'local' });
+  assert.equal(forged.ok, true, JSON.stringify(forged));
+  assert.equal((await a.run(forged.job.id)).job.state, 'blocked');
+  assert.equal(store.get(forged.job.id).task.generatedBrief, undefined);
+  fleetHash = 'fleet-forged-after';
+  const forgedTick = await a.tick();
+  assert.deepEqual(forgedTick.triggered, []);
+  assert.equal(store.get(forged.job.id).state, 'blocked');
+  assert.equal(dispatched.length, 2);
 });
 
 test('refuses a brief modified after HEAD when no base is given', async (t) => {

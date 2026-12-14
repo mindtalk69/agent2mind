@@ -2031,7 +2031,7 @@ export function createAssessor(overrides = {}) {
   const api = {
     dryAgents: () => [...dryAgents().values()],
     deps,
-    submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null, generatedBrief = false, carry = null } = {}) {
+    submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null, generatedBrief = false } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
       if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
 
@@ -2049,7 +2049,7 @@ export function createAssessor(overrides = {}) {
         if (paths.brief) task.brief = paths.brief;
       }
       const precheck = !task.reviewOf && !reassess ? relatedTests(task) : null;
-      const { job, duplicate, error } = store.submit(task, { now: deps.now(), reassess, sourceEventId, gateReplacement, carry });
+      const { job, duplicate, error } = store.submit(task, { now: deps.now(), reassess, sourceEventId, gateReplacement });
       if (error) return { ok: false, error };
       if (!duplicate && !input.fromCoordination) {
         emit(job, 'objective.submitted', {
@@ -2909,10 +2909,7 @@ export function createAssessor(overrides = {}) {
             namedAgent: override.namedAgent ?? job.steps.local?.proposed?.agent ?? null,
             namedModel: override.namedModel ?? job.steps.local?.proposed?.model ?? null
           } : null;
-          const r = api.submit({ ...job.task, correlationId: job.correlationId }, {
-            reassess: reason, channel: job.task.channel || 'legacy', generatedBrief: job.task.generatedBrief === true,
-            ...(carry ? { carry } : {})
-          });
+          const r = store.submit(job.task, { now, reassess: reason, ...(carry ? { carry } : {}) });
           if (!r.duplicate) triggered.push({ id: r.job.id, reason });
         }
       }
