@@ -10,7 +10,7 @@ Incident 2026-11-27: the Settings tab wrote `gpt-6.1-sol` into the orchestrator'
 live test, JEV, recorded override) as a pure function; this task calls it. The Settings caveat card and override UI are T20c: do not touch `public/`.
 
 ## Change
-1. **New module `src/role-apply.mjs`** (keeps the route thin and lets tests inject dependencies):
+1. **New module `src/role-gate.mjs`** (NOT `src/role-apply.mjs`: that file already exists and holds `applyRole`, `readRole`, `writeClaudeModel` and more, which the server imports as `RA`; never edit or replace it) (keeps the route thin and lets tests inject dependencies):
    ```js
    export function createRoleTestStore({ now = Date.now, maxAgeMs = 10 * 60 * 1000 } = {})  // remember(roleId, result) / recall(roleId)
    export async function gateRoleApply(body, { providers, stored, agents, tests, check, now = Date.now(), validateApply = validateRoleApply })
@@ -35,10 +35,10 @@ live test, JEV, recorded override) as a pure function; this task calls it. The S
    metadata (find how `/api/providers` resolves it; mode 0600, create on first write, append-only): `{ at, roleId, provider, model, before, by, reason, jev: { decision, ref, p } }`.
    Never log keys. A write failure must not turn an allowed apply into a failure, but must add a `warnings: ['override not recorded']` field to the response.
 
-Files: src/role-apply.mjs, src/server.mjs, test/role-apply.test.mjs, test/roles-routes.test.mjs, tasks/reports/t20b.md
+Files: src/role-gate.mjs, src/server.mjs, test/role-gate.test.mjs, test/roles-routes.test.mjs, tasks/reports/t20b.md
 
 ## Tests
-`test/role-apply.test.mjs` (new, in-process, fixtures and injected `check`/`tests`, no network, no real config):
+`test/role-gate.test.mjs` (new, in-process, fixtures and injected `check`/`tests`, no network, no real config):
 - no stored live test -> 400, `blocked`, error names the live test; JEV is **not** called (assert the injected `check` was never invoked).
 - stale test (older than 10 min), test for another model, test with `ok:false` -> blocked.
 - all four checks pass (injected `check` accept) -> ok, `checks` all true.
@@ -48,15 +48,15 @@ Files: src/role-apply.mjs, src/server.mjs, test/role-apply.test.mjs, test/roles-
 - the override record file is written 0600 with the fields above and contains no key material; a write failure adds the `warnings` field and still allows the apply.
 
 `test/roles-routes.test.mjs` (existing): every blocked-path assertion stays. Success-path assertions that can no longer reach a successful live test offline
-(the orchestrator/`anthropic` ones) move to `test/role-apply.test.mjs` with injected deps and **say in the report which moved**; the native reviewer role can still pass offline.
+(the orchestrator/`anthropic` ones) move to `test/role-gate.test.mjs` with injected deps and **say in the report which moved**; the native reviewer role can still pass offline.
 Add route assertions: `/api/roles/test` response carries `at`; apply without a prior test returns 400 `blocked`.
 
 **No env var, flag or test-only hook may bypass any check in production code.** No new runtime dependency. No edits to `src/role-validate.mjs` (T20a), `public/`, or `docs/`.
 
 ## How to verify
 ```
-node --check src/role-apply.mjs && node --check src/server.mjs
-node --test test/role-apply.test.mjs test/role-apply-gate.test.mjs test/roles-routes.test.mjs
+node --check src/role-gate.mjs && node --check src/server.mjs
+node --test test/role-gate.test.mjs test/role-apply-gate.test.mjs test/roles-routes.test.mjs
 bash -lc 'npm test'
 ```
 Report: `tasks/reports/t20b.md` with the files, what moved out of the route tests, and anything you could not exercise.
