@@ -1,0 +1,387 @@
+/* Title bar drawn by public/titlebar.js for the desktop shell (Tauri).
+   Every rule is scoped under html[data-oa2m-chrome="on"], so a plain
+   browser tab (no data-oa2m-chrome attribute) is completely unaffected. */
+
+html[data-oa2m-chrome="on"] {
+  --oa2m-titlebar-h: 40px;
+}
+
+/* Bar root: first child of <body>, sticks to the viewport top above the
+   modal (z-index 60) and the architecture fullscreen card (z-index 58). */
+html[data-oa2m-chrome="on"] .oa2m-titlebar {
+  --oa2m-close-hover: #c42b1c;
+  position: sticky;
+  top: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--oa2m-titlebar-h);
+  padding: 0 var(--space-2);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 1.2;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-app-region: drag;
+}
+
+/* Unfocused window: dim bar text and glyphs to the secondary tone. */
+html[data-oa2m-chrome="on"] .oa2m-titlebar[data-focused="false"] {
+  color: var(--text-secondary);
+}
+
+/* Interactive descendants opt out of window dragging. */
+html[data-oa2m-chrome="on"] .oa2m-titlebar button,
+html[data-oa2m-chrome="on"] .oa2m-titlebar a,
+html[data-oa2m-chrome="on"] .oa2m-titlebar input,
+html[data-oa2m-chrome="on"] .oa2m-titlebar select {
+  -webkit-app-region: no-drag;
+}
+
+/* Every interactive control gets a visible keyboard focus ring. */
+html[data-oa2m-chrome="on"] .oa2m-titlebar button:focus-visible,
+html[data-oa2m-chrome="on"] .oa2m-titlebar a:focus-visible {
+  outline: 2px solid var(--selection);
+  outline-offset: 1px;
+}
+
+/* macOS traffic-light inset: empty spacer holding the drag area clear. */
+html[data-oa2m-chrome="on"] .oa2m-tb-inset {
+  width: 78px;
+  flex: none;
+}
+
+/* Brand: logo plus product name. */
+html[data-oa2m-chrome="on"] .oa2m-tb-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-logo {
+  width: 20px;
+  height: 20px;
+  display: block;
+  flex: none;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-name {
+  color: var(--text-primary);
+  font-weight: 600;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Workspace pill trigger and overflow trigger share a positioning context. */
+html[data-oa2m-chrome="on"] .oa2m-tb-ws {
+  position: relative;
+  flex: none;
+  min-width: 0;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-more-wrap {
+  position: relative;
+  flex: none;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 320px;
+  padding: 3px 10px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-pill:hover {
+  background: var(--surface-raised);
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-pill[aria-expanded="true"] {
+  border-color: var(--selection);
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-ws-host {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-ws-path {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+/* Palette slot: empty flexible spacer filled in by the palette task (T5). */
+html[data-oa2m-chrome="on"] .oa2m-tb-center {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Status cluster holding the moved dashboard nodes. */
+html[data-oa2m-chrome="on"] .oa2m-tb-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  min-width: 0;
+}
+
+/* Compact the moved nodes to fit the 40px bar. */
+html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill {
+  height: 24px;
+  padding: 2px 10px;
+  font-size: 10.5px;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-status .notices-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-status .drift-chip {
+  align-self: center;
+}
+
+/* Attention pulse on the pill dot (opacity and transform only), shown only
+   while the pill carries an attention or warning tone class from style.css. */
+@keyframes oa2m-tb-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.8); }
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill.amber i,
+html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill.tone-amber i,
+html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill.coral i,
+html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill.tone-coral i {
+  animation: oa2m-tb-pulse var(--dur-slow) var(--ease-out) infinite;
+}
+
+/* The dashboard header pill is redundant while the bar shows the status. */
+html[data-oa2m-chrome="on"] .top .workspace {
+  display: none;
+}
+
+/* Overflow ("more") trigger button. */
+html[data-oa2m-chrome="on"] .oa2m-tb-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  min-width: 32px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-more:hover {
+  background: var(--surface-raised);
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-more[aria-expanded="true"] {
+  border-color: var(--selection);
+}
+
+/* Window controls sit flush at the far right edge of the bar. */
+html[data-oa2m-chrome="on"] .oa2m-tb-controls {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  margin-right: calc(-1 * var(--space-2));
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-btn {
+  width: 46px;
+  height: var(--oa2m-titlebar-h);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  color: currentColor;
+  cursor: pointer;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-btn svg {
+  width: 12px;
+  height: 12px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-btn:hover {
+  background: var(--surface-raised);
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-btn:active {
+  filter: brightness(0.85);
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-btn[data-action="close"]:hover {
+  background: var(--oa2m-close-hover);
+  color: #fff;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-btn[data-action="close"]:active {
+  background: #a32315;
+  filter: none;
+}
+
+/* Popover menus under their triggers. */
+html[data-oa2m-chrome="on"] .oa2m-tb-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 200px;
+  z-index: 71;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-menu[hidden] {
+  display: none;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-more-wrap .oa2m-tb-menu {
+  left: auto;
+  right: 0;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  width: 100%;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-family: var(--font);
+  font-size: 12px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-item:hover {
+  background: var(--selection-soft);
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-item:focus-visible {
+  outline: 2px solid var(--selection);
+  outline-offset: 1px;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-item[aria-disabled="true"] {
+  color: var(--text-secondary);
+  cursor: not-allowed;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-item[aria-checked="true"]::after {
+  content: "\2713\0020";
+  margin-left: auto;
+  color: var(--selection);
+}
+
+/* Inline message after the controls area: warning colour plus a text
+   label, so it is never colour alone; clipped with an ellipsis. */
+html[data-oa2m-chrome="on"] .oa2m-tb-msg {
+  flex: none;
+  min-width: 0;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--warning);
+  font-size: 11px;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-msg[hidden] {
+  display: none;
+}
+
+/* Narrow windows: shed the path first, then the brand name. */
+@media (max-width: 900px) {
+  html[data-oa2m-chrome="on"] .oa2m-tb-ws-path {
+    display: none;
+  }
+  html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill span {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  html[data-oa2m-chrome="on"] .oa2m-tb-name {
+    display: none;
+  }
+}
+
+/* Reduced motion: no transitions or animations anywhere in the bar. */
+@media (prefers-reduced-motion: reduce) {
+  html[data-oa2m-chrome="on"] .oa2m-titlebar,
+  html[data-oa2m-chrome="on"] .oa2m-titlebar *,
+  html[data-oa2m-chrome="on"] .oa2m-titlebar *::before,
+  html[data-oa2m-chrome="on"] .oa2m-titlebar *::after {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* oa2m-chrome-offsets:start
+   Sticky and fixed elements that assume the viewport top must clear the
+   40px bar. These are the only rules allowed to use !important, so they
+   beat the unscoped declarations in style.css. */
+html[data-oa2m-chrome="on"] .inspector {
+  top: calc(var(--oa2m-titlebar-h) + 16px) !important;
+  max-height: calc(100vh - var(--oa2m-titlebar-h) - 32px) !important;
+}
+
+html[data-oa2m-chrome="on"] .map-card.is-fallback-full {
+  top: var(--oa2m-titlebar-h) !important;
+}
+
+html[data-oa2m-chrome="on"] .inspector-scrim {
+  top: var(--oa2m-titlebar-h) !important;
+}
+/* oa2m-chrome-offsets:end */
