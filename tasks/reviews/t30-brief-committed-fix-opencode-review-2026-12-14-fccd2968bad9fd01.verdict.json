@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "t30-brief-committed-fix",
+  "base": "5fcff5dc51c4cda6906a66957e59200aedee096f",
+  "head": "69c47ddf97d7304d72efcc75a94f44f7237ea65f",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/brief-committed.test.mjs",
+      "line": 8,
+      "summary": "The committed-ok scenario is covered by calling briefCommitted directly rather than through the assessor pipeline.",
+      "details": "Test 1 asserts the raw function returns { ok: true } for a base-committed brief, while the assessor-integration path (submit + tick with the real hook) is only asserted for the blocking scenario. The ok path is highly unlikely to diverge through the pipeline because the hook simply forwards committed.ok to the block branch, and the hook itself is unchanged from base, so this is acceptable coverage asymmetry, not a defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/helpers/brief-committed.mjs",
+      "line": 1,
+      "summary": "The createTestAssessor wrapper line is duplicated in 34 test files instead of living in the shared helper.",
+      "details": "Each file redefines `const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });`. The shared stub (okBriefCommitted) itself is single-source as the deliverable required, and the per-file wrapper matches the repo's existing per-file helper-import style, so this is only a mechanical-duplication observation."
+    }
+  ],
+  "checks": [
+    "node --check src/brief-precheck.mjs -> passed",
+    "node --check src/assessment.mjs -> passed",
+    "node --test test/brief-committed.test.mjs test/brief-precheck.test.mjs -> 24/24 pass, 0 fail",
+    "node --test test/brief-committed.test.mjs -> 5/5 pass, 0 fail",
+    "bash -lc 'npm test' -> 2747 tests, 0 fail (node --test over the whole tree)",
+    "Full diff review (git diff 5fcff5d..69c47dd, 1252 lines): existing test files changed only by the okBriefCommitted import, a local createTestAssessor wrapper line, and createAssessor->createTestAssessor call swaps; no assertion weakened or deleted",
+    "Confirmed src/assessment.mjs hook (lines 1618-1626) and src/brief-precheck.mjs are identical at base and head: no production change, no test-mode flag",
+    "Confirmed the blocked-path test exercises the real briefCommitted (no stub in that assessor fixture) and asserts state=blocked, brief path + base in the summary, and dispatched.length === 0"
+  ],
+  "unverified": [
+    "Behavior of the real hook during an actual worker worktree dispatch flow beyond the block test (dispatch is stubbed in all suites; the hook is unchanged from base, so this predates the diff)",
+    "Exhaustive enumeration that no other suite submits dispatch-authorized tasks in a git-less fixture (the green full suite implies none fail, but I did not enumerate every submit call site)"
+  ],
+  "notes": "The diff delivers exactly the stated scope: a new test/brief-committed.test.mjs covering the five required scenarios, a one-line shared stub helper test/helpers/brief-committed.mjs, and mechanical stub wiring into the assessor factories of the existing suites so the full suite passes. The production implementation in src/brief-precheck.mjs and the assessment.mjs hook were left untouched as required. No test-mode flag was introduced and no assertion was weakened or deleted: the only change to existing suites is that createAssessor calls now default briefCommitted to the ok stub, which is the sanctioned mechanism for this fix. The new blocking-path test is the strongest part: it runs the real precheck through submit and tick and asserts the block summary carries the brief path and base and that zero dispatches occur."
+}

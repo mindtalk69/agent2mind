@@ -1,0 +1,21 @@
+{
+  "verdict": "accept",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "t30-brief-committed-fix",
+  "base": "5fcff5dc51c4cda6906a66957e59200aedee096f",
+  "head": "69c47ddf97d7304d72efcc75a94f44f7237ea65f",
+  "findings": [],
+  "checks": [
+    "Confirmed the checkout HEAD equals the reviewed head and inspected the exact base-to-head diff, the original T30 brief, and surrounding briefCommitted and assessment hook code.",
+    "Verified all 32 modified existing test files differ only by the shared okBriefCommitted import, the override-preserving assessor wrapper, and assessor call replacements. No existing assertion was changed or deleted; no production file changed.",
+    "node --check src/brief-precheck.mjs && node --check src/assessment.mjs -> passed.",
+    "node --test test/brief-committed.test.mjs test/brief-precheck.test.mjs -> 24 passed, 0 failed, 0 skipped.",
+    "bash -lc 'npm test' -> exit 0; 2747 tests passed, 0 failed, 0 cancelled, 0 skipped.",
+    "git diff --check 5fcff5dc51c4cda6906a66957e59200aedee096f 69c47ddf97d7304d72efcc75a94f44f7237ea65f -> passed.",
+    "package.json defines no separate lint script."
+  ],
+  "unverified": [
+    "No live worker dispatch or external provider calls were exercised; the new integration test intentionally stubs dispatch and verifies zero calls for an uncommitted brief."
+  ],
+  "notes": "The new tests exercise the real briefCommitted implementation using temporary Git repositories: committed-at-base success, a working-tree-only brief blocked by the real assessor hook with path/base in the summary and zero dispatch calls, modified content without an explicit base refused, lexical path escape refused, and symlink escape refused. The original T30 brief explicitly defines the modified-content case as the no-base/HEAD path, which this test follows. Existing suites use one shared async success stub through the existing dependency-injection seam; caller overrides remain possible. The production implementation and hook are unchanged, with no test-mode flag. Reviewed for scope, simplicity, preserved assertions, and executable acceptance evidence under the pinned Karpathy guidelines."
+}
