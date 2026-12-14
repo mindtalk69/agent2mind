@@ -6,10 +6,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { briefCommitted } from '../src/brief-precheck.mjs';
+import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { readPinnedRoles } from './helpers/pinned-roles.mjs';
 
-function tempRepo(t) {
-  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-brief-committed-'));
+function tempRepo(t, parent = os.tmpdir()) {
+  const projectRoot = fs.mkdtempSync(path.join(parent, 'a2m-brief-committed-'));
   t.after(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', ['-C', projectRoot, ...args], { stdio: 'pipe' });
   const write = (file, contents) => {
@@ -75,7 +76,7 @@ test('blocks a working-tree-only brief before dispatch', async (t) => {
   assert.equal(dispatched.length, 0);
 });
 
-test('dispatches a Hermes-generated gate review brief outside projectRoot', async (t) => {
+test('dispatches a synthetic generated review brief outside projectRoot', async (t) => {
   const { projectRoot, git } = tempRepo(t);
   const base = git('rev-parse', 'HEAD').toString().trim();
   const dispatched = [];
@@ -91,6 +92,127 @@ test('dispatches a Hermes-generated gate review brief outside projectRoot', asyn
   assert.equal(store.get(submitted.job.id).task.generatedBrief, true);
   assert.equal(fs.statSync(brief).mode & 0o777, 0o600);
   assert.equal(dispatched.length, 1);
+});
+
+test('the gate-review lifecycle dispatches producer-written briefs with the real guard', async (t) => {
+  for (const decision of ['retry', 'reassign']) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-brief-review-gate-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const { projectRoot, git, write } = tempRepo(t, dir);
+    const base = git('rev-parse', 'HEAD').toString().trim();
+    write('src/a.mjs', 'export const result = true;\n');
+    git('add', '--', 'src/a.mjs');
+    const tree = git('write-tree').toString().trim();
+    const head = git('commit-tree', tree, '-p', base, '-m', 'implementation').toString().trim();
+    const implementationBranch = 'agent/codex/example';
+    git('branch', implementationBranch, head);
+
+    const lanes = [
+      { agent: 'codex', model: 'implementation', provider: 'openai', capabilities: ['core'] },
+      { agent: 'muse', model: 'review-one', provider: 'meta', capabilities: ['review'] },
+      { agent: 'dsh', model: 'review-two', provider: 'deepseek', capabilities: ['review'] }
+    ];
+    const fleetPath = 'docs/agents/fleet.json';
+    write(fleetPath, JSON.stringify({ lanes }));
+    const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
+    const dispatches = [];
+    const statuses = new Map();
+    let busyAgent;
+    const a = createAssessor({
+      store, briefCommitted, cache: createEvidenceCache({ file: null }),
+      readRoles: () => ({ roles: { reviewer: { provider: 'deepseek', model: 'review-two', reviewerPolicy: 'mandatory' } } }),
+      readCaps: () => ({ generatedAt: new Date().toISOString(), agents: lanes.map(({ agent, model }) => ({
+        id: agent, enabled: true, ready: true, dispatchable: true, currentModel: model,
+        models: [{ id: model, available: true }], capacity: { status: agent === busyAgent ? 'busy' : 'idle' }
+      })) }),
+      readRegistrySnapshot: () => null, readEvents: () => [], record: () => ({}), inbox: () => {}, routingLog: () => {},
+      aa: async () => ({ ok: false, error: 'offline' }), modelgrep: async () => ({ ok: false, error: 'offline' }),
+      ranking: async () => ({ ok: false, error: 'offline' }), assess: async () => ({ ok: true, outcome: 'accept' }),
+      readRunStatus: async (_root, branch) => statuses.get(branch),
+      dispatch: ({ task, lane }) => {
+        const branch = `agent/${lane.agent}/${task.id}-${dispatches.length + 1}`;
+        dispatches.push({ brief: task.brief, agent: lane.agent });
+        return { ok: true, branch };
+      }
+    });
+
+    // Start from the completed implementation, as in review-gate.test.mjs.
+    const submitted = a.submit(task(projectRoot, { base }));
+    assert.equal(submitted.ok, true, submitted.error);
+    const implementation = store.put({ ...submitted.job, state: 'verifying', steps: {
+      dispatch: { branch: implementationBranch, agent: 'codex', model: 'implementation', status: 'acknowledged' }
+    } });
+    const firstTick = await a.tick();
+    const [reviewId] = store.get(implementation.id).steps.reviewGate.jobs;
+    assert.deepEqual(firstTick.triggered, [{ id: reviewId, reason: 'review gate' }]);
+    const review = store.get(reviewId);
+    const { brief, reviewOf } = review.task;
+    assert.ok(path.isAbsolute(brief));
+    assert.ok(path.relative(fs.realpathSync(projectRoot), fs.realpathSync(brief)).startsWith(`..${path.sep}`));
+    assert.equal(fs.statSync(brief).mode & 0o777, 0o600);
+    assert.equal(reviewOf.assessmentId, implementation.id);
+    assert.equal(reviewOf.run, implementation.run);
+    assert.equal(reviewOf.base, base);
+    assert.equal(reviewOf.head, head);
+    assert.equal(reviewOf.agent, 'dsh');
+    assert.equal(review.state, 'dispatched', review.summary);
+    assert.equal(review.task.generatedBrief, true);
+    assert.deepEqual(dispatches, [{ brief, agent: reviewOf.agent }]);
+
+    const reassess = a.decide({ assessmentId: reviewId, decision: 'reassess', by: 'claude' });
+    assert.equal(reassess.ok, true, reassess.error);
+    await a.tick();
+    const reassessed = store.get(reassess.job.id);
+    assert.equal(reassessed.run, review.run + 1);
+    assert.equal(reassessed.state, 'dispatched', reassessed.summary);
+    assert.equal(reassessed.task.generatedBrief, true);
+    assert.deepEqual(reassessed.task.reviewOf, reviewOf);
+    assert.equal(dispatches.length, 2);
+
+    statuses.set(reassessed.steps.dispatch.branch, { state: 'failed', exit: 1, commits: 0 });
+    await a.tick();
+    const held = store.get(implementation.id);
+    assert.equal(held.state, 'awaiting-orchestrator', held.summary);
+    assert.equal(held.steps.reviewGate.failureHold, reassessed.id);
+    const replacement = a.decide({ assessmentId: reassessed.id, decision, by: 'claude' });
+    assert.equal(replacement.ok, true, replacement.error);
+    const resumed = store.get(implementation.id);
+    assert.equal(resumed.state, 'verifying');
+    assert.deepEqual(resumed.steps.reviewGate.jobs, [replacement.job.id]);
+    assert.equal(resumed.steps.reviewGate.replaced[0].failed, reassessed.id);
+    const replacementAgent = decision === 'retry' ? 'dsh' : 'muse';
+    await a.tick();
+    const replaced = store.get(replacement.job.id);
+    assert.equal(replaced.state, 'dispatched', replaced.summary);
+    assert.equal(replaced.task.reviewOf.assessmentId, implementation.id);
+    assert.equal(replaced.task.reviewOf.run, implementation.run);
+    assert.equal(replaced.task.reviewOf.agent, replacementAgent);
+    assert.equal(replaced.task.generatedBrief, true);
+    assert.equal(dispatches.length, 3);
+    assert.deepEqual(dispatches.at(-1), { brief: replaced.task.brief, agent: replacementAgent });
+
+    // A busy reviewer leaves the next assessment qualified until the fleet changes.
+    busyAgent = replacementAgent;
+    const queuedReassess = a.decide({ assessmentId: replaced.id, decision: 'reassess', by: 'claude' });
+    assert.equal(queuedReassess.ok, true, queuedReassess.error);
+    await a.tick();
+    const queued = store.get(queuedReassess.job.id);
+    assert.equal(queued.state, 'qualified', queued.summary);
+    assert.deepEqual(queued.requires, ['capacity']);
+    assert.equal(dispatches.length, 3);
+
+    write(fleetPath, JSON.stringify({ lanes, policy: { maxConcurrentCeiling: 2 } }));
+    busyAgent = undefined;
+    const fleetTick = await a.tick();
+    assert.deepEqual(fleetTick.triggered, [{ id: queued.id, reason: 'fleet assignment changed' }]);
+    const dispatched = store.get(queued.id);
+    assert.equal(dispatched.run, queued.run + 1);
+    assert.equal(dispatched.state, 'dispatched', dispatched.summary);
+    assert.equal(dispatched.task.generatedBrief, true);
+    assert.deepEqual(dispatched.task.reviewOf, replaced.task.reviewOf);
+    assert.equal(dispatches.length, 4);
+    assert.deepEqual(dispatches.at(-1), { brief: replaced.task.brief, agent: replacementAgent });
+  }
 });
 
 for (const [name, input, options] of [
@@ -122,7 +244,7 @@ for (const [name, input, options] of [
   });
 }
 
-test('decide keeps genuine generated review provenance through reassess, retry, and reassign', async (t) => {
+test('decide keeps synthetic generated review provenance through reassess, retry, and reassign', async (t) => {
   for (const decision of ['reassess', 'retry', 'reassign']) {
     const { projectRoot, git } = tempRepo(t);
     const base = git('rev-parse', 'HEAD').toString().trim();
@@ -168,7 +290,7 @@ test('decide cannot restore forged generatedBrief provenance', async (t) => {
   }
 });
 
-test('fleet reassessment keeps stored generated-review provenance private', async (t) => {
+test('fleet reassessment keeps synthetic generated-review provenance and rejects a forged marker', async (t) => {
   const { projectRoot, git, write } = tempRepo(t);
   const base = git('rev-parse', 'HEAD').toString().trim();
   const dispatched = [];
