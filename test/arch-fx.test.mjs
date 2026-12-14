@@ -20,7 +20,7 @@ test('every ripple color is a theme token and unknown states stay silent', () =>
   assert.equal(FX.tokenForState('completed'), '--status-completed-fg');
   assert.equal(FX.tokenForState('unknown'), null);
   assert.equal(FX.tokenForState(''), null);
-  const css = read('style.css');
+  const css = read('tokens.css') + '\n' + read('style.css');
   for (const token of new Set(Object.values(FX.STATE_TOKENS))) assert.ok(css.includes(token + ':'), token + ' is defined in the theme');
 });
 
@@ -59,7 +59,7 @@ test('the effects layer is loaded and never writes map text or state', () => {
   assert.match(read('index.html'), /<script src="\/arch-fx\.js" defer><\/script>/);
   const src = read('arch-fx.js');
   assert.doesNotMatch(src, /\.textContent\s*=|\.innerHTML\s*=|dataset\.execState\s*=|dataset\.activity\s*=/);
-  const css = read('style.css');
+  const css = read('tokens.css') + '\n' + read('style.css');
   assert.match(css, /\.arch-root\[data-motion="off"\] \.map-fx\{display:none\}/);
   assert.match(css, /prefers-reduced-motion: reduce\)\{\s*body:not\(\.motion-forced\) \.map-fx\{display:none\}/);
 });
