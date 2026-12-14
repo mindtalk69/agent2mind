@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { createAssessor, createAssessmentStore, startAssessmentSupervisor } from '../src/assessment.mjs';
 import { createPlanStore, authorizePlan } from '../src/plan.mjs';
 import { submitReadyPlanTasks } from '../src/plan-intake.mjs';
 
@@ -342,4 +342,114 @@ test('tick(), submitReadyPlanTasks(), and decide() duplicate check use view() wi
   assert.equal(dup.job.id, replacement.id);
   assert.equal(listCalls, 0);
   assert.doesNotThrow(() => { dup.job.task.acceptance.push('mutable'); });
+});
+
+test('startAssessmentSupervisor().kick() on accepted job calls store.list() 0 times and structuredClone 0 times', async (t) => {
+  const { dir, file, store, root, caps } = projectFixture(t);
+  fs.writeFileSync(file, line({
+    id: 'asm-accepted-1',
+    taskId: 'accepted-1',
+    project: 'proj',
+    state: 'accepted',
+    task: { id: 'accepted-1', project: 'proj', projectRoot: root },
+    steps: {}
+  }));
+
+  let listCalls = 0;
+  let viewCalls = 0;
+  const wrappedStore = {
+    ...store,
+    list() { listCalls += 1; return store.list(); },
+    view() { viewCalls += 1; return store.view(); }
+  };
+
+  const assessor = createAssessor({
+    store: wrappedStore,
+    planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
+    planIntake: false,
+    now: () => NOW,
+    readCaps: () => caps,
+    readProviderCredits: () => null,
+    readRegistrySnapshot: () => null,
+    readRegistryVersion: () => null,
+    readFleet: () => ({ ok: false, error: 'stubbed' }),
+    readEvents: () => [],
+    readRoles: () => ({ roles: { reviewer: { reviewerPolicy: 'advisory' } } }),
+    readVerdicts: async () => [],
+    readProcessLines: () => [],
+    readRunStatus: async () => ({ state: 'running' }),
+    readStatus: async () => ({ state: 'running' }),
+    dispatch: async () => ({ ok: false, error: 'stubbed' }),
+    assess: async () => ({ ok: false, error: 'stubbed' }),
+    exec: async () => ({ stdout: '', stderr: '' }),
+    record: () => ({ ok: true, event: {} }),
+    inbox: () => {},
+    routingLog: () => {}
+  });
+
+  const supervisor = startAssessmentSupervisor({
+    assessor,
+    intervalMs: 60_000,
+    watch: () => ({ on() {}, close() {} })
+  });
+  t.after(() => supervisor.stop());
+
+  let cloneCalls = 0;
+  const originalStructuredClone = globalThis.structuredClone;
+  globalThis.structuredClone = function countingStructuredClone(value, options) {
+    cloneCalls += 1;
+    return originalStructuredClone(value, options);
+  };
+  try {
+    await supervisor.kick();
+  } finally {
+    globalThis.structuredClone = originalStructuredClone;
+  }
+
+  assert.equal(listCalls, 0);
+  assert.equal(cloneCalls, 0);
+  assert.ok(viewCalls >= 2, `expected store.view() calls from tick and watcher refresh, got ${viewCalls}`);
+});
+
+test('submit() superseding an open revision leaves cached view() objects untouched', (t) => {
+  const { store } = fixture(t);
+  const first = store.submit({
+    id: 'superseded-task',
+    project: 'proj',
+    objective: 'v1',
+    acceptance: ['a'],
+    files: ['src/a.mjs']
+  }, { now: NOW });
+  store.put({
+    ...first.job,
+    lease: { owner: 'worker-1', until: new Date(NOW + 60_000).toISOString() },
+    steps: { local: { marker: 'v1' } }
+  });
+
+  const before = store.view();
+  assert.equal(before.length, 1);
+  assert.ok(Object.isFrozen(before[0]));
+  assert.ok(Object.isFrozen(before[0].steps.local));
+
+  const second = store.submit({
+    id: 'superseded-task',
+    project: 'proj',
+    objective: 'v2',
+    acceptance: ['b'],
+    files: ['src/b.mjs']
+  }, { now: NOW + 1000 });
+
+  assert.equal(second.duplicate, false);
+  assert.equal(before[0].state, 'queued');
+  assert.equal(before[0].steps.local.marker, 'v1');
+  assert.doesNotThrow(() => { second.job.task.acceptance.push('c'); });
+
+  const after = store.view();
+  assert.equal(after.length, 2);
+  const superseded = after.find((row) => row.id === first.job.id);
+  assert.equal(superseded.state, 'superseded');
+  assert.equal(superseded.supersededBy, second.job.id);
+  assert.equal(superseded.lease, null);
+  assert.equal(superseded.steps.local.marker, 'v1');
+  assert.equal(store.get(first.job.id).steps.local.marker, 'v1');
 });

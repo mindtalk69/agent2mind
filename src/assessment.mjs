@@ -658,7 +658,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         for (const other of all.values()) {
           if (other.id === failed?.id) continue;
           if (other.taskId === task.id && other.project === task.project && other.id !== id && OPEN_STATES.has(other.state)) {
-            write({ ...other, state: 'superseded', supersededBy: id, lease: null, updatedAt: iso(now) });
+            write(structuredClone({ ...other, state: 'superseded', supersededBy: id, lease: null, updatedAt: iso(now) }));
           }
         }
         const at = iso(now);
@@ -675,7 +675,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
             .map((peer) => all.get(peer))
             .filter((peer) => peer?.state === 'cancelled' && !peer.steps.dispatch
               && peer.task.reviewOf?.run === parent.run && peer.summary === gateReviewDropSummary(peer.task.reviewOf, parent))
-            .map((peer) => ({ ...peer, state: 'queued', summary: null, updatedAt: at })) : [];
+            .map((peer) => structuredClone({ ...peer, state: 'queued', summary: null, updatedAt: at })) : [];
           // Keep registration and reopening under the same lock as claiming or dropping the review.
           append({ ...job, updatedAt: at }, { ...failed, state: 'superseded', supersededBy: id, lease: null, updatedAt: at },
             { ...parent, ...resumed, steps, updatedAt: at }, ...peers);
@@ -2947,7 +2947,8 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
     }, () => { storeWatcher = null; });
   };
   const refreshWorktreeWatchers = async () => {
-    const dirs = await dispatchedWorktreeDirs(store?.list?.() || [], a.deps?.exec ?? execAsync);
+    const jobs = typeof store?.view === 'function' ? store.view() : (store?.list?.() || []);
+    const dirs = await dispatchedWorktreeDirs(jobs, a.deps?.exec ?? execAsync);
     if (stopped) return;
     for (const [dir, watcher] of worktreeWatchers) {
       if (dirs.has(dir)) continue;
