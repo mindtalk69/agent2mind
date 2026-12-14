@@ -79,45 +79,33 @@ test('restart re-emits a terminal event recorded as pending after an emit crash,
   assert.equal(restarted.deps.store.get(s.job.id).steps.completion.terminalEmit.pending, false);
 });
 
-test('failure replay after a first emit and restart keeps one deterministic result.reported', async (t) => {
+test('a second result.reported for the same failed run records no new JSONL line', async (t) => {
   const s = setup(t, { status: 'failed exit=1 commits=0' });
   const original = s.assessor.deps.record;
-  let interrupted = false;
+  const captured = [];
   s.assessor.deps.record = (event) => {
-    const result = original(event);
-    if (event.type === 'result.reported' && !interrupted) {
-      interrupted = true;
-      throw new Error('simulated interruption after result.reported');
-    }
-    return result;
-  };
-  await s.assessor.tick();
-  assert.equal(events(s, 'result.reported').length, 1);
-  const restarted = restart(s, original);
-  await restarted.tick();
-  const emitted = events(s, 'result.reported');
-  assert.equal(emitted.length, 1);
-  assert.equal(emitted[0].id, `${s.job.id}:${s.job.run}:result.reported`);
-});
-
-test('failure replay after an emit throw reaches one result.reported after restart ticks', async (t) => {
-  const s = setup(t, { status: 'failed exit=1 commits=0' });
-  const original = s.assessor.deps.record;
-  let crashed = false;
-  s.assessor.deps.record = (event) => {
-    if (event.type === 'result.reported' && !crashed) {
-      crashed = true;
-      throw new Error('simulated result emit crash');
-    }
+    if (event.type === 'result.reported') captured.push(event);
     return original(event);
   };
   await s.assessor.tick();
-  assert.equal(events(s, 'result.reported').length, 0);
-  const restarted = restart(s, original);
-  await restarted.tick();
-  await restarted.tick();
+  assert.equal(captured.length, 1);
   assert.equal(events(s, 'result.reported').length, 1);
   assert.equal(events(s, 'result.reported')[0].id, `${s.job.id}:${s.job.run}:result.reported`);
+
+  const beforeLines = fs.readFileSync(s.coordinationFile, 'utf8').trim().split('\n').length;
+  const duplicate = original(captured[0]);
+  assert.equal(duplicate.ok, true);
+  assert.equal(duplicate.duplicate, true);
+  const afterLines = fs.readFileSync(s.coordinationFile, 'utf8').trim().split('\n').length;
+  assert.equal(afterLines, beforeLines);
+
+  // Replaying the same failed run after an unpersisted transition still yields one result.reported JSONL line.
+  s.store.put({ ...s.job, state: 'dispatched', steps: { ...s.job.steps, completion: undefined } });
+  await restart(s, original).tick();
+  const rawReported = fs.readFileSync(s.coordinationFile, 'utf8').trim().split('\n')
+    .filter((line) => JSON.parse(line).type === 'result.reported');
+  assert.equal(rawReported.length, 1);
+  assert.equal(events(s, 'result.reported').length, 1);
 });
 
 test('success emits worker.done and the verifying owner report and inbox notice', async (t) => {
@@ -163,32 +151,26 @@ test('replaying an id older than 2000 newer records appends no raw JSONL line', 
   assert.equal(after, before);
 });
 
-test('failure acknowledges terminalEmit after block so subsequent ticks do not re-emit result.reported', async (t) => {
-  const s = setup(t, { status: 'failed exit=1 commits=0' });
-  const original = s.assessor.deps.record;
-  const calls = [];
-  s.assessor.deps.record = (event) => {
-    calls.push(event);
-    return original(event);
-  };
-  await s.assessor.tick();
-  await s.assessor.tick();
-  await restart(s, s.assessor.deps.record).tick();
-  const saved = s.store.get(s.job.id);
-  assert.equal(saved.state, 'awaiting-orchestrator');
-  assert.equal(saved.steps.completion.terminalEmit.pending, false);
-  assert.equal(calls.filter((event) => event.type === 'result.reported').length, 1);
-  assert.equal(events(s, 'result.reported').length, 1);
-});
+for (const failureResult of [{ ok: false }, { disabled: true }]) {
+  test(`terminalEmit is not acknowledged when recorder returns ${JSON.stringify(failureResult)}`, async (t) => {
+    const s = setup(t);
+    const original = s.assessor.deps.record;
+    s.assessor.deps.record = () => failureResult;
+    await s.assessor.tick();
+    let saved = s.store.get(s.job.id);
+    assert.equal(saved.state, 'verifying');
+    assert.equal(saved.steps.completion.terminalEmit.pending, true);
+    assert.equal(saved.steps.completion.terminalEmit.emittedAt, undefined);
+    assert.equal(events(s, 'worker.done').length, 0);
 
-test('failure acknowledges terminalEmit when record returns undefined', async (t) => {
-  const s = setup(t, { status: 'failed exit=1 commits=0' });
-  const calls = [];
-  s.assessor.deps.record = (event) => { calls.push(event); };
-  await s.assessor.tick();
-  await s.assessor.tick();
-  const saved = s.store.get(s.job.id);
-  assert.equal(saved.state, 'awaiting-orchestrator');
-  assert.equal(saved.steps.completion.terminalEmit.pending, false);
-  assert.equal(calls.filter((event) => event.type === 'result.reported').length, 1);
-});
+    await restart(s, () => failureResult).tick();
+    saved = s.store.get(s.job.id);
+    assert.equal(saved.steps.completion.terminalEmit.pending, true);
+    assert.equal(events(s, 'worker.done').length, 0);
+
+    await restart(s, original).tick();
+    saved = s.store.get(s.job.id);
+    assert.equal(saved.steps.completion.terminalEmit.pending, false);
+    assert.equal(events(s, 'worker.done').length, 1);
+  });
+}

@@ -1,37 +1,27 @@
-# T6b core findings — assessment-store closure
+# T6b core findings — assessment-store closure (narrowed scope)
 
-Reviewed and corrected on 2026-12-14.
+Updated on 2026-12-14 (Fix 5).
 
-## F1 — lease-owner check and save
+## Scope and what is covered
 
-**Fixed.** `createAssessmentStore().claim()` performs the owner/expiry check and journal append under `withStoreLock()`.
+1. **Success-path terminal event (`worker.done`) and owner notice:** In `ingestCompletion()`, `store.markTerminalEmitPending()` atomically records `state: 'verifying'` and a durable pending `worker.done` record under `withStoreLock()` using the deterministic id `<jobId>:<run>:worker.done`. It then emits the owner `supervision.report` and `deps.inbox` notice (`emitReport()`), and calls `emitPendingTerminal()` to record `worker.done`. On restart or subsequent ticks, `tick()` replays any unacknowledged `terminalEmit.pending` record and acknowledges it (`acknowledgeTerminalEmit()`) only when `deps.record()` returns `rec?.ok === true` (so `{ ok: false }`, `{ disabled: true }`, or thrown errors leave `pending: true`). `claimCompletion()` also rejects re-entry when `terminalEmit` is already present for the run.
+2. **Failure-path `result.reported` deduplication:** `api.failure()` is restored to its `main` state transitions, `block()`, `decide()`, scheduled recovery, and plain `emit(next, 'result.reported', ...)` call order (with `persistFailureTerminal` and all failure-side `terminalEmit` markers removed). The `result.reported` event carries the deterministic id `<jobId>:<run>:result.reported`, so replaying `result.reported` for the same failed run after a crash is deduplicated by `recordCoordination()` without appending another JSONL line.
+3. **Coordination idempotency over all history (`S1`):** `recordCoordination()` checks all indexed history via `readIndex()` for `(event.id, event.correlationId)` rather than a bounded `MAX_EVENTS` slice, so replaying an id older than 2000 newer records appends no raw JSONL line. `readCoordination()` also accepts `limit: Infinity` for unbounded reads.
+4. **No new job states or coordination event types:** All existing job states and coordination event types are unchanged.
 
-## F2 — terminal state and coordination emit
+## Deleted failure-outbox tests (`test/assessment-terminal-emit.test.mjs`)
 
-**Fixed for both terminal outcomes.** Success writes `verifying` with a durable pending `worker.done` record; failure writes its failure metadata, transitions out of `dispatched`, and writes a durable pending `result.reported` record atomically under `withStoreLock()` (via `markTerminalEmitPending()`, which rejects re-entry once `terminalEmit` is recorded for the run; `claimCompletion()` likewise refuses a run that already has `terminalEmit`). Both terminal event ids are deterministic: `<assessment-id>:<run>:<event-type>`. The supervisor replays pending terminal emissions at startup and on subsequent ticks, then acknowledges them only after recording succeeds (`rec?.ok !== false`).
+The following failure-outbox tests from round 3 no longer apply after restoring `api.failure()` to `main` and requiring `rec?.ok === true`, and were removed:
 
-### Cause of the 9 double-report regressions
+1. `failure replay after a first emit and restart keeps one deterministic result.reported`
+2. `failure replay after an emit throw reaches one result.reported after restart ticks`
+3. `failure acknowledges terminalEmit after block so subsequent ticks do not re-emit result.reported`
+4. `failure acknowledges terminalEmit when record returns undefined`
 
-1. `api.failure()` called `emitPendingTerminal(next)` without assigning its return value (`next = emitPendingTerminal(next)`), while `persistFailureTerminal()` kept `state: job.state` (`'dispatched'`) and `claim`. Calling `block(next, ...)` then persisted the stale `next` (with `terminalEmit.pending: true`), overwriting `acknowledgeTerminalEmit()`'s `pending: false`. Subsequent ticks (in `tick()`'s pending-terminal recovery loop) and overlapping ticks (in `ingestCompletion()`'s `store.get(pending.id)` pending-terminal branch) re-emitted `result.reported` a second time. Because `recordCoordination()` returns `{ ok: true, duplicate: true }` on duplicates and `test/completion.test.mjs` records every event with `result.ok`, the 8 completion failure tests saw `result.reported` twice.
-2. `emitPendingTerminal()` required `rec?.ok` to be truthy before calling `acknowledgeTerminalEmit()`. Mock recorders that return `undefined` (such as `test/assessment-orphaned-run.test.mjs`) never acknowledged `terminalEmit`, leaving `pending: true` so the following tick re-emitted `result.reported`.
-3. Round 2's `failureTerminal` flag in `api.failure()` had no effect because the second emit ran through `tick()`'s `emitPendingTerminal()` recovery loop and `ingestCompletion()`'s `pendingTerminal` branch without re-entering `api.failure()`. `failureTerminal` has been removed.
+## Known limits
 
-### Tested interruption boundaries
-
-1. **Success (`worker.done`):** `deps.record` throws before recording `worker.done`; restart ticks emit and acknowledge one `worker.done` with deterministic id `<jobId>:<run>:worker.done`.
-2. **Failure boundary (a):** `result.reported` records successfully, then `deps.record` throws before `acknowledgeTerminalEmit()`. Restart `tick()` replays the same deterministic id `<jobId>:<run>:result.reported`, `recordCoordination()` deduplicates it, and the coordination journal keeps one event.
-3. **Failure boundary (b):** `deps.record` throws before recording `result.reported`. The durable pending marker remains; restart ticks retry until one event is recorded and acknowledged.
-
-### Success-path loss window (`markTerminalEmitPending` -> `emitReport`)
-
-On the success path in `ingestCompletion()`, `store.markTerminalEmitPending()` persists `state: 'verifying'` and the pending `worker.done` record, and then `emitReport(job, 'verifying', job.summary, [])` emits the owner `supervision.report` and calls `deps.inbox(rec.event)` before `emitPendingTerminal(job)`. Because `emitReport` is not part of `terminalEmit`, if the process dies between `markTerminalEmitPending()` and `emitReport()`, restart recovery re-emits and acknowledges `worker.done` only — the owner `supervision.report` coordination event and `deps.inbox` verifying notice are lost.
-
-### Coordination idempotency (`S1`)
-
-`recordCoordination()` checks all indexed history for `(event.id, event.correlationId)` via `readIndex()` rather than a bounded `MAX_EVENTS` slice, so replaying an event id older than 2000 newer records does not append another JSONL line.
-
-No job states or coordination event types changed.
-
-## Remaining limits
-
-This coverage does not make a real process kill atomic across an arbitrary filesystem write boundary. Concurrent writers in separate processes to `coordination.jsonl` are also not serialized by a file lock in `recordCoordination()` and are not exercised by these tests.
+1. **Failure transition is not crash-recoverable:** `api.failure()` spans multiple writes (`save`, `emit`, `block()` / `decide()` / scheduled recovery). A crash inside the failure transition can leave the job in an intermediate state or lose a failure report (`result.reported`, `assessment.blocked`, or `supervision.report`).
+2. **Reassessment (`reassess`) does not carry pending terminal events:** `terminalEmit` lives inside `steps.completion` for the current `run`. Authorizing `decide({ decision: 'reassess' })` increments `run` and resets `steps: {}`, so an unacknowledged `terminalEmit` from the prior run is not carried across `reassess`.
+3. **Success-path owner notice loss window:** `store.markTerminalEmitPending()` commits `state: 'verifying'` and the pending `worker.done` record before `emitReport()` runs. A crash between `markTerminalEmitPending()` and `emitReport()` replays `worker.done` on restart, but loses the owner `supervision.report` coordination event and `deps.inbox` verifying notice.
+4. **No cross-process lock in `recordCoordination()`:** `recordCoordination()` performs its `readIndex()` duplicate check and file append without an inter-process lock, so concurrent writers in separate processes to `coordination.jsonl` are not serialized.
+5. **Simulated boundaries only:** Crash and interruption tests inject recorder exceptions or return values and reconstruct `createAssessmentStore` / `createAssessor` in-process; no real OS process kill (`SIGKILL`), power-loss, or torn-append filesystem test was run.
