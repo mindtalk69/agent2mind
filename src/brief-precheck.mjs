@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileAsync } from './exec-file.mjs';
 import { FILE_RULES } from './task-type-lint.mjs';
 
 const testPatterns = FILE_RULES.find(({ type }) => type === 'tests').patterns;
@@ -8,6 +9,43 @@ const isTest = (file) => testPatterns.some((pattern) => pattern.test(file));
 const sourceExtensions = ['.mjs', '.js', '.cjs', '.ts', '.tsx', '.jsx'];
 const maxTestBytes = 1024 * 1024;
 const maxTestCandidates = 2000;
+const gitTimeoutMs = 5000;
+
+/**
+ * Verify that a dispatch brief is available from the commit used to create the
+ * worker worktree. Paths are resolved through realpath so a symlink cannot
+ * escape the project root.
+ */
+export async function briefCommitted({ projectRoot, brief, base = null, exec = execFileAsync } = {}) {
+  if (!projectRoot || !brief) return { ok: false, reason: 'brief path is required' };
+  try {
+    const root = await fs.promises.realpath(projectRoot);
+    const candidate = path.resolve(root, brief);
+    const requested = path.relative(root, candidate);
+    if (!requested || requested.startsWith(`..${path.sep}`) || requested === '..' || path.isAbsolute(requested)) {
+      return { ok: false, reason: 'brief is outside projectRoot' };
+    }
+    let target;
+    try { target = await fs.promises.realpath(candidate); }
+    catch (error) { return { ok: false, reason: error.code === 'ENOENT' ? 'brief does not exist' : error.message }; }
+    const relative = path.relative(root, target);
+    if (!relative || relative.startsWith(`..${path.sep}`) || relative === '..' || path.isAbsolute(relative)) {
+      return { ok: false, reason: 'brief is outside projectRoot' };
+    }
+    const relpath = relative.split(path.sep).join('/');
+    const options = { timeout: gitTimeoutMs, maxBuffer: 1024 * 1024 };
+    if (base) {
+      await exec('git', ['-C', root, 'cat-file', '-e', `${base}:${relpath}`], options);
+    } else {
+      await exec('git', ['-C', root, 'ls-files', '--error-unmatch', '--', relpath], options);
+      await exec('git', ['-C', root, 'diff', '--quiet', 'HEAD', '--', relpath], options);
+    }
+    return { ok: true };
+  } catch (error) {
+    const detail = String(error?.stderr || error?.message || error).trim().replace(/\s+/g, ' ');
+    return { ok: false, reason: detail || 'git check failed' };
+  }
+}
 
 // Consume comments and strings before looking for imports in code. Capture only
 // quoted specifiers in static imports, dynamic imports and require calls.
