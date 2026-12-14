@@ -21,6 +21,8 @@ import {
   createPlanStore, validatePlan, applyValidation, authorizePlan, authorizeRecovery
 } from '../src/plan.mjs';
 import { readPinnedRoles } from './helpers/pinned-roles.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const BIN = fileURLToPath(new URL('../bin/agent-project', import.meta.url));
 
@@ -461,7 +463,7 @@ function assessmentFixture(t, { runtime = 'agent-dispatch', dispatchResult = nul
     ...agentOverrides
   };
   const events = [];
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     readRoles: readPinnedRoles,
     store,
     planStore,

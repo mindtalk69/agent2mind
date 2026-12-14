@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-hold-first-failure-'));
 after(() => fs.rmSync(state, { recursive: true, force: true }));
@@ -21,7 +23,7 @@ for (const { label, failures, reason } of [
   test(`a failed verify rung reports ${label}`, async () => {
     const projectRoot = fs.mkdtempSync(path.join(state, 'fixture-'));
     const store = createAssessmentStore({ file: path.join(projectRoot, 'jobs.jsonl') });
-    const assessor = createAssessor({
+    const assessor = createTestAssessor({
       store,
       runQualityGate: () => assert.fail('the saved gate result should be reused'),
       readRoles: () => ({ reviewer: { reviewerPolicy: 'mandatory' } }),

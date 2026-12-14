@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const DISPATCHED_AT = Date.parse('2026-12-04T10:00:00Z');
 const BRANCH = 'agent/codex/orphaned';
@@ -22,7 +24,7 @@ function fixture(t, runtime = 'agent-dispatch') {
   let samples = 0;
   const failures = [];
   const events = [];
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, now: () => now,
     readStatus: async () => status,
     readProcessLines: () => { samples++; return typeof lines === 'function' ? lines() : lines; },

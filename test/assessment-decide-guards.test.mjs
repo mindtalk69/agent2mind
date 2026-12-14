@@ -6,13 +6,15 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore, JOB_STATES } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { readPinnedRoles } from './helpers/pinned-roles.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 function setup(t, state) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-decide-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
   const events = [];
-  const assessor = createAssessor({ readRoles: readPinnedRoles, store, record: (e) => {
+  const assessor = createTestAssessor({ readRoles: readPinnedRoles, store, record: (e) => {
     events.push({ ...e, persistedState: store.get(e.data.assessmentId).state }); return {};
   } });
   store.put({ id: 'asm-test', taskId: 'test', state, steps: {}, lease: null,
@@ -92,13 +94,13 @@ function setupRun(t, { onRecord, authorizeDispatch = true, ...overrides } = {}) 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'jobs.jsonl');
   const store = createAssessmentStore({ file });
-  const decisionAssessor = createAssessor({ readRoles: readPinnedRoles, store: createAssessmentStore({ file }), record: () => ({}) });
+  const decisionAssessor = createTestAssessor({ readRoles: readPinnedRoles, store: createAssessmentStore({ file }), record: () => ({}) });
   const agent = { id: 'codex', enabled: true, ready: true, dispatchable: true,
     currentModel: 'test-model', models: [{ id: 'test-model', available: true }] };
   const events = [];
   const inbox = [];
   const dispatches = [];
-  const assessor = createAssessor({ readRoles: readPinnedRoles,
+  const assessor = createTestAssessor({ readRoles: readPinnedRoles,
     store, cache: createEvidenceCache({ file: null }),
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },

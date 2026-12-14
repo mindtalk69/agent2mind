@@ -11,6 +11,8 @@ import { workerScope, resetWorkerScopeProbeCache } from '../src/runtimes/agent-d
 import { createAssessor, defaultDispatch } from '../src/assessment.mjs';
 import { saveProviderKey } from '../src/provider-vault.mjs';
 import { readPinnedRoles } from './helpers/pinned-roles.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 test('agent-dispatch is the built-in default runtime', () => {
   const adapter = getAdapter({});
@@ -150,7 +152,7 @@ test('assessment dispatch invokes the registered runtime with the supplied execu
   registerAdapter(adapter);
   assert.equal(getAdapter({ runtime: adapter.id }), adapter);
   assert.ok(listAdapters().includes(adapter.id));
-  const assessor = createAssessor({ readRoles: readPinnedRoles, execDispatch });
+  const assessor = createTestAssessor({ readRoles: readPinnedRoles, execDispatch });
   const result = await assessor.deps.dispatch({
     task: { id: 'test-task' }, lane: { runtime: adapter.id }, job: { id: 'asm-test' }
   });
@@ -160,7 +162,7 @@ test('assessment dispatch invokes the registered runtime with the supplied execu
 test('assessment dispatch reports an unknown runtime without spawning', async () => {
   const lane = { agent: 'codex', runtime: 'nope' };
   assert.throws(() => getAdapter(lane), { message: 'unknown_runtime:nope' });
-  const assessor = createAssessor({ readRoles: readPinnedRoles, execDispatch: async () => assert.fail('dispatcher must not spawn') });
+  const assessor = createTestAssessor({ readRoles: readPinnedRoles, execDispatch: async () => assert.fail('dispatcher must not spawn') });
   const result = await assessor.deps.dispatch({ task: { id: 'test-task' }, lane, job: { id: 'asm-test' } });
   assert.deepEqual(result, { ok: false, error: 'unknown_runtime', detail: 'unknown_runtime:nope' });
 });

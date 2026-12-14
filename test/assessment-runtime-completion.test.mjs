@@ -8,6 +8,8 @@ import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { readRunStatus } from '../src/completion.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { registerAdapter } from '../src/runtime-adapter.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const runtime = 'fake-a2a';
 const runs = new Map();
@@ -69,7 +71,7 @@ async function fixture(t, { runtime: laneRuntime = runtime, readRunStatus: local
     assess: async () => ({ ok: true, outcome: 'accept' }),
     ...(localStatus ? { dispatch: () => ({ ok: true, branch: 'agent/codex/local-result' }) } : {})
   };
-  const assessor = createAssessor({ ...assessorOptions, store });
+  const assessor = createTestAssessor({ ...assessorOptions, store });
   const { job } = assessor.submit({
     id: 'remote-task', projectRoot, brief, objective: 'Write a result', deliverable: 'result',
     acceptance: ['the result exists'], files: ['src/result.txt'], verify: 'test -f src/result.txt',
@@ -78,7 +80,7 @@ async function fixture(t, { runtime: laneRuntime = runtime, readRunStatus: local
   await assessor.run(job.id);
   return {
     projectRoot, git, assessor, store, inbox, events, id: job.id, current: () => store.get(job.id),
-    restart: () => createAssessor({ ...assessorOptions, store: openStore() }),
+    restart: () => createTestAssessor({ ...assessorOptions, store: openStore() }),
     status: (value) => runs.set(projectRoot, value)
   };
 }

@@ -10,6 +10,8 @@ import {
 } from '../src/assessment.mjs';
 import { createEvidenceCache, orderEvidenceShortlist, sameModelId } from '../src/model-evidence.mjs';
 import { createPlanStore } from '../src/plan.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const NOW = Date.parse('2026-12-10T12:00:00.000Z');
 const AT = new Date(NOW).toISOString();
@@ -199,7 +201,7 @@ function runFixture(t, { unavailable = false } = {}) {
         context_length: 100000, max_output: 1000, pricing: { prompt: 1, completion: 2, extra: 3 } }
     })
   };
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     ...sources, store, planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
     readFleet: readProjectFleet, readRoles: () => ({}), readProviderCredits: () => ({}),
     readRegistryVersion: () => 'fixture-v1',

@@ -7,6 +7,8 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { readPinnedRoles } from './helpers/pinned-roles.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 async function hold(t, { ranking } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-override-agent-'));
@@ -28,7 +30,7 @@ async function hold(t, { ranking } = {}) {
   const assess = t.mock.fn(async () => ({ ok: true, outcome: 'escalate', via: 'jev' }));
   const dispatched = [];
   const record = t.mock.fn();
-  const assessor = createAssessor({ readRoles: readPinnedRoles,
+  const assessor = createTestAssessor({ readRoles: readPinnedRoles,
     store, cache: createEvidenceCache({ file: null }),
     config: { assessor: { advisoryRoutine: false } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent, qwen] }),

@@ -13,6 +13,8 @@ import { createAssessor, createAssessmentStore, readProjectFleet } from '../src/
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { createPlanStore } from '../src/plan.mjs';
 import { readPinnedRoles } from './helpers/pinned-roles.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workers = [{ id: 'codex', model: 'codex-test', currentModel: 'codex-test', enabled: true, ready: true, dispatchable: true,
@@ -40,7 +42,7 @@ const pkg = (projectRoot, brief, extra = {}) => ({
 function assessor(w, events = [], { outcome = 'accept', advisoryRoutine } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-asm-'));
   const dispatched = [];
-  const a = createAssessor({ readRoles: readPinnedRoles,
+  const a = createTestAssessor({ readRoles: readPinnedRoles,
     projectRoots: [w.roots],
     config: { assessor: { advisoryRoutine } },
     store: createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') }), planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),

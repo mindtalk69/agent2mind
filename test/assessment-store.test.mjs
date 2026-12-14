@@ -7,6 +7,8 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore, startAssessmentSupervisor } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { reviewTaskFor } from '../src/review-gate.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-assessment-store-'));
@@ -17,7 +19,7 @@ function fixture(t) {
 
 function reviewFixture(t, { policy = 'mandatory', reviewState = 'qualified', readVerdicts } = {}) {
   const { dir, file, store } = fixture(t);
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, cache: createEvidenceCache({ file: null }),
     readCaps: () => null, readRegistryVersion: () => null, readEvents: () => [],
     readFleet: () => ({ ok: true }), readRoles: () => ({ reviewer: { reviewerPolicy: policy } }),
@@ -131,7 +133,7 @@ test('the supervisor reports a missing store when a queued job needs a write', a
   const job = store.put({ id: 'queued', state: 'queued' });
   assert.deepEqual(store.list(), [job]);
   fs.renameSync(file, `${file}.backup`);
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, cache: createEvidenceCache({ file: null }),
     readCaps: () => null, readRegistryVersion: () => null, readEvents: () => [], readRoles: () => ({})
   });

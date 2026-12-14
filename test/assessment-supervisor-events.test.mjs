@@ -7,6 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createAssessmentStore, createAssessor, startAssessmentSupervisor } from '../src/assessment.mjs';
 import { readPinnedRoles } from './helpers/pinned-roles.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -29,7 +31,7 @@ function setup(t, { intervalMs = 30_000, debounceMs, onTick = () => {}, watchErr
     return watcher;
   };
   const store = createAssessmentStore({ file });
-  const assessor = createAssessor({ readRoles: readPinnedRoles, store, exec });
+  const assessor = createTestAssessor({ readRoles: readPinnedRoles, store, exec });
   store.list = () => jobs;
   store.view = () => jobs;
   const supervisor = startAssessmentSupervisor({ intervalMs, debounceMs, watch, assessor: {

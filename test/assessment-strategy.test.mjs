@@ -10,6 +10,8 @@ import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { loadRoles, roleConfig } from '../src/role-config.mjs';
 import * as ST from '../src/strategy-store.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const providers = [{ id: 'anthropic' }, { id: 'openrouter' }, { id: 'azure-openai' }];
 const OLD_ENV = process.env.AGENT2MIND_STRATEGIES;
@@ -43,7 +45,7 @@ test('default readRoles: bound project resolves the revision, unbound falls back
   assert.equal(assigned.ok, true, (assigned.errors || []).join('; '));
 
   const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-assess-store-'));
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store: createAssessmentStore({ file: path.join(storeDir, 'a.jsonl') }),
     cache: createEvidenceCache({ file: null }),
     readCaps: () => null, readRegistryVersion: () => null, readEvents: () => [],
@@ -82,7 +84,7 @@ test('bound project resolves its strategy decision profile through the assessor 
   assert.equal(assigned.ok, true, (assigned.errors || []).join('; '));
 
   const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-assess-dec-'));
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store: createAssessmentStore({ file: path.join(storeDir, 'a.jsonl') }),
     cache: createEvidenceCache({ file: null }),
     readCaps: () => null, readRegistryVersion: () => null, readEvents: () => [],
@@ -117,7 +119,7 @@ function msRoleSetup(t) {
   const agent = { id: 'codex', enabled: true, ready: true, dispatchable: true,
     currentModel: 'test-model', models: [{ id: 'test-model', available: true }] };
   const seenRoles = [];
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, cache: createEvidenceCache({ file: null }),
     config: { assessor: { provider: 'jev' } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),

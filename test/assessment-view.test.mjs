@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore, startAssessmentSupervisor } from '../src/assessment.mjs';
 import { createPlanStore, authorizePlan } from '../src/plan.mjs';
 import { submitReadyPlanTasks } from '../src/plan-intake.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const NOW = Date.parse('2026-12-13T09:00:00.000Z');
 
@@ -108,7 +110,7 @@ test('dependency check handles accepted, missing, and non-accepted deps with one
     view() { viewCalls += 1; return store.view(); }
   };
 
-  const makeAssessor = () => createAssessor({
+  const makeAssessor = () => createTestAssessor({
     store: wrappedStore,
     planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
     planIntake: false,
@@ -211,7 +213,7 @@ test('save/stage/report and store writers do not mutate frozen view() jobs or re
   };
   assert.ok(Object.isFrozen(viewOnlyStore.get(job.id)));
 
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store: viewOnlyStore,
     planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
     planIntake: false,
@@ -294,7 +296,7 @@ test('tick(), submitReadyPlanTasks(), and decide() duplicate check use view() wi
     list() { listCalls += 1; throw new Error('store.list() must not be called'); }
   };
 
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store: noListStore,
     planStore,
     planIntake: true,
@@ -363,7 +365,7 @@ test('startAssessmentSupervisor().kick() on accepted job calls store.list() 0 ti
     view() { viewCalls += 1; return store.view(); }
   };
 
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store: wrappedStore,
     planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
     planIntake: false,

@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { approveProposal, rejectProposal } from '../src/a2a-approval.mjs';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { appendCoordinationInbox, readCoordinationInbox, recordCoordination } from '../src/coordination.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const roles = { orchestratorProfiles: { 'gpt-lead': { agent: 'codex', provider: 'openai', model: 'test-model' } } };
 const gptFleet = JSON.stringify({ policy: { orchestrator: 'gpt-lead' } });
@@ -28,7 +30,7 @@ function setup(t, fleet = gptFleet) {
     if (result.ok) events.push(result.event);
     return result;
   };
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, record, readRoles: () => roles, inbox: (e) => appendCoordinationInbox(e, { file }),
     projectRoots: [dir], readEvents: () => [], readRegistrySnapshot: () => null,
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [] })
