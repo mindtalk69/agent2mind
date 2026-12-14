@@ -1,0 +1,41 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-perf-supervisor-no-clone",
+  "base": "101d551c06691c9bd5659ba62466903a1e294a59",
+  "head": "e25f3d2b284d11a5e31d3ddcca55df05f9e3c5ca",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 2950,
+      "summary": "The supervisor still deep-clones the complete job store after every tick through refreshWorktreeWatchers().",
+      "details": "startAssessmentSupervisor() calls refreshWorktreeWatchers() after a.tick(), and that helper still passes store.list() into dispatchedWorktreeDirs(). The latter only reads job state, projectRoot and dispatch branch; it does not require mutable records. Thus a production supervisor cycle still clones every job, including terminal jobs, contrary to the acceptance criterion that read-only supervisor callers use view(). The report explicitly leaves this caller unchanged to preserve an existing test stub, but a test stub should not retain the expensive production behavior this task is meant to remove.\nIndependent reproduction: using a temporary journal containing one accepted job, instrumented list/view/structuredClone, a stub inner tick that reads view(), and startAssessmentSupervisor().kick() produced {ticks:1,lists:1,views:1,clones:1}. No worktree or dispatched job was needed to incur the clone.\nSwitch this read-only caller to view() (with a legacy-store fallback if required), adapt the relevant test fixture, and add regression coverage around the outer supervisor cycle. The committed benchmark calls assessor.tick() directly and therefore excludes this remaining full-store clone; distinguish inner-tick measurements from complete supervisor-cycle measurements when updating the report."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "tasks/reports/ql-perf-supervisor-no-clone.md",
+      "line": 27,
+      "summary": "Benchmark artifacts do not identify immutable code revisions or the shared journal snapshot used for the comparison.",
+      "details": "The report identifies the compared versions only as 'git archive HEAD' and 'working tree'; base.json and head.json record filesystem paths but no commit IDs or source fingerprints. bench.mjs also copies the live journals separately on each invocation, without recording hashes. The raw duration arithmetic checks out, but these artifacts cannot establish that the measured sources correspond to the requested base/head or that both runs used identical journal contents. Record the exact revisions (and any working-tree patch identity), runtime version, invocation, and input hashes; stage one shared read-only snapshot outside the live configuration directory for both runs."
+    }
+  ],
+  "checks": [
+    "Confirmed checkout HEAD is e25f3d2b284d11a5e31d3ddcca55df05f9e3c5ca and initial working tree was clean; inspected the exact requested two-commit diff and its intervening history.",
+    "Traced readAll()/parseRecord() deep-freezing, view()/list()/listReadonly(), changed writer return values, dependency lookup, eligibility/recovery consumers, plan intake, and the outer supervisor watcher-refresh path.",
+    "node --check src/assessment.mjs && node --check src/plan-intake.mjs -> passed.",
+    "node --test test/assessment-view.test.mjs -> 5 passed, 0 failed.",
+    "npm test -> 2739 passed, 0 failed, 0 skipped; duration 46164.602182 ms. Executed in the background and polled rather than holding a shell command beyond 50 seconds.",
+    "git diff --check 101d551c06691c9bd5659ba62466903a1e294a59 e25f3d2b284d11a5e31d3ddcca55df05f9e3c5ca -> passed.",
+    "Isolated outer-supervisor probe with a temporary one-job journal -> one list() call and one structuredClone() call per kick despite an inner tick using view(); supervisor stopped and temporary journal removed afterward.",
+    "Recomputed committed benchmark samples: 50 samples each; base mean 1281.782260 ms, p95 1358.811 ms; head mean 18.642360 ms, p95 20.355 ms. Reported values agree within sample rounding."
+  ],
+  "unverified": [
+    "Did not rerun the benchmark against live ~/.config/agent2mind journals; reviewed its script and recomputed its committed raw outputs instead. Historical input equality and exact measured revisions are not established by those artifacts.",
+    "No live dashboard, dispatcher, external decision-provider, or real worker integration was exercised by the independent supervisor probe.",
+    "The requested base/head range includes unrelated intervening fleet, role-validation, test-isolation and R2 measurement changes. Their historical operator approvals and live operational claims were not independently revalidated."
+  ],
+  "notes": "Review performed independently against the supplied acceptance criteria and the pinned karpathy-guidelines skill; no other verdict was used. The frozen cached-record API, lazy one-read dependency Set, changed inner-tick callers and mutable public return values appear sound under the inspected paths and passing tests. Rejection is for the missed read-only outer-supervisor caller, not a claim that the inner-tick benchmark arithmetic is wrong.\nThe exact requested range contains 59 changed files because it includes intervening merged work. Git history separates those changes from the final R1 implementation commit; they are not attributed to this worker as scope creep. Only the requested verdict file is authored by this review."
+}

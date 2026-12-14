@@ -1,0 +1,59 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-supervisor-no-clone",
+  "base": "101d551c06691c9bd5659ba62466903a1e294a59",
+  "head": "e25f3d2b284d11a5e31d3ddcca55df05f9e3c5ca",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 661,
+      "summary": "The writer hardening is incomplete: two sibling write sites still spread frozen cached records without structuredClone.",
+      "details": "The task hardened dropStaleGateReview, recordRuntimeQuestion, updateClaimedCompletion and recordCreditFailure with structuredClone, but write sites at lines 661 and 683 (submit(): supersede of older revisions, and the plain gate-replacement write), line 742 (claimCompletion(): status-error counter write) and the multi-record append at line 668 still spread frozen cached jobs. Today every one of those return values is discarded and write() only stringifies, so nothing observable breaks, but the records handed to write() still carry frozen nested objects, which is exactly the latent TypeError the hardening was meant to remove. Wrap them the same way for consistency.\nLine 742: `write({ ...job, updatedAt: iso(now), steps: { ...job.steps, completion: { ...previous, statusErrors } } })` — the new steps object spreads frozen step entries (e.g. steps.dispatch) by reference."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/plan-intake.mjs",
+      "line": 104,
+      "summary": "The `typeof store.view === 'function'` fallback is a small compatibility shim.",
+      "details": "`submitReadyPlanTasks` accepts store-like objects and the shim keeps older stubs (or external callers) working with `store.list()`. In this repository every real and test caller supplies a store that has view(), so the fallback branch is effectively dead code. Acceptable, but it would be simpler to require view() and let a non-conforming store fail loudly."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-supervisor-no-clone.md",
+      "line": 28,
+      "summary": "The committed base benchmark numbers cannot be tied to the base SHA from the artifacts alone.",
+      "details": "base.json records only repoRoot=/tmp/a2m-bench-base-S2dgKo; the report says the base tree was `git archive HEAD` extracted to that temp dir, but nothing in the committed artifacts names the extracted commit or its content hash. The recorded structuredClone counts (1,296 warmup + 1,296/tick, exactly one store.list() clone per tick) are consistent with pre-change behavior, and I re-ran bench.mjs on the head working tree against a read-only copy of the real journal (~23 ms/tick at 1,314 jobs vs committed ~18.6 ms/tick at 1,296 jobs), so the magnitude is corroborated; the base provenance itself rests on the report text. Future reports should record the base commit in the JSON."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-supervisor-no-clone.md",
+      "line": 40,
+      "summary": "The head clone count (0/tick) is content-dependent, not a property of the change.",
+      "details": "Re-running the bench against the current live journal showed ~3 structuredClone calls per tick (e.g. store.dryAgents() clones the credit-outcome map when an agent is marked dry), which still vanishes next to the 1,296 clones/tick on base. Not an inconsistency in the committed data — head.json matches its own durations — but readers should treat the 0 as 'no list() clones remain for the journal content measured', not as an absolute invariant."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs && node --check src/plan-intake.mjs -> passed",
+    "node --test test/assessment-view.test.mjs -> 5/5 pass",
+    "npm test -> 2739 pass, 0 fail, exit 0",
+    "audited every store.view()/listReadonly() call site in the diff (liveEligibility/activeWork/localEligibility, ensureGateReview, hoisted dependency check, api.failure, api.decide duplicate path, tick loops at 2391/2550/2747/2772/2835, plan-intake checkPlanTasks, server.mjs row sort) -> none mutate a frozen record or a shared array; view() returns a fresh array each call",
+    "verified all cache entries are deep-frozen at parse time (parseRecord -> deepFreeze; jobs map is only filled from readRecords or the frozen tailUndo value), so view() returns frozen records without re-freezing",
+    "verified structuredClone of a frozen object yields a mutable clone in Node (and that JSON.stringify output is unchanged), so the write-path hardening produces fully mutable records",
+    "verified the hoisted dependency check is semantically equal to the previous per-dep store.list().some() (Set of taskIds with state accepted; an empty memoized Set is truthy so it is never recomputed) and is scoped per job, not per tick",
+    "verified remaining store.list() callers are external/display paths (cli.mjs, hermes-cli.mjs, hermes-runtime.mjs, server.mjs plans) plus refreshWorktreeWatchers, which the report documents as kept for the existing test stub",
+    "recomputed mean, p95 (ceil(0.95*n)-1 index) and totals from the committed durationsMs arrays; the report table matches base.json and head.json exactly",
+    "ran tasks/reports/ql-perf-supervisor-no-clone/bench.mjs --ticks 5 on the head working tree; it copies ~/.config/agent2mind assess/plans 0444 into a temp dir (originals untouched) and returned ~21-26 ms/tick, consistent with committed head.json"
+  ],
+  "unverified": [
+    "The full 50-tick base run was not re-executed (a single base run exceeds the 50 s command budget); base timing numbers are accepted from the committed raw output, with the mechanism corroborated by a shorter head run and the structuredClone counting",
+    "The base..head range also contains other tasks' work (docs/agents/fleet.json, src/role-validate.mjs, t27b/t27c task files and their tests); checked only that they do not interact with the view() change, not reviewed in depth",
+    "No multi-process contention testing beyond the suite: the frozen-snapshot staleness that async ingestCompletion sees after awaits matches the pre-diff listReadonly semantics by construction, but was not exercised under real concurrent writers"
+  ],
+  "notes": "The change is behavior-preserving where it must be and fast where it claims: listReadonly() already handed out the same frozen cached objects, so renaming it to view() and switching the six cloned-read call sites to view() removes exactly one full-store structuredClone per read without changing what callers see. Every switched call site was traced and is read-only; mutating paths keep building fresh objects (store.get() clones, spreads, or the new structuredClone wrappers) before persisting, and the frozen-journal invariant holds because every record entering the jobs map is deep-frozen at parse time. The five new tests cover the three acceptance-critical behaviors directly: deep freeze plus disk immutability, view()/list() deep equality across load/append/reload, single view() read for the dependency check with zero list() calls, writer outputs with mutable nested steps, and tick/intake/duplicate paths running with a list() that throws. Findings S1 (incomplete write-site hardening) and N1-N3 (compat shim, bench provenance, content-dependent clone count) are all non-blocking."
+}
