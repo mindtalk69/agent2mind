@@ -35,7 +35,7 @@ connections (CDN scripts, Google Fonts, map tiles, event streams) are unaffected
 - [ ] `SECURITY_HEADERS` has exactly those three entries; `FRAME_POLICY` equals the exact string; the policy contains only `frame-src` and `frame-ancestors` (a test parses the directive names).
 - [ ] `applySecurityHeaders` sets all three through `setHeader` on a fake response.
 - [ ] `src/server.mjs` imports and calls `applySecurityHeaders(res)` exactly once, before the `try {` of the handler, and no longer contains the literals `x-frame-options` or `referrer-policy`
-      (a source-level test asserts the call comes before the first `res.writeHead` in the file and that the literals moved).
+      (a source-level test asserts, inside the request handler body only, i.e. the text after `http.createServer(async (req, res) => {` up to its closing, that the call comes after the `cache-control` line and before the handler's `try {` and before every `res.writeHead` that appears inside the handler; do NOT compare against `res.writeHead` calls outside the handler (the `json` helper near line 328 has one and is defined earlier in the file), and that the literals `x-frame-options` and `referrer-policy` no longer appear in `src/server.mjs`).
 - [ ] Evidence run (not a test): start the real server on a free loopback port without `A2M_TOKEN`, request `/`, `/api/state` (or any JSON route) and a missing path, and paste the three response header sets
       into your report, showing the CSP and the other two headers on each. Then stop the server you started.
 - [ ] `node --test` passes.
