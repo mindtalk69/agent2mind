@@ -147,10 +147,11 @@
     var now = deps.now || function () { return Date.now(); };
     var raf = deps.raf || win.requestAnimationFrame || function (fn) { return setTimeout(fn, 0); };
     if (doc.getElementById && doc.getElementById('oa2m-titlebar')) return null;
+    var dead = false;
     var msg;
     var msgTimer;
     function showError(kind) {
-      if (!msg) return;
+      if (dead || !msg) return;
       msg.textContent = fixedMessage(kind);
       msg.hidden = false;
       if (msgTimer) clearTimeout(msgTimer);
@@ -230,8 +231,8 @@
     if (typeof MutationObserver !== 'undefined') {
       ['#machine', '#orca'].forEach(function (selector) { var node = doc.querySelector(selector); if (node) { var observer = new MutationObserver(syncWorkspace); observer.observe(node, { childList: true, characterData: true, subtree: true }); observers.push(observer); } });
     }
-    var winListeners = [], docListeners = [], barListeners = [];
-    function tracked(target, list, type, fn) { target.addEventListener(type, fn); list.push([type, fn]); }
+    var listeners = [];
+    function tracked(target, type, fn) { target.addEventListener(type, fn); listeners.push([target, type, fn]); }
 
     var open = null;
     function enabled(menu) { return Array.prototype.filter.call(menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]'), function (node) { return !node.disabled && node.getAttribute('aria-disabled') !== 'true'; }); }
@@ -241,9 +242,9 @@
     [ [pill, wsMenu], [more, moreMenu] ].forEach(function (pair) {
       var trigger = pair[0], menu = pair[1]; if (!trigger) return;
       menu._trigger = trigger;
-      trigger.addEventListener('click', function () { toggleMenu(menu); });
-      trigger.addEventListener('keydown', function (event) { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openMenu(menu); } });
-      menu.addEventListener('keydown', function (event) {
+      tracked(trigger, 'click', function () { toggleMenu(menu); });
+      tracked(trigger, 'keydown', function (event) { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openMenu(menu); } });
+      tracked(menu, 'keydown', function (event) {
         var nodes = enabled(menu); var index = nodes.indexOf(doc.activeElement);
         if (event.key === 'Escape') { event.preventDefault(); closeMenu(menu); trigger.focus(); return; }
         if (!nodes.length) return;
@@ -254,7 +255,7 @@
         if (next) { event.preventDefault(); next.focus(); }
       });
     });
-    tracked(doc, docListeners, 'mousedown', function (event) { if (open && !closest(event.target, '.oa2m-tb-ws, .oa2m-tb-more-wrap')) closeMenu(open); });
+    tracked(doc, 'mousedown', function (event) { if (open && !closest(event.target, '.oa2m-tb-ws, .oa2m-tb-more-wrap')) closeMenu(open); });
 
     var forgetArmedAt = null, forgetTimer = null;
     function disarmForget(actionNode) {
@@ -263,7 +264,7 @@
       if (actionNode) actionNode.textContent = 'Forget saved token';
       if (msg) msg.hidden = true;
     }
-    tracked(bar, barListeners, 'click', function (event) {
+    tracked(bar, 'click', function (event) {
       var actionNode = closest(event.target, '[data-action]'); if (!actionNode) return;
       var action = actionNode.getAttribute('data-action');
       if (action === 'minimize') controller.minimize();
@@ -282,26 +283,32 @@
         }
       }
     });
-    tracked(bar, barListeners, 'mousedown', function (event) { if (isDragStart(event)) controller.startDrag(); });
-    tracked(bar, barListeners, 'dblclick', function (event) { if (closest(event.target, '[data-oa2m-drag]') && !closest(event.target, INTERACTIVE)) controller.toggleMaximize(); });
+    tracked(bar, 'mousedown', function (event) { if (isDragStart(event)) controller.startDrag(); });
+    tracked(bar, 'dblclick', function (event) { if (closest(event.target, '[data-oa2m-drag]') && !closest(event.target, INTERACTIVE)) controller.toggleMaximize(); });
 
-    var dead = false;
     var inFlight = false, lastState = 0, pending = false, stateTimer = null;
     function applyState(result) {
-      if (!result || !result.ok || !result.value) return;
+      if (dead || !result || !result.ok || !result.value) return;
       var state = result.value; bar.setAttribute('data-maximized', state.maximized ? 'true' : 'false'); bar.setAttribute('data-focused', state.focused ? 'true' : 'false');
       var max = bar.querySelector('[data-action="maximize"]'); if (max) max.setAttribute('aria-label', state.maximized ? 'Restore' : 'Maximize');
     }
-    function settleState() { inFlight = false; if (pending) { pending = false; scheduleState(); } }
-    function stateNow() { if (inFlight) { pending = true; return; } inFlight = true; lastState = now(); controller.state().then(function (result) { applyState(result); }).then(settleState, settleState); }
+    function settleState() {
+      if (dead) return;
+      inFlight = false;
+      if (pending) { pending = false; scheduleState(); }
+    }
+    function stateNow() {
+      if (dead) return;
+      if (inFlight) { pending = true; return; }
+      inFlight = true;
+      lastState = now();
+      controller.state().then(applyState).then(settleState, settleState);
+    }
     function scheduleState() { if (dead) return; var wait = Math.max(0, 100 - (now() - lastState)); if (inFlight) { pending = true; return; } if (wait) { if (!stateTimer) stateTimer = setTimeout(function () { stateTimer = null; stateNow(); }, wait); } else stateNow(); }
-    ['resize', 'focus', 'blur'].forEach(function (type) { tracked(win, winListeners, type, scheduleState); }); scheduleState();
+    ['resize', 'focus', 'blur'].forEach(function (type) { tracked(win, type, scheduleState); }); scheduleState();
     function teardown() {
-      dead = true;
-      winListeners.forEach(function (entry) { win.removeEventListener(entry[0], entry[1]); });
-      docListeners.forEach(function (entry) { doc.removeEventListener(entry[0], entry[1]); });
-      barListeners.forEach(function (entry) { bar.removeEventListener(entry[0], entry[1]); });
-      winListeners.length = 0; docListeners.length = 0; barListeners.length = 0;
+      listeners.forEach(function (entry) { entry[0].removeEventListener(entry[1], entry[2]); });
+      listeners.length = 0;
       observers.forEach(function (observer) { observer.disconnect(); });
       observers.length = 0;
       if (msgTimer) { clearTimeout(msgTimer); msgTimer = null; }
@@ -309,14 +316,36 @@
       if (forgetTimer) { clearTimeout(forgetTimer); forgetTimer = null; }
     }
 
-    controller.chromeReady().then(function (ok) {
-      if (ok || dead) return;
+    function failHandshake() {
+      if (dead) return;
+      dead = true;
       teardown();
       if (bar.parentNode) bar.parentNode.removeChild(bar);
       moved.slice().reverse().forEach(function (entry) { entry.parent.insertBefore(entry.node, entry.next); });
       html.setAttribute('data-oa2m-chrome', 'off');
-    });
-    tracked(win, winListeners, 'pageshow', function (event) { if (!dead && event.persisted) controller.chromeReady(); });
+    }
+
+    var handshakePending = false, handshakeQueued = false;
+    async function handshake() {
+      if (dead) return;
+      if (handshakePending) { handshakeQueued = true; return; }
+      handshakePending = true;
+      do {
+        handshakeQueued = false;
+        var ok;
+        try {
+          ok = await controller.chromeReady();
+        } catch (_) {
+          ok = false;
+        }
+        if (dead) return;
+        if (!ok) { failHandshake(); return; }
+      } while (handshakeQueued);
+      handshakePending = false;
+    }
+
+    tracked(win, 'pageshow', function (event) { if (event.persisted) handshake(); });
+    handshake();
     return { bar: bar, controller: controller };
   }
 

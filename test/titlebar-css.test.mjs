@@ -131,32 +131,34 @@ function ratio(a, b) {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-function declarationsFor(selector) {
-  const idx = css.indexOf(selector);
-  assert.ok(idx !== -1, `selector not found: ${selector}`);
-  const open = css.indexOf('{', idx);
-  const close = css.indexOf('}', open);
-  return css.slice(open + 1, close);
+function declarationsFor(selector, source = scoped) {
+  for (const [, prelude, declarations] of source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (prelude.trim() === `${SCOPE} ${selector}`) return declarations;
+  }
+  assert.fail(`selector not found: ${selector}`);
 }
 
 test('narrow viewports: controls and overflow stay fixed while the pill cluster shrinks', () => {
   assert.match(declarationsFor('.oa2m-tb-controls'), /flex\s*:\s*none/, 'controls keep flex: none');
   assert.match(declarationsFor('.oa2m-tb-more-wrap'), /flex\s*:\s*none/, 'overflow wrapper keeps flex: none');
-  const ws = declarationsFor('.oa2m-tb-ws {');
+  assert.match(declarationsFor('.oa2m-tb-more'), /flex\s*:\s*none/, 'overflow button keeps flex: none');
+  const ws = declarationsFor('.oa2m-tb-ws');
   assert.match(ws, /min-width\s*:\s*0/, 'workspace wrapper has min-width: 0');
   assert.match(ws, /flex\s*:\s*0\s+1\s+auto/, 'workspace wrapper may shrink');
-  const status = declarationsFor('.oa2m-tb-status {');
+  const status = declarationsFor('.oa2m-tb-status');
   assert.match(status, /min-width\s*:\s*0/, 'status cluster has min-width: 0');
   assert.match(status, /flex\s*:\s*0\s+1\s+auto/, 'status cluster may shrink');
 });
 
 test('pill label truncates with an ellipsis and the error message is bounded', () => {
+  assert.match(declarationsFor('.oa2m-tb-pill'), /max-width\s*:[^;]*100%/, 'pill fits its shrinking wrapper');
   const host = declarationsFor('.oa2m-tb-ws-host');
   assert.match(host, /overflow\s*:\s*hidden/, 'pill label hides overflow');
   assert.match(host, /text-overflow\s*:\s*ellipsis/, 'pill label truncates with an ellipsis');
   assert.match(host, /white-space\s*:\s*nowrap/, 'pill label stays on one line');
   const msg = declarationsFor('.oa2m-tb-msg');
   assert.match(msg, /max-width\s*:/, 'error message is bounded');
+  assert.match(msg, /flex\s*:\s*0\s+1\s+auto/, 'error message may shrink');
   assert.match(msg, /text-overflow\s*:\s*ellipsis/, 'error message truncates with an ellipsis');
 });
 
@@ -164,12 +166,11 @@ test('modal overlay starts below the bar inside the offsets block', () => {
   const start = css.indexOf('oa2m-chrome-offsets:start');
   const end = css.indexOf('oa2m-chrome-offsets:end');
   assert.ok(start !== -1 && end !== -1 && end > start, 'offset markers missing');
-  const block = css.slice(start, end);
-  assert.ok(block.includes('.modal'), 'modal overlay rule lives in the offsets block');
-  assert.ok(block.includes('var(--oa2m-titlebar-h)'), 'overlay offset uses the bar height var');
+  const block = stripComments(css.slice(css.indexOf('*/', start) + 2, end));
+  assert.match(declarationsFor('.modal', block), /\btop\s*:\s*var\(--oa2m-titlebar-h\)/);
   assert.match(
-    block,
-    /\.modal-panel[^}]*max-height[^}]*var\(--oa2m-titlebar-h\)/,
+    declarationsFor('.modal-panel', block),
+    /max-height\s*:[^;]*var\(--oa2m-titlebar-h\)/,
     'panel max-height is capped at the space below the bar',
   );
 });

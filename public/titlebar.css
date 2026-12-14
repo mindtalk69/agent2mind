@@ -93,9 +93,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-pill {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 320px;
+  max-width: min(100%, 320px);
   overflow: hidden;
   padding: 3px 10px;
   background: transparent;
@@ -153,14 +151,24 @@ html[data-oa2m-chrome="on"] .oa2m-tb-status {
 
 /* Compact the moved nodes to fit the 40px bar. */
 html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill {
+  min-width: 0;
   height: 24px;
   padding: 2px 10px;
   font-size: 10.5px;
+  overflow: hidden;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill b,
+html[data-oa2m-chrome="on"] .oa2m-tb-status .drift-chip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 html[data-oa2m-chrome="on"] .oa2m-tb-status .notices-wrap {
   display: inline-flex;
   align-items: center;
+  flex: none;
 }
 
 html[data-oa2m-chrome="on"] .oa2m-tb-status .drift-chip {
@@ -191,6 +199,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-more {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   height: 28px;
   min-width: 32px;
   padding: 0 8px;
@@ -286,6 +295,10 @@ html[data-oa2m-chrome="on"] .oa2m-tb-menu[hidden] {
   display: none;
 }
 
+html[data-oa2m-chrome="on"] .oa2m-tb-ws .oa2m-tb-menu {
+  max-width: 320px;
+}
+
 html[data-oa2m-chrome="on"] .oa2m-tb-more-wrap .oa2m-tb-menu {
   left: auto;
   right: 0;
@@ -323,6 +336,12 @@ html[data-oa2m-chrome="on"] .oa2m-tb-item[aria-disabled="true"] {
   cursor: not-allowed;
 }
 
+html[data-oa2m-chrome="on"] .oa2m-tb-item[data-action="current"] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 html[data-oa2m-chrome="on"] .oa2m-tb-item[aria-checked="true"]::after {
   content: "\2713\0020";
   margin-left: auto;
@@ -332,7 +351,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-item[aria-checked="true"]::after {
 /* Inline message after the controls area: warning colour plus a text
    label, so it is never colour alone; clipped with an ellipsis. */
 html[data-oa2m-chrome="on"] .oa2m-tb-msg {
-  flex: none;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 280px;
   overflow: hidden;
@@ -390,16 +409,12 @@ html[data-oa2m-chrome="on"] .inspector-scrim {
   top: var(--oa2m-titlebar-h) !important;
 }
 
-/* The modal overlay (position: fixed; inset: 0; z-index: 60 in style.css)
-   starts below the 40px bar so its header never slides under it, and the
-   panel is capped at the space below the bar (keeping the 84vh desktop cap
-   where the viewport is tall). No mobile bottom-sheet variant exists in
-   style.css or compact-panel.css, so nothing else needs overriding. */
+/* Move the overlay and its scrim below the bar, keeping the desktop panel cap. */
 html[data-oa2m-chrome="on"] .modal {
   top: var(--oa2m-titlebar-h) !important;
 }
 
 html[data-oa2m-chrome="on"] .modal-panel {
-  max-height: min(84vh, calc(100vh - var(--oa2m-titlebar-h) - 32px)) !important;
+  max-height: min(84vh, calc(100vh - var(--oa2m-titlebar-h))) !important;
 }
 /* oa2m-chrome-offsets:end */
