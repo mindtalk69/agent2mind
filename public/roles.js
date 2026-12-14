@@ -205,6 +205,8 @@
   let capsState = {};
   let capsLoaded = {};
   let capsReqSeq = {};
+  let applyReqSeq = {};
+  let applyInFlight = {};
   let userEdited = {};
   let effortDraft = {};
   // Profiles sections (T7/R5): named owners for per-project routing. Loaded
@@ -684,6 +686,8 @@
     capsState = {};
     capsLoaded = {};
     capsReqSeq = {};
+    for (const id of ORDER) applyReqSeq[id] = (applyReqSeq[id] || 0) + 1;
+    applyInFlight = {};
     userEdited = {};
     effortDraft = {};
     el.innerHTML = roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer');
@@ -1664,7 +1668,28 @@
       `</div></form>`;
   }
 
+  function invalidateApply(id) {
+    if (!id) return;
+    const wasApplying = Boolean(applyInFlight[id]);
+    applyReqSeq[id] = (applyReqSeq[id] || 0) + 1;
+    applyInFlight[id] = false;
+    setApplyOverrideForm(id, false);
+    if (wasApplying) {
+      const card = document.querySelector(`[data-role="${id}"]`);
+      const applyBtn = card && typeof card.querySelector === 'function' ? card.querySelector('[data-act="apply"]') : null;
+      if (applyBtn) applyBtn.disabled = false;
+      if (testState[id] && testState[id].state === 'testing') {
+        testState[id] = undefined;
+        paintStatus(id);
+        if (view === 'table') renderTable();
+      }
+    }
+  }
+
   async function applyRole(id, override) {
+    if (applyInFlight[id]) return;
+    const seq = (applyReqSeq[id] = (applyReqSeq[id] || 0) + 1);
+    applyInFlight[id] = seq;
     const card = document.querySelector(`[data-role="${id}"]`);
     const applyBtn = card && typeof card.querySelector === 'function' ? card.querySelector('[data-act="apply"]') : null;
     const overrideBtn = card && typeof card.querySelector === 'function' ? card.querySelector('[data-apply-override-submit]') : null;
@@ -1685,8 +1710,17 @@
       }
     };
     setStatus('st-testing', `<i aria-hidden="true"></i><span>Applying\u2026</span>`);
+    let sent = null;
+    const isStale = () => {
+      if (seq !== applyReqSeq[id]) return true;
+      if (!document.querySelector(`[data-role="${id}"]`)) return true;
+      if (!sent) return false;
+      const cur = cfg(id);
+      return (cur.provider ?? '') !== sent.provider || (cur.model ?? '') !== sent.model;
+    };
     try {
       const c = cfg(id);
+      sent = { provider: c.provider ?? '', model: c.model ?? '' };
       const payload = { roleId: id, provider: c.provider, model: c.model };
       if (override && override.reason) payload.override = { reason: override.reason };
       const resp = await fetch('/api/roles/apply', {
@@ -1696,6 +1730,7 @@
       });
       let r = null;
       try { r = resp.json ? await resp.json() : null; } catch { r = null; }
+      if (isStale()) return;
       if (resp.ok && r && r.ok) {
         testState[id] = undefined;
         if (view === 'table') renderTable();
@@ -1735,6 +1770,7 @@
         setStatus('st-bad', `<i aria-hidden="true"></i><span>${esc(text)}</span>`);
       }
     } catch (e) {
+      if (isStale()) return;
       const text = (e && e.message) || String(e);
       testState[id] = { state: 'bad', text };
       paintStatus(id);
@@ -1742,11 +1778,14 @@
       setApplyOverrideForm(id, false);
       setStatus('st-bad', `<i aria-hidden="true"></i><span>${esc(text)}</span>`);
     } finally {
-      if (applyBtn) applyBtn.disabled = false;
-      const liveCard = document.querySelector(`[data-role="${id}"]`);
-      const liveOverrideBtn = liveCard && typeof liveCard.querySelector === 'function'
-        ? liveCard.querySelector('[data-apply-override-submit]') : null;
-      if (liveOverrideBtn) liveOverrideBtn.disabled = false;
+      if (applyInFlight[id] === seq) applyInFlight[id] = false;
+      if (seq === applyReqSeq[id]) {
+        if (applyBtn) applyBtn.disabled = false;
+        const liveCard = document.querySelector(`[data-role="${id}"]`);
+        const liveOverrideBtn = liveCard && typeof liveCard.querySelector === 'function'
+          ? liveCard.querySelector('[data-apply-override-submit]') : null;
+        if (liveOverrideBtn) liveOverrideBtn.disabled = false;
+      }
     }
   }
 
@@ -1915,7 +1954,7 @@
       const roleId = card.dataset && card.dataset.role;
       if (roleId) {
         userEdited[roleId] = true;
-        setApplyOverrideForm(roleId, false);
+        invalidateApply(roleId);
       }
       markDirty();
       if (roleId) fetchCapabilities(roleId, prov.value, related);
@@ -1927,7 +1966,7 @@
       const roleId = card && card.dataset && card.dataset.role;
       if (roleId) {
         userEdited[roleId] = true;
-        setApplyOverrideForm(roleId, false);
+        invalidateApply(roleId);
       }
       markDirty();
       if (roleId) {
@@ -1979,9 +2018,14 @@
     const settings = byId('tab-settings');
     if (!settings || settings.hidden) return;
     if (t.matches && t.matches('[data-model-filter]')) { filterModels(t); return; }
-    const card = t.closest('[data-role]');
+    const modelEl = (t.matches && t.matches('[data-f="model"]')) ? t : t.closest('[data-f="model"]');
+    const card = (modelEl && modelEl.closest && modelEl.closest('[data-role]')) || t.closest('[data-role]');
     if (card) {
-      if (card.dataset && card.dataset.role) userEdited[card.dataset.role] = true;
+      const roleId = card.dataset && card.dataset.role;
+      if (roleId) {
+        userEdited[roleId] = true;
+        if (modelEl) invalidateApply(roleId);
+      }
       markDirty();
     }
   });

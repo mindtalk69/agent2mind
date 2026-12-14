@@ -1552,3 +1552,233 @@ test('the Apply caveat card is present once near the gate (T20c)', async () => {
   assert.ok(caveat.textContent.includes('Other role changes (Save, Restore, strategy assignment, project owners) are not checked yet.'));
   assert.equal(t.els['roles-gate'].hidden, true, 'roles-gate itself stays hidden when configured');
 });
+
+test('blocked response arrives after the model was changed: form stays hidden (T20c)', async () => {
+  let releaseApply = null;
+  const applyGate = new Promise((resolve) => { releaseApply = resolve; });
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url.startsWith('/api/roles/capabilities?')) {
+      const q = new URL(url, 'http://localhost').searchParams;
+      const roleId = q.get('role') || '';
+      return ok({ ok: true, roleId, maxFallback: MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
+    }
+    if (url === '/api/roles/apply') {
+      await applyGate;
+      return ok({
+        ok: false,
+        blocked: true,
+        error: 'JEV confirmation required',
+        errors: ['JEV must accept'],
+        checks: { assignment: true, minClass: true, liveTest: true, jev: false },
+      }, 400);
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  const pendingApply = t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+
+  t.setSelectedModel('orchestrator', 'm1');
+  const modelSel = {
+    value: 'm1',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelSel : sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+  };
+  await t.fire('change', { target: modelSel });
+
+  releaseApply();
+  await pendingApply;
+  await flush();
+
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, /data-apply-override-form/, 'stale blocked response keeps override form hidden');
+  assert.doesNotMatch(t.statusOf('orchestrator').innerHTML, /apply-checks/, 'stale blocked checks not painted over changed model');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, false, 'apply button enabled for new model');
+});
+
+test('blocked response arrives after a newer apply started for the same role: older response ignored (T20c)', async () => {
+  let applyCount = 0;
+  let releaseFirst = null;
+  let releaseSecond = null;
+  const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
+  const secondGate = new Promise((resolve) => { releaseSecond = resolve; });
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url.startsWith('/api/roles/capabilities?')) {
+      const q = new URL(url, 'http://localhost').searchParams;
+      const roleId = q.get('role') || '';
+      return ok({ ok: true, roleId, maxFallback: MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
+    }
+    if (url === '/api/roles/apply') {
+      applyCount += 1;
+      if (applyCount === 1) {
+        await firstGate;
+        return ok({
+          ok: false,
+          blocked: true,
+          error: 'stale JEV block',
+          errors: ['stale JEV block'],
+          checks: { assignment: true, minClass: true, liveTest: true, jev: false },
+        }, 400);
+      }
+      await secondGate;
+      return ok({
+        ok: true,
+        roleId: 'orchestrator',
+        provider: 'p1',
+        model: 'm2',
+        before: 'old',
+        checks: { assignment: true, minClass: true, liveTest: true, jev: true },
+      });
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  const fireModelChange = (val) => {
+    t.setSelectedModel('orchestrator', val);
+    const modelSel = {
+      value: val,
+      closest: (sel) => (sel === '[data-f="model"]' ? modelSel : sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+    };
+    return t.fire('change', { target: modelSel });
+  };
+
+  const firstApply = t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  // Change away and back to m2 so the card config matches the first request again,
+  // isolating the per-role request counter check.
+  await fireModelChange('m1');
+  await fireModelChange('m2');
+  const secondApply = t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+
+  releaseFirst();
+  await firstApply;
+  await flush();
+
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, /data-apply-override-form/, 'older blocked response does not show override form');
+  assert.ok(t.statusOf('orchestrator').className.includes('st-testing'), 'newer in-flight apply status preserved');
+  assert.doesNotMatch(t.statusOf('orchestrator').innerHTML, /stale JEV block/, 'older blocked checks ignored');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, true, 'apply button stays disabled while newer apply is in flight');
+
+  releaseSecond();
+  await secondApply;
+  await flush();
+
+  assert.ok(t.statusOf('orchestrator').className.includes('st-ok'), 'newer apply succeeds');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, false, 'apply button re-enabled after newer apply finishes');
+});
+
+test('two submits of the override form before the first resolves: fetch called once (T20c)', async () => {
+  let applyCount = 0;
+  let releaseOverride = null;
+  const overrideGate = new Promise((resolve) => { releaseOverride = resolve; });
+  const t = await boot(PAYLOAD, { fetch: async (url, opts = {}) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') {
+      applyCount += 1;
+      if (applyCount === 1) {
+        return ok({
+          ok: false,
+          blocked: true,
+          error: 'JEV confirmation required',
+          errors: ['JEV must accept'],
+          checks: { assignment: true, minClass: true, liveTest: true, jev: false },
+        }, 400);
+      }
+      if (applyCount === 2) await overrideGate;
+      const body = JSON.parse(opts.body || '{}');
+      return ok({
+        ok: true,
+        roleId: body.roleId,
+        provider: body.provider,
+        model: body.model,
+        before: 'old',
+        checks: { assignment: true, minClass: true, liveTest: true, jev: true },
+        override: body.override ? { by: 'operator', reason: body.override.reason, at: '2026-12-15T00:00:00.000Z' } : undefined,
+      });
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+
+  const submitForm = (reasonVal) => {
+    const form = {
+      dataset: { applyOverrideForm: 'orchestrator' },
+      closest: (sel) => (sel === '[data-apply-override-form]' ? form : null),
+      querySelector: (sel) => (sel === '[data-apply-override-reason]' ? { value: reasonVal } : null),
+    };
+    return t.fire('submit', { target: form, preventDefault() {} });
+  };
+
+  const first = submitForm('emergency');
+  const second = submitForm('emergency');
+  assert.equal(t.calls.filter((c) => c.url === '/api/roles/apply').length, 2, 'duplicate submit sends only one override request');
+
+  releaseOverride();
+  await Promise.all([first, second]);
+  await flush();
+
+  assert.equal(t.calls.filter((c) => c.url === '/api/roles/apply').length, 2, 'still only one override request after completion');
+  assert.ok(t.statusOf('orchestrator').className.includes('st-ok'), 'override applied');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, false, 'apply button re-enabled after completion');
+
+  // Guard was released in finally: a subsequent Apply runs normally.
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  assert.equal(t.calls.filter((c) => c.url === '/api/roles/apply').length, 3, 'in-flight guard released in finally');
+});
+
+test('typing in the model input (input event only) hides an open override form (T20c)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') {
+      return ok({
+        ok: false,
+        blocked: true,
+        error: 'JEV confirmation required',
+        errors: ['JEV must accept'],
+        checks: { assignment: true, minClass: true, liveTest: true, jev: false },
+      }, 400);
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  assert.ok(t.cardChunk('hermes').chunk.includes('data-apply-override-form="hermes"'), 'override form shown for free-text role');
+
+  // Typing into the override reason input must not close the form.
+  await t.fire('input', { target: { matches: () => false, closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) } });
+  assert.ok(t.cardChunk('hermes').chunk.includes('data-apply-override-form="hermes"'), 'typing reason keeps override form open');
+
+  // Typing in the free-text model input hides the override form immediately (without change).
+  t.setInputValue('hermes', 'model', 'custom-y');
+  const modelInput = {
+    value: 'custom-y',
+    matches: (sel) => sel === '[data-f="model"]',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelInput : sel === '[data-role]' ? t.cardEl('hermes') : null),
+  };
+  await t.fire('input', { target: modelInput });
+  assert.doesNotMatch(t.cardChunk('hermes').chunk, /data-apply-override-form/, 'input on model field hides override form');
+});
