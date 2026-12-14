@@ -31,6 +31,7 @@ function setup(t, { intervalMs = 30_000, debounceMs, onTick = () => {}, watchErr
   const store = createAssessmentStore({ file });
   const assessor = createAssessor({ readRoles: readPinnedRoles, store, exec });
   store.list = () => jobs;
+  store.view = () => jobs;
   const supervisor = startAssessmentSupervisor({ intervalMs, debounceMs, watch, assessor: {
     deps: assessor.deps,
     async tick() {
