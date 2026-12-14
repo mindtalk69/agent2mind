@@ -64,7 +64,7 @@ import { createPlanStore, planSummary } from './plan.mjs';
 import { createAdminActions } from './admin-actions.mjs';
 import { createBuildInfo, buildLabel } from './build-info.mjs';
 import { createClaudeMonitor } from './claude-hooks.mjs';
-import { applySecurityHeaders } from './security-headers.mjs';
+import { applySecurityHeaders, withFramePolicy } from './security-headers.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -1183,7 +1183,7 @@ const server = http.createServer(async (req, res) => {
         'content-type': icon.type,
         'cache-control': 'private, max-age=300',
         'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        'content-security-policy': withFramePolicy("default-src 'none'; style-src 'unsafe-inline'; sandbox")
       });
       return res.end(icon.body);
     }

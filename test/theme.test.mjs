@@ -189,13 +189,13 @@ test('worker accents come from the shared registry, not per-agent CSS', () => {
   // neither CSS edits nor rendering changes.
   assert.doesNotMatch(css, /\.agent-panel\[data-arch-agent="/);
   // The four reusable tokens exist once; the registry writes the accent inline.
-  assert.match(css, /\.agent-panel,\.coord-panel\{[^}]*--identity-accent:/);
+  assert.match(css, /\.agent-panel,\.coord-panel\{\s*\n?\s*--identity-accent:/);
   for (const token of ['--identity-tint', '--identity-border', '--identity-glow']) {
     assert.ok(css.includes(token), `${token} is defined`);
   }
   // Coordinators reuse the same accent token from their own identity.
-  assert.match(css, /\.coord-panel\.hermes\{[^}]*--identity-accent:var\(--hermes-fg\)/);
-  assert.match(css, /\.coord-panel\.jev\{[^}]*--identity-accent:var\(--jev-fg\)/);
+  assert.match(css, /\.coord-panel\.hermes\{--identity-accent:var\(--hermes-fg\)\}/);
+  assert.match(css, /\.coord-panel\.jev\{--identity-accent:var\(--jev-fg\)\}/);
   // Marker shapes supplement reused colors past palette exhaustion.
   for (const marker of ['ring', 'square', 'diamond']) {
     assert.match(css, new RegExp(`\\.agent-panel\\[data-identity-marker="${marker}"\\]`), `${marker} marker`);
