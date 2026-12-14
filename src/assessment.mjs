@@ -760,6 +760,28 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         return write(structuredClone({ ...current, updatedAt: iso(now), steps: { ...current.steps, completion: { ...completion, claim } } }));
       });
     },
+    markTerminalEmitPending(job, { state, summary, requires = [], completion, event, now }) {
+      return withStoreLock('markTerminalEmitPending', () => {
+        const current = readAll({ fresh: true }).get(job.id);
+        const claim = current?.steps.completion?.claim;
+        if (current?.state !== 'dispatched' || current.run !== job.run || claim?.id !== job.steps.completion?.claim?.id) return null;
+        return write(structuredClone({
+          ...current, state, summary, reportedAt: iso(now), requires, lease: null, updatedAt: iso(now),
+          steps: { ...current.steps, completion: { ...completion, terminalEmit: { event, pending: true } } }
+        }));
+      });
+    },
+    acknowledgeTerminalEmit(job, eventId, now) {
+      return withStoreLock('acknowledgeTerminalEmit', () => {
+        const current = readAll({ fresh: true }).get(job.id);
+        const pending = current?.steps.completion?.terminalEmit;
+        if (!current || current.run !== job.run || !pending?.pending || pending.event?.id !== eventId) return null;
+        return write(structuredClone({
+          ...current, updatedAt: iso(now),
+          steps: { ...current.steps, completion: { ...current.steps.completion, terminalEmit: { ...pending, pending: false, emittedAt: iso(now) } } }
+        }));
+      });
+    },
     recordCreditFailure(job, at, signal, restoredAt) {
       return withStoreLock('recordCreditFailure', () => {
         const all = readAll({ fresh: true });
@@ -1249,6 +1271,20 @@ export function createAssessor(overrides = {}) {
     ...fields,
     data: { assessmentId: job.id, revision: job.revision, run: job.run, ...(fields.data || {}) }
   });
+  const terminalEvent = (job, type, fields = {}) => ({
+    id: `${job.id}:${job.run}:${type}`,
+    type, project: job.project, objective: job.task.objective, objectiveId: slug(job.task.id),
+    correlationId: job.correlationId, taskId: job.taskId, actor: 'hermes', from: 'hermes',
+    ...fields,
+    data: { assessmentId: job.id, revision: job.revision, run: job.run, ...(fields.data || {}) }
+  });
+  const emitPendingTerminal = (job) => {
+    const pending = job.steps?.completion?.terminalEmit;
+    if (!pending?.pending || !pending.event) return job;
+    const rec = deps.record(pending.event);
+    if (rec?.ok) return store.acknowledgeTerminalEmit(job, pending.event.id, deps.now()) || job;
+    return job;
+  };
   const save = (job, patch, options) => {
     const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
     return store.put(next, options);
@@ -2394,6 +2430,10 @@ export function createAssessor(overrides = {}) {
       const capsHash = capabilitiesHash(caps);
       const registryVersion = deps.readRegistryVersion();
       const triggered = [];
+      // Recover durable terminal coordination emissions before checking worker status.
+      for (const pending of store.view()) {
+        if (pending.steps?.completion?.terminalEmit?.pending) emitPendingTerminal(pending);
+      }
       // Consume runtime completions before checking freed capacity.
       const pendingCompletions = [];
       const localStatuses = new Map();
@@ -2451,6 +2491,15 @@ export function createAssessor(overrides = {}) {
         }
         const terminal = ['done', 'failed', 'setup-failed', 'timeout'].includes(status?.state);
         if (!remote && !terminal) return;
+        if (pending.steps?.completion?.terminalEmit?.pending) {
+          emitPendingTerminal(pending);
+          return;
+        }
+        const pendingTerminal = store.get(pending.id);
+        if (pendingTerminal?.steps?.completion?.terminalEmit?.pending) {
+          emitPendingTerminal(pendingTerminal);
+          return;
+        }
         const observation = terminal ? { completedAt: status.finished || (remote && status.at) || iso(now), commits: status.commits,
           branch, state: status.state, exit: status.exit, ...(orphaned && { orphaned: true }) } : { branch };
         let job = store.claimCompletion(pending.id, observation, { run: pending.run, now: deps.now(), leaseMs: deps.config.leaseMs, statusError });
@@ -2464,6 +2513,10 @@ export function createAssessor(overrides = {}) {
         }
         if (orphaned) orphanSuspects.delete(key);
         let { claim: _claim, ...completion } = job.steps.completion;
+        if (completion.terminalEmit?.pending) {
+          emitPendingTerminal(job);
+          return;
+        }
         if (completion.artifactsIngested || completion.statusError) status = completion;
         try {
           if (remote && !completion.artifactsIngested && status.state === 'done') {
@@ -2494,9 +2547,14 @@ export function createAssessor(overrides = {}) {
                 return;
               }
             }
-            job = report(job, 'verifying', `Worker ${job.steps.dispatch.agent} completed ${branch} with ${status.commits} commit(s); awaiting verification.`);
-            emit(job, 'worker.done', { from: job.steps.dispatch.agent, to: 'hermes', agent: job.steps.dispatch.agent,
+            const event = terminalEvent(job, 'worker.done', { from: job.steps.dispatch.agent, to: 'hermes', agent: job.steps.dispatch.agent,
               status: 'done', data: completion });
+            job = store.markTerminalEmitPending(job, {
+              state: 'verifying', summary: `Worker ${job.steps.dispatch.agent} completed ${branch} with ${status.commits} commit(s); awaiting verification.`,
+              completion, event, now: deps.now()
+            });
+            if (!job) return;
+            emitPendingTerminal(job);
           } else {
             const error = status.artifactError || completion.statusError;
             const result = await api.failure({ assessmentId: job.id, stopped: !completion.statusError,
