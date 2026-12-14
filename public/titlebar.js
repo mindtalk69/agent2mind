@@ -326,8 +326,9 @@
     }
 
     var handshakePending = false, handshakeQueued = false;
+    var acknowledged = false, handshakeStopped = false;
     async function handshake() {
-      if (dead) return;
+      if (dead || handshakeStopped) return;
       if (handshakePending) { handshakeQueued = true; return; }
       handshakePending = true;
       do {
@@ -339,7 +340,14 @@
           ok = false;
         }
         if (dead) return;
-        if (!ok) { failHandshake(); return; }
+        if (!ok) {
+          handshakeStopped = true;
+          handshakeQueued = false;
+          // An earlier acknowledgement may already have hidden the native title bar.
+          if (!acknowledged) failHandshake();
+          break;
+        }
+        acknowledged = true;
       } while (handshakeQueued);
       handshakePending = false;
     }
