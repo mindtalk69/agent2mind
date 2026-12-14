@@ -3,6 +3,8 @@
 Type: ui · Impact: moderate (read-only) · Plan: `tasks/run-tree-plan.md` · Depends on: RT1 merged (`public/run-tree-model.js`, `buildRunTree`).
 Independent review required before merge. Target worker: muse (UI lane) when ready; any ui lane is acceptable.
 
+See also `tasks/run-tree-design-handoff.md` (card system, tokens, states, a11y).
+
 Files: public/run-tree-view.js, public/style.css, public/app.js, public/index.html, test/run-tree-view.test.mjs, tasks/reports/run-tree-rt2.md
 
 ## Requirements (the operator's prompt, verbatim in intent)
