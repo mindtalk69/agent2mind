@@ -1529,7 +1529,7 @@ export function createAssessor(overrides = {}) {
     task.brief = path.join(path.dirname(store.file), 'review-briefs', `${task.id}.md`);
     fs.mkdirSync(path.dirname(task.brief), { recursive: true, mode: 0o700 });
     fs.writeFileSync(task.brief, task.briefText, { mode: 0o600 });
-    return api.submit(task, { channel: 'local', gateReplacement });
+    return api.submit(task, { channel: 'local', gateReplacement, generatedBrief: true });
   };
 
   const ensureGateReview = (parent, reviewer, triggered, { advisory } = {}) => {
@@ -1653,7 +1653,7 @@ export function createAssessor(overrides = {}) {
         return { ok: true, job: block(job, local.reasons.join('; '), ['orchestrator-decision'],
           authorizationHold ? 'awaiting-orchestrator' : 'blocked', { ineligible: local.ineligible, excluded: local.excluded }) };
       }
-      if (t.authorization.dispatch) {
+      if (t.authorization.dispatch && !t.generatedBrief) {
         const committed = await deps.briefCommitted({ projectRoot: t.projectRoot, brief: t.brief, base: t.base });
         if (!committed.ok) {
           const at = t.base || 'HEAD';
@@ -2031,13 +2031,17 @@ export function createAssessor(overrides = {}) {
   const api = {
     dryAgents: () => [...dryAgents().values()],
     deps,
-    submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null } = {}) {
+    submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null, generatedBrief = false } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
       if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
+
       // The channel decides trust. An explicit option (MCP) or a coordination event wins over a
       // channel named inside the package, so a package cannot declare itself local; internal
       // resubmits ({ ...job.task }) keep the stored channel (security review S-B3, T17b).
       task.channel = channel || (input && input.fromCoordination ? 'coordination' : (input && typeof input.channel === 'string' ? input.channel : 'local'));
+      // Provenance is never accepted from package JSON. Only the module-private
+      // gate-review writer can pass this option after it has written the brief.
+      if (generatedBrief === true) task.generatedBrief = true;
       if (isUntrusted(task.channel)) {
         const paths = checkTaskPaths(task, { roots: deps.projectRoots });
         if (!paths.ok) return { ok: false, error: 'rejected_at_boundary', errors: paths.errors, detail: paths.errors.join('; ') };
@@ -2357,7 +2361,10 @@ export function createAssessor(overrides = {}) {
         }
         return decided({ ok: true, job: finalJob });
       }
-      if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));
+      if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, {
+        reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy',
+        generatedBrief: job.task.generatedBrief === true
+      }));
       if (decision === 'retry' || decision === 'reassign') {
         if (job.state === 'cancelled') return { ok: false, error: 'assessment_cancelled', job };
         if (advisoryReview(job)) return { ok: false, error: 'advisory reviews are never replaced' };
@@ -2420,7 +2427,9 @@ export function createAssessor(overrides = {}) {
           if (!authorized.ok) return authorized;
         }
         save(job, { state: 'superseded', lease: null });
-        return decided(api.submit({ ...job.task, continueFrom, recovery, correlationId: job.correlationId }, { channel: job.task.channel || 'legacy' }));
+        return decided(api.submit({ ...job.task, continueFrom, recovery, correlationId: job.correlationId }, {
+          channel: job.task.channel || 'legacy', generatedBrief: job.task.generatedBrief === true
+        }));
       }
       return { ok: false, error: `unsupported decision: ${decision}` };
     },
