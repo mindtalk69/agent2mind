@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setImmediate as flush } from 'node:timers/promises';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-quality-lease-'));
 after(() => fs.rmSync(state, { recursive: true, force: true }));
@@ -23,7 +25,7 @@ function fixture(t, runQualityGate) {
   const events = [];
   const dispatches = [];
   let now = Date.parse('2026-12-08T00:00:00Z');
-  const assessorFor = (assessmentStore) => createAssessor({
+  const assessorFor = (assessmentStore) => createTestAssessor({
     store: assessmentStore, now: () => now, runQualityGate,
     exec: async (_bin, args) => ({ stdout: args[2] === 'rev-parse' ? 'a'.repeat(40) : 'b'.repeat(40) }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', lanes: [], policy: { qualityLadder: { suite: null, timeoutMs } } }),

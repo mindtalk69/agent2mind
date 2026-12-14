@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { inboxNotices } from '../src/notices.mjs';
 import { authorizePlan, createPlanStore } from '../src/plan.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const NOW = Date.parse('2026-11-29T10:00:00Z');
 
@@ -32,7 +34,7 @@ function setup(t, { planIntake = true, verify = 'node --check src/example.mjs' }
     readEvents: () => [], readRoles: () => ({}),
     dispatch: async () => assert.fail('intake test must not dispatch')
   };
-  const assessor = createAssessor(options);
+  const assessor = createTestAssessor(options);
   return { plan, store, options, briefDir, tick: () => assessor.tick({ maxRuns: 0 }) };
 }
 
@@ -73,7 +75,7 @@ test('an injected assessment store leaves the default plan store unread unless i
   });
   process.env.AGENT2MIND_PLANS = planStore.file;
   const readFile = t.mock.method(fs, 'readFileSync');
-  const assessor = createAssessor(overrides);
+  const assessor = createTestAssessor(overrides);
   const result = await assessor.tick({ maxRuns: 0 });
   assert.deepEqual(result.planIntake, { skipped: [] });
   assert.deepEqual(result.triggered, []);
@@ -95,7 +97,7 @@ test('tick sends one failure notice per consecutive intake error text', async (t
   const inbox = [];
   const initialError = 'intake import failed';
   let errorText = initialError;
-  const assessor = createAssessor({ ...s.options, inbox: (event) => inbox.push(event),
+  const assessor = createTestAssessor({ ...s.options, inbox: (event) => inbox.push(event),
     importPlanIntake: async () => {
       if (errorText) throw new Error(errorText);
       return import('../src/plan-intake.mjs');
@@ -134,7 +136,7 @@ test('tick sends one failure notice per consecutive intake error text', async (t
 test('a plan scan failure also reaches the notice bell', async (t) => {
   const s = setup(t);
   const inbox = [];
-  const assessor = createAssessor({ ...s.options, inbox: (event) => inbox.push(event),
+  const assessor = createTestAssessor({ ...s.options, inbox: (event) => inbox.push(event),
     planStore: { list() { throw new Error('plan store unavailable'); } }
   });
 
@@ -151,7 +153,7 @@ test('a stale failed review becomes final so intake can submit its replacement',
   const branch = 'agent/dsh/old-review';
   const inbox = [];
   let status = { state: 'running' };
-  const assessor = createAssessor({ ...s.options, assess: async () => ({ ok: true, outcome: 'accept' }),
+  const assessor = createTestAssessor({ ...s.options, assess: async () => ({ ok: true, outcome: 'accept' }),
     readRunStatus: async () => status, record: (event) => ({ event }), inbox: (event) => inbox.push(event)
   });
   const { job } = assessor.submit({ ...task, id: 'old-review', project: s.plan.project,

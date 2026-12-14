@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-assessment-readonly-'));
@@ -118,7 +120,7 @@ test('block result from a readonly job returns mutable nested steps', async (t) 
   const cached = readonlyStore.get('readonly-block');
   assert.ok(Object.isFrozen(cached.steps.nested));
 
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store: readonlyStore, planIntake: false,
     readRegistryVersion: () => null, record: () => ({}), inbox: () => {}
   });
@@ -164,7 +166,7 @@ test('qualified reassessment refusal relies on store writers to clone readonly j
     reportedAt: new Date().toISOString()
   };
   fs.writeFileSync(file, line(job));
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, projectRoots: [projectRoot], planIntake: false,
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [] }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', hash: 'new-fleet', policy: {}, lanes: [] }),
@@ -211,7 +213,7 @@ test('research review-gate tick with an existing gate works from readonly jobs',
   assert.ok(Object.isFrozen(cached));
   assert.ok(Object.isFrozen(cached.steps.reviewGate));
 
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, planIntake: false,
     readRoles: () => ({ roles: { reviewer: { reviewerPolicy: 'advisory' } } }),
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [] }),

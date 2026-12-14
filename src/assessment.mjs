@@ -31,7 +31,7 @@ import {
 } from './plan.mjs';
 import { assess } from './assessor.mjs';
 import { checkTaskPaths, isUntrusted, dispatchArgErrors } from './mcp-guard.mjs';
-import { relatedTests } from './brief-precheck.mjs';
+import { briefCommitted, relatedTests } from './brief-precheck.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import {
   createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence, modelgrepRanking, orderEvidenceShortlist, MODELGREP_RANKINGS_URL,
@@ -1181,6 +1181,7 @@ export function createAssessor(overrides = {}) {
     modelgrep: overrides.modelgrep || null,
     ranking: overrides.ranking || modelgrepRanking,
     exec: overrides.exec,
+    briefCommitted: overrides.briefCommitted || briefCommitted,
     runQualityGate: overrides.runQualityGate ?? null,
     // The MS Decision role travels as an explicit config so a bound project's
     // revision — not the global roles — decides the model and settings.
@@ -1613,6 +1614,15 @@ export function createAssessor(overrides = {}) {
       if (local.status === 'blocked') {
         return { ok: true, job: block(job, local.reasons.join('; '), ['orchestrator-decision'],
           authorizationHold ? 'awaiting-orchestrator' : 'blocked', { ineligible: local.ineligible, excluded: local.excluded }) };
+      }
+      if (t.authorization.dispatch) {
+        const committed = await deps.briefCommitted({ projectRoot: t.projectRoot, brief: t.brief, base: t.base });
+        if (!committed.ok) {
+          const at = t.base || 'HEAD';
+          return { ok: true, job: block(job,
+            `brief ${t.brief} is not committed at ${at}: ${committed.reason}`,
+            ['orchestrator-decision'], 'blocked') };
+        }
       }
       // A review may depend on its exact verifying implementation attempt.
       // Ordinary dependencies still require acceptance.

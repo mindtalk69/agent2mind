@@ -13,6 +13,8 @@ import { createAssessor, createAssessmentStore, readProjectFleet, normalizeTaskP
 import { authorizePlan, authorizeRecovery, createPlanStore, markDispatched, markVerifying, recordFailure } from '../src/plan.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { normalizeCoordinationEvent } from '../src/coordination.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const NOW = Date.parse('2026-11-28T10:00:00Z');
 const lanes = [
@@ -75,7 +77,7 @@ function setup(t, { policy = 'mandatory', impact = 'routine', capabilities = ['c
       return event;
     }, inbox: () => {}, routingLog: () => {}
   };
-  const assessor = createAssessor(options);
+  const assessor = createTestAssessor(options);
   const submitted = assessor.submit({ id: 'T27', project: 'project', projectRoot: root,
     objective: 'Implement example', deliverable: 'Working example', acceptance: ['Correct result'],
     files: ['src/example.mjs'], verify: 'npm test', taskType: 'core', capabilities, impact,
@@ -338,7 +340,7 @@ for (const [policy, impact, capabilities, expected, finalState] of [
   const s = setup(t, { policy, impact, capabilities });
   await s.assessor.tick();
   await s.assessor.tick();
-  await createAssessor(s.options).tick();
+  await createTestAssessor(s.options).tick();
   assert.equal(s.dispatches.length, expected);
   assert.equal(s.reviews().length, expected);
   assert.equal(s.store.get(s.job.id).state, 'verifying');
@@ -395,7 +397,7 @@ test('routine advisory review records rejection without blocking the implementat
 
 test('a failed intake reports the error and the tick still creates review jobs', async (t) => {
   const s = setup(t);
-  const assessor = createAssessor({ ...s.options, planIntake: true,
+  const assessor = createTestAssessor({ ...s.options, planIntake: true,
     planStore: { list() { throw new Error('plan store unavailable'); } }
   });
   const result = await assessor.tick({ maxRuns: 0 });
@@ -454,7 +456,7 @@ test('a stale successful reviewer-gate attempt is superseded and the tick queues
   planStore.put(markVerifying(plan, { taskId, at: NOW }).plan);
   s.implementation.head = 'ccccccc';
 
-  const assessor = createAssessor({ ...s.options, planIntake: true,
+  const assessor = createTestAssessor({ ...s.options, planIntake: true,
     readRunStatus: async (_, candidate) => candidate === branch ? { state: 'done', exit: 0, commits: 1 } : null
   });
   const result = await assessor.tick({ maxRuns: 0 });
@@ -1050,7 +1052,7 @@ test('notes alone allow acceptance; changed severity does not', async (t) => {
 
 test('missing reviewers return gated tasks to the orchestrator', async (t) => {
   const s = setup(t, { impact: 'high' });
-  const noReviewers = createAssessor({ ...s.options, readFleet: () => ({ ...readProjectFleet(s.root), lanes: [lanes[0]] }) });
+  const noReviewers = createTestAssessor({ ...s.options, readFleet: () => ({ ...readProjectFleet(s.root), lanes: [lanes[0]] }) });
   await noReviewers.tick();
   assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
   assert.match(s.store.get(s.job.id).summary, /shortfall/);
@@ -1078,7 +1080,7 @@ test('an unknown project reviewer profile holds the gate before dispatch', async
 for (const fallback of ['hold', 'lanes']) test(`the gate honors the dedicated reviewer ${fallback} fallback`, async (t) => {
   const s = setup(t);
   setProjectReviewer(s, 'dedicated');
-  const assessor = createAssessor({ ...s.options, readRoles: () => ({ ...s.options.readRoles(), reviewerProfiles: {
+  const assessor = createTestAssessor({ ...s.options, readRoles: () => ({ ...s.options.readRoles(), reviewerProfiles: {
     dedicated: { mode: 'dedicated', agent: 'muse', model: 'unavailable', fallback }
   } }) });
   await assessor.tick();
@@ -1104,7 +1106,7 @@ for (const fallback of ['hold', 'lanes']) test(`the gate honors the dedicated re
 test('replacement resolves the project profile and can retry the second reviewer', async (t) => {
   const s = setup(t, { impact: 'high' });
   setProjectReviewer(s, 'dedicated');
-  const assessor = createAssessor({ ...s.options, readRoles: () => ({ ...s.options.readRoles(), reviewerProfiles: {
+  const assessor = createTestAssessor({ ...s.options, readRoles: () => ({ ...s.options.readRoles(), reviewerProfiles: {
     dedicated: { mode: 'dedicated', agent: 'muse', model: 'review-one' }
   } }), assess: async () => ({ ok: true, outcome: 'escalate' }) });
   await assessor.tick();
@@ -1125,7 +1127,7 @@ test('replacement resolves the project profile and can retry the second reviewer
 
 test('reviewer routing still requires JEV acceptance', async (t) => {
   const s = setup(t);
-  const assessor = createAssessor({ ...s.options, assess: async () => ({ ok: true, outcome: 'escalate' }) });
+  const assessor = createTestAssessor({ ...s.options, assess: async () => ({ ok: true, outcome: 'escalate' }) });
   await assessor.tick();
   await assessor.tick();
   assert.equal(s.dispatches.length, 0);
@@ -1142,7 +1144,7 @@ test('the tick drops a qualified gate review when its parent is accepted', async
   const reviewer = caps.agents.find(({ id }) => id === 'dsh');
   reviewer.capacity.status = 'busy';
   const options = { ...s.options, readCaps: () => caps };
-  const assessor = createAssessor(options);
+  const assessor = createTestAssessor(options);
   await assessor.tick();
   const [review] = s.reviews();
   assert.equal(review.state, 'qualified');
@@ -1151,7 +1153,7 @@ test('the tick drops a qualified gate review when its parent is accepted', async
   assert.equal(assessor.decide({ assessmentId: s.job.id, decision: 'accept', by: 'claude' }).ok, true);
   reviewer.capacity.status = 'idle';
   const eventStart = s.events.length;
-  await Promise.all([assessor.tick(), createAssessor({ ...options, owner: 'other-supervisor' }).tick()]);
+  await Promise.all([assessor.tick(), createTestAssessor({ ...options, owner: 'other-supervisor' }).tick()]);
 
   const dropped = s.store.get(review.id);
   assert.equal(dropped.state, 'cancelled');
@@ -1167,7 +1169,7 @@ test('the tick drops a qualified gate review when its parent is accepted', async
 
 for (const state of ['queued', 'awaiting-orchestrator']) test(`the tick drops a gate review in ${state} for an old run`, async (t) => {
   const s = setup(t);
-  const assessor = createAssessor({ ...s.options, assess: async () => ({ ok: true, outcome: 'escalate' }) });
+  const assessor = createTestAssessor({ ...s.options, assess: async () => ({ ok: true, outcome: 'escalate' }) });
   await assessor.tick({ maxRuns: state === 'queued' ? 0 : 1 });
   const [review] = s.reviews();
   assert.equal(review.state, state);
@@ -1196,7 +1198,7 @@ for (const state of ['blocked', 'needs-clarification']) test(`the tick drops a $
   assert.equal(held.job.steps.dispatch, undefined);
 
   // Keep the parent's review gate from independently escalating the held review.
-  const supervisor = createAssessor({ ...s.options, readRoles: () => roles('disabled') });
+  const supervisor = createTestAssessor({ ...s.options, readRoles: () => roles('disabled') });
   await supervisor.tick({ maxRuns: 0 });
   assert.equal(s.store.get(s.job.id).state, 'verifying');
   assert.equal(s.store.get(review.id).state, state);
@@ -1252,7 +1254,7 @@ test('the tick preserves dispatched and completed gate reviews after their paren
 
 test('concurrent supervisors with distinct lease owners dispatch reviews only once', async (t) => {
   const s = setup(t, { impact: 'high' });
-  await Promise.all([s.assessor.tick(), createAssessor({ ...s.options, owner: 'other-supervisor' }).tick()]);
+  await Promise.all([s.assessor.tick(), createTestAssessor({ ...s.options, owner: 'other-supervisor' }).tick()]);
   assert.equal(s.dispatches.length, 2);
 });
 
@@ -1264,7 +1266,7 @@ test('the supervisor default dispatch and verdict reading use no synchronous chi
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
   let calls = 0;
-  const assessor = createAssessor({ ...s.options, dispatch: undefined,
+  const assessor = createTestAssessor({ ...s.options, dispatch: undefined,
     execDispatch: async (bin, args) => {
       if (bin === 'systemd-run' && args.at(-1) === 'true') return { stdout: '' };
       assert.ok(bin === process.execPath || (bin === 'systemd-run' && args.includes(process.execPath)));
@@ -1285,7 +1287,7 @@ test('the supervisor default dispatch and verdict reading use no synchronous chi
 
 test('missing fleet and mismatched reviewer/task identities fail closed', async (t) => {
   const s = setup(t);
-  const missing = createAssessor({ ...s.options, readFleet: () => ({ ok: false }) });
+  const missing = createTestAssessor({ ...s.options, readFleet: () => ({ ok: false }) });
   await missing.tick();
   assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
   s.store.put(s.job);
@@ -1306,7 +1308,7 @@ test('verdict IO cannot resurrect a concurrently cancelled implementation', asyn
   const s = setup(t);
   await s.assessor.tick();
   s.finish(s.reviews()[0]);
-  const assessor = createAssessor({ ...s.options, readVerdicts: async (jobs) => {
+  const assessor = createTestAssessor({ ...s.options, readVerdicts: async (jobs) => {
     s.assessor.decide({ assessmentId: s.job.id, decision: 'cancel', by: 'claude' });
     return readVerdicts(jobs, { exec: s.options.exec });
   } });
@@ -1393,7 +1395,7 @@ test('review selection applies dispatch eligibility before preferring a reviewer
   const s = setup(t, { impact: 'high' });
   const agy = { ...lanes[1], agent: 'agy', model: 'agy-review', provider: 'google', lane: 'UI & frontend' };
   const fleetLanes = [lanes[0], agy, ...lanes.slice(1)];
-  const assessor = createAssessor({ ...s.options,
+  const assessor = createTestAssessor({ ...s.options,
     readRoles: () => ({ roles: { reviewer: { provider: 'google', model: 'agy-review', reviewerPolicy: 'mandatory' } } }),
     readFleet: () => ({ ...readProjectFleet(s.root), lanes: fleetLanes }),
     readCaps: () => ({ ...s.options.readCaps(), policy: { rules: { review: ['muse', 'dsh'] } },
@@ -1491,7 +1493,7 @@ test('asynchronous dispatch preserves spawn error codes and messages', async () 
 
 test('advisory reports an unreadable fleet without accepting or blocking', async (t) => {
   const s = setup(t, { policy: 'advisory' });
-  const assessor = createAssessor({ ...s.options, readFleet: () => ({ ok: false, error: 'permission denied' }) });
+  const assessor = createTestAssessor({ ...s.options, readFleet: () => ({ ok: false, error: 'permission denied' }) });
   await assessor.tick();
   const job = s.store.get(s.job.id);
   assert.equal(job.state, 'verifying');
@@ -1503,7 +1505,7 @@ test('advisory reports an unreadable fleet without accepting or blocking', async
 
 test('partial shortfall waits for the available reviewer and preserves its verdict before blocking', async (t) => {
   const s = setup(t, { impact: 'high' });
-  const assessor = createAssessor({ ...s.options, readFleet: () => ({ ...readProjectFleet(s.root), lanes: lanes.slice(0, 2) }) });
+  const assessor = createTestAssessor({ ...s.options, readFleet: () => ({ ...readProjectFleet(s.root), lanes: lanes.slice(0, 2) }) });
   await assessor.tick();
   assert.equal(s.dispatches.length, 1);
   assert.equal(s.store.get(s.job.id).state, 'verifying');
@@ -1522,7 +1524,7 @@ test('partial shortfall waits for the available reviewer and preserves its verdi
 
 test('review failure handling does not overwrite a concurrent cancellation', async (t) => {
   const s = setup(t);
-  const assessor = createAssessor({ ...s.options, readFleet: () => {
+  const assessor = createTestAssessor({ ...s.options, readFleet: () => {
     s.assessor.decide({ assessmentId: s.job.id, decision: 'cancel', by: 'claude' });
     return { ...readProjectFleet(s.root), lanes: [lanes[0]] };
   } });

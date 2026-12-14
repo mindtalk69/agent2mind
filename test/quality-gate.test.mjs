@@ -7,6 +7,8 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { qualityConfig, runQualityGate, sweepRustcTmp } from '../src/quality-gate.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-quality-state-'));
 after(() => fs.rmSync(state, { recursive: true, force: true }));
@@ -529,7 +531,7 @@ function supervisor(t, { taskType = 'core', qualityLadder, qualityGate, runQuali
   const storeDir = fs.mkdtempSync(path.join(f.dir, 'assessor-'));
   const store = createAssessmentStore({ file: path.join(storeDir, 'jobs.jsonl') });
   const events = [];
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, exec: f.exec, runQualityGate, readEvents: () => [], readProviderCredits: () => null,
     readRoles: () => ({ reviewer: { provider: lane.provider, model: lane.model, reviewerPolicy: 'mandatory' } }),
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [{ id: lane.agent, enabled: true, ready: true,

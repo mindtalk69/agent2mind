@@ -8,6 +8,8 @@ import { privateDispatcherCopy } from '../src/lane.mjs';
 import { createAssessor, createAssessmentStore, readProjectFleet } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { createPlanStore } from '../src/plan.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 test('T17a r2 S3 + T17d B1: the private copy is content-addressed, 0700, kept, and unaffected by later changes', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-disp-'));
@@ -45,7 +47,7 @@ test('T17b r3 N2: the supervisor reassessment re-checks an untrusted job and hol
   const workers = [{ id: 'codex', model: 'codex-test', currentModel: 'codex-test', enabled: true, ready: true, dispatchable: true,
     capabilities: ['core'], tasks: ['core'], permissions: [], capacity: { status: 'idle' }, models: [{ id: 'codex-test', available: true }] }];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-asm-'));
-  const a = createAssessor({
+  const a = createTestAssessor({
     projectRoots: [roots], readRoles: () => ({ roles: { reviewer: { reviewerPolicy: 'disabled' } } }),
     store: createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') }), planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
     cache: createEvidenceCache({ file: path.join(dir, 'cache.json') }),

@@ -7,6 +7,8 @@ import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createPlanStore } from '../src/plan.mjs';
 import { reviewTaskFor } from '../src/review-gate.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const now = Date.parse('2026-12-05T10:00:00Z');
 
@@ -22,7 +24,7 @@ function setup(t, { advisory = true, readStatus, assess, dispatch, beforeVerdict
   ].map((lane) => ({ capabilities: ['review'], enabled: true, ready: true, dispatchable: true, permissions: [], ...lane }));
   fs.mkdirSync(path.join(root, 'docs/agents'), { recursive: true });
   fs.writeFileSync(path.join(root, 'docs/agents/fleet.json'), JSON.stringify({ lanes }));
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, planStore: createPlanStore({ file: path.join(root, 'plans.jsonl') }),
     projectRoots: [path.dirname(root)],
     now: () => now, cache: createEvidenceCache({ file: null }),

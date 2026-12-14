@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore, startAssessmentSupervisor } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { readPinnedRoles } from './helpers/pinned-roles.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const deferred = () => Promise.withResolvers();
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -20,7 +22,7 @@ function setup(t, { ceiling = null, files = null, advisoryRoutine } = {}) {
     tasks: ['core'], models: [{ id: 'test-model', available: true }], capacity: { status: 'idle' }
   }));
   const dispatched = [];
-  const assessor = createAssessor({ readRoles: readPinnedRoles,
+  const assessor = createTestAssessor({ readRoles: readPinnedRoles,
     store, cache: createEvidenceCache({ file: null }),
     config: { assessor: { advisoryRoutine } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents }),

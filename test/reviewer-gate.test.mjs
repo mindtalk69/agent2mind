@@ -7,6 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { normalizePlan, markDispatched, markVerifying, markTaskAccepted, recordReview, recordFailure, authorizeRecovery, validatePlan, dispatchGate, createPlanStore, effectiveReviewPolicy, REVIEWER_POLICIES } from '../src/plan.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 function dispatched(task = {}, reviewerPolicy) {
   const plan = normalizePlan({ id: 'review-test', objective: 'Test review', state: 'authorized',
@@ -30,7 +32,7 @@ async function setupHeldGateReview(t) {
   const worktrees = new Map();
   const completed = new Set();
   const offline = async () => ({ ok: false, error: 'offline' });
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
     now: () => now, cache: createEvidenceCache({ file: null }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', lanes, policy: { exclude: [] } }),
@@ -148,7 +150,7 @@ test('an assessment on review hold requires explicit authority and a matching re
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-review-hold-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(dir, 'assessments.jsonl') });
-  const assessor = createAssessor({ store, record: () => {} });
+  const assessor = createTestAssessor({ store, record: () => {} });
   const task = { id: 'example', objective: 'Implement example', projectRoot: dir };
   const held = { id: 'implementation', taskId: task.id, task, state: 'awaiting-orchestrator',
     steps: { dispatch: { agent: 'codex' }, reviewGate: { jobs: ['gate-review'] } } };

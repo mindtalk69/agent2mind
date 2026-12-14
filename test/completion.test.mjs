@@ -9,6 +9,8 @@ import { readLogTail, readRunStatus } from '../src/completion.mjs';
 import { createAssessor, createAssessmentStore, defaultDispatch } from '../src/assessment.mjs';
 import { createPlanStore, cancelPlan } from '../src/plan.mjs';
 import { recordCoordination, readCoordination, deriveCoordination } from '../src/coordination.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const NOW = Date.parse('2026-11-28T10:00:00Z');
 const FINISHED = '2026-11-28T09:59:00+00:00';
@@ -51,7 +53,7 @@ function setup(t, { status, plan = false } = {}) {
       return result;
     }, inbox: () => {}, routingLog: () => {}
   };
-  const assessor = createAssessor(overrides);
+  const assessor = createTestAssessor(overrides);
   const submitted = assessor.submit({
     id: 'parser', project: 'project', projectRoot: f.root, objective: 'Implement parser',
     deliverable: 'Parser', files: ['src/parser.mjs'], acceptance: ['parses'], verify: 'npm test',
@@ -131,7 +133,7 @@ for (const plan of [false, true]) {
       assert.equal(current.tasks.find((task) => task.id === 'T1').state, 'verifying');
     }
     await s.assessor.tick();
-    await createAssessor(s.overrides).tick();
+    await createTestAssessor(s.overrides).tick();
     assert.equal(s.events.filter((e) => e.type === 'worker.done').length, 1);
     const done = s.events.find((e) => e.type === 'worker.done');
     assert.equal(done.from, 'codex');
@@ -196,7 +198,7 @@ test('done with no commits passes a 429 log to failure and records rate_limit', 
   const failure = s.assessor.failure;
   s.assessor.failure = (args) => { failures.push(args); return failure(args); };
   await s.assessor.tick();
-  await createAssessor(s.overrides).tick();
+  await createTestAssessor(s.overrides).tick();
   assert.equal(failures.length, 1);
   assert.equal(failures[0].exitCode, 0);
   assert.equal(failures[0].commits, 0);
@@ -213,7 +215,7 @@ for (const status of ['state=done exit=0 commits=2', 'state=failed exit=1 commit
     assert.ok(s.store.claimCompletion(s.job.id, { branch: BRANCH }, { run: s.job.run, now: NOW, leaseMs: 1000 }));
     const store = createAssessmentStore({ file: s.store.file });
     let now = NOW + 999;
-    const restarted = createAssessor({ ...s.overrides, store, now: () => now });
+    const restarted = createTestAssessor({ ...s.overrides, store, now: () => now });
     await restarted.tick();
     assert.equal(store.get(s.job.id).state, 'dispatched');
     now += 1;
@@ -229,7 +231,7 @@ for (const status of ['state=done exit=0 commits=2', 'state=failed exit=1 commit
 test('restart recovers a legacy completion marker without a lease', async (t) => {
   const s = setup(t);
   s.store.put({ ...s.job, steps: { ...s.job.steps, completion: { branch: BRANCH, completedAt: FINISHED } } });
-  await createAssessor(s.overrides).tick();
+  await createTestAssessor(s.overrides).tick();
   assert.equal(s.store.get(s.job.id).state, 'verifying');
   assert.equal(s.events.filter((e) => e.type === 'worker.done').length, 1);
 });
@@ -239,11 +241,11 @@ test('an expired failure claim cannot overwrite the replacement ingestion after 
   let release, started;
   const waiting = new Promise((resolve) => { started = resolve; });
   const decision = new Promise((resolve) => { release = resolve; });
-  const first = createAssessor({ ...s.overrides, config: { leaseMs: 1000 },
+  const first = createTestAssessor({ ...s.overrides, config: { leaseMs: 1000 },
     assess: async () => { started(); return decision; } });
   const pending = first.tick();
   await waiting;
-  const second = createAssessor({ ...s.overrides, now: () => NOW + 1000 });
+  const second = createTestAssessor({ ...s.overrides, now: () => NOW + 1000 });
   await second.tick();
   assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
   release({ ok: true, outcome: 'accept' });

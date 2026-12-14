@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { readPinnedRoles } from './helpers/pinned-roles.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 async function authorize(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-override-carry-'));
@@ -26,7 +28,7 @@ async function authorize(t) {
   const dispatched = [];
   const offline = async () => ({ ok: false, error: 'offline fixture' });
   const now = Date.now();
-  const assessor = createAssessor({ readRoles: readPinnedRoles,
+  const assessor = createTestAssessor({ readRoles: readPinnedRoles,
     store, cache: createEvidenceCache({ file: null }), now: () => now,
     config: { assessor: { advisoryRoutine: false } },
     readCaps: () => ({ generatedAt: new Date(now).toISOString(), agents: [agent] }),

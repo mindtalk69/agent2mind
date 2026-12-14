@@ -7,6 +7,8 @@ import { createAssessor, createAssessmentStore, gatherEvidence, interpretTask, l
 import { createEvidenceCache, aaCatalog, matchIdentity, requestedIdentity, modelgrepLookup, sameModelId } from '../src/model-evidence.mjs';
 import { deriveCoordination } from '../src/coordination.mjs';
 import { createPlanStore, draftPlan, validatePlan, applyValidation, authorizePlan, amendPlan } from '../src/plan.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 // All tests here are MOCKED: no network, no JEV key, no dispatcher.
 
@@ -84,7 +86,7 @@ function setup(opts = {}) {
   const aaClient = fakeAaClient();
   const dispatched = [];
   const jevCalls = [];
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, planStore, cache, now: () => NOW,
     record: (e) => { const event = { ...e, id: `${events.length}`, at: new Date(NOW).toISOString() }; events.push(event); return { ok: true, event }; },
     readCaps: () => caps(),
@@ -110,7 +112,7 @@ function setup(opts = {}) {
     taskType: 'core', brief: path.join(f.root, 'brief.md'), routine: true,
     authorization: { by: 'claude', dispatch: true }, ...extra
   });
-  const secondRunner = (overrides = {}) => createAssessor({
+  const secondRunner = (overrides = {}) => createTestAssessor({
     store, cache, now: () => NOW + 10 * 60e3, owner: 'runner-2',
     record: (e) => { const event = { ...e, id: `r2-${events.length}`, at: new Date(NOW + 600e3).toISOString() }; events.push(event); return { ok: true, event }; },
     readCaps: () => ({ ...caps(), generatedAt: new Date(NOW + 9 * 60e3).toISOString() }),
@@ -1136,7 +1138,7 @@ test('credits wait without pre-authorization and reassign with it at high impact
 test('a short rate limit is retried on the same worker after the reset, by the tick', async () => {
   let now = NOW;
   const s = setup();
-  const runner = createAssessor({ store: s.store, cache: s.cache, now: () => now, owner: 'r', record: (e) => { s.events.push(e); return { ok: true, event: e }; },
+  const runner = createTestAssessor({ store: s.store, cache: s.cache, now: () => now, owner: 'r', record: (e) => { s.events.push(e); return { ok: true, event: e }; },
     readCaps: () => ({ ...caps(), generatedAt: new Date(now).toISOString() }), readRegistryVersion: () => null, readRegistrySnapshot: () => registrySnapshot(s.f.fleet.lanes), readFleet: readProjectFleet, readEvents: () => [],
     aa: async () => ({ ok: false, error: 'no_credentials' }), modelgrep: mgOk, jev: jevAccept, dispatch: async ({ lane }) => { s.dispatched.push(lane.agent); return { ok: true }; }, inbox: () => {} });
   const id = runner.submit(s.pkg({ authorization: { by: 'claude', dispatch: true, recovery: { maxAttempts: 2 } } })).job.id;

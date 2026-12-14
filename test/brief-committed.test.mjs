@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { briefCommitted } from '../src/brief-precheck.mjs';
+import { readPinnedRoles } from './helpers/pinned-roles.mjs';
+
+function tempRepo(t) {
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-brief-committed-'));
+  t.after(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', projectRoot, ...args], { stdio: 'pipe' });
+  const write = (file, contents) => {
+    const target = path.join(projectRoot, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, contents);
+  };
+  git('init', '--quiet');
+  git('config', 'user.email', 'test@example.invalid');
+  git('config', 'user.name', 'Test');
+  write('tasks/brief.md', '# Brief\n');
+  git('add', '--', '.');
+  git('commit', '--quiet', '-m', 'base');
+  return { projectRoot, git, write };
+}
+
+function task(projectRoot, overrides = {}) {
+  return {
+    id: 'brief-committed', project: 'test', projectRoot, objective: 'Verify brief',
+    deliverable: 'Evidence', acceptance: ['Tests pass'], files: ['src/a.mjs'],
+    verify: 'node --test', taskType: 'core', brief: 'tasks/brief.md',
+    authorization: { by: 'claude', dispatch: true }, ...overrides
+  };
+}
+
+function assessor(projectRoot, dispatched) {
+  const store = createAssessmentStore({ file: path.join(projectRoot, 'jobs.jsonl') });
+  return { store, assessor: createAssessor({
+    store,
+    readRoles: readPinnedRoles,
+    readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [{
+      id: 'codex', enabled: true, ready: true, dispatchable: true, currentModel: 'test-model',
+      models: [{ id: 'test-model', available: true }]
+    }] }),
+    readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
+      lanes: [{ agent: 'codex', lane: 'core', model: 'test-model' }] }),
+    readRegistrySnapshot: () => null,
+    readEvents: () => [], record: () => ({}),
+    aa: async () => ({ ok: false, error: 'offline' }),
+    modelgrep: async () => ({ ok: false, error: 'offline' }),
+    jev: async () => ({ ok: true, outcome: 'accept', probability: 0.9, provider: 'jev', model: 'test' }),
+    dispatch: (input) => { dispatched.push(input); return { ok: true, ref: 'run', branch: 'test' }; }
+  }) };
+}
+
+test('accepts a brief committed at its base', async (t) => {
+  const { projectRoot, git } = tempRepo(t);
+  const base = git('rev-parse', 'HEAD').toString().trim();
+  assert.deepEqual(await briefCommitted({ projectRoot, brief: 'tasks/brief.md', base }), { ok: true });
+});
+
+test('blocks a working-tree-only brief before dispatch', async (t) => {
+  const { projectRoot, git, write } = tempRepo(t);
+  write('tasks/new-brief.md', '# Uncommitted\n');
+  const base = git('rev-parse', 'HEAD').toString().trim();
+  const dispatched = [];
+  const { assessor: a, store } = assessor(projectRoot, dispatched);
+  const submitted = a.submit(task(projectRoot, { brief: 'tasks/new-brief.md', base }), { channel: 'local' });
+  await a.tick(submitted.job.id);
+  const result = store.get(submitted.job.id);
+  assert.equal(result.state, 'blocked');
+  assert.match(result.summary, new RegExp(`brief tasks/new-brief\\.md is not committed at ${base}:`));
+  assert.equal(dispatched.length, 0);
+});
+
+test('refuses a brief modified after HEAD when no base is given', async (t) => {
+  const { projectRoot, write } = tempRepo(t);
+  write('tasks/brief.md', '# Modified\n');
+  const result = await briefCommitted({ projectRoot, brief: 'tasks/brief.md' });
+  assert.equal(result.ok, false);
+});
+
+test('refuses a path escaping projectRoot', async (t) => {
+  const { projectRoot } = tempRepo(t);
+  const result = await briefCommitted({ projectRoot, brief: '../outside.md' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'brief is outside projectRoot');
+});
+
+test('refuses a symlink escaping projectRoot', async (t) => {
+  const { projectRoot } = tempRepo(t);
+  const outside = path.join(os.tmpdir(), `a2m-outside-${Date.now()}-${Math.random()}.md`);
+  fs.writeFileSync(outside, '# Outside\n');
+  t.after(() => fs.rmSync(outside, { force: true }));
+  fs.symlinkSync(outside, path.join(projectRoot, 'tasks', 'link.md'));
+  const result = await briefCommitted({ projectRoot, brief: 'tasks/link.md' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'brief is outside projectRoot');
+});

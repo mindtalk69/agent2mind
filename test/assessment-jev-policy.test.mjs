@@ -6,6 +6,8 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { createPlanStore, validTaskAssessment } from '../src/plan.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 function setup(t, verdict, { unsurePolicy, advisoryRoutine, assessMai, assess, decisionProfiles } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-jev-policy-'));
@@ -17,7 +19,7 @@ function setup(t, verdict, { unsurePolicy, advisoryRoutine, assessMai, assess, d
   const events = [];
   const dispatched = [];
   const jev = t.mock.fn(async () => verdict);
-  const assessor = createAssessor({
+  const assessor = createTestAssessor({
     store, planStore, cache: createEvidenceCache({ file: null }),
     config: { assessor: { provider: 'jev', fallback: !!assessMai, assessMai, unsurePolicy, advisoryRoutine } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),

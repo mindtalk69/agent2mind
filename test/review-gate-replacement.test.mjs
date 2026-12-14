@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAssessor, createAssessmentStore, JOB_STATES } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 const now = Date.parse('2026-12-03T10:00:00Z');
 const modelError = '400 model [hy3] service info not found';
@@ -59,7 +61,7 @@ function setup(t, { fallback = true, extra = false, holds = {} } = {}) {
       return { ok: true, branch };
     }
   };
-  const assessor = createAssessor(options);
+  const assessor = createTestAssessor(options);
   const { job } = assessor.submit({
     id: 'RG4', project: 'fixture', projectRoot: root, taskType: 'core', impact: 'high',
     objective: 'Fix the example', deliverable: 'Working example',
@@ -335,7 +337,7 @@ test('a zero-exit model failure replaces one reviewer and the gate accepts on it
   const [failed, peer] = s.active();
   assert.equal(failed.steps.dispatch.agent, 'codebuddy');
   s.writeStatus(failed, 'state=done exit=0 commits=0', modelError);
-  await Promise.all([s.assessor.tick(), createAssessor({ ...s.options, owner: 'another-supervisor' }).tick()]);
+  await Promise.all([s.assessor.tick(), createTestAssessor({ ...s.options, owner: 'another-supervisor' }).tick()]);
   assert.equal(s.parent().state, 'verifying', s.parent().summary);
   const [replacement, stillPeer] = s.active();
   assert.equal(stillPeer.id, peer.id);
@@ -346,7 +348,7 @@ test('a zero-exit model failure replaces one reviewer and the gate accepts on it
   assert.deepEqual(s.parent().steps.reviewGate.replaced, [
     { failed: failed.id, replacement: replacement.id, class: 'model', at: new Date(now).toISOString() }
   ]);
-  await createAssessor(s.options).tick();
+  await createTestAssessor(s.options).tick();
   assert.equal(s.worktrees.size, 3);
   s.finish(replacement);
   await s.assessor.tick();
@@ -473,7 +475,7 @@ test('manual retry returns a structured error when the fleet read throws', async
   s.writeStatus(failed, 'state=done exit=0 commits=0', modelError);
   await s.assessor.tick();
   assert.equal(s.parent().steps.reviewGate.failureHold, failed.id);
-  const assessor = createAssessor({ ...s.options, readFleet: () => { throw new Error('fleet read failed'); } });
+  const assessor = createTestAssessor({ ...s.options, readFleet: () => { throw new Error('fleet read failed'); } });
   const jobs = s.store.list();
   const result = assessor.decide({ assessmentId: failed.id, decision: 'retry', by: 'claude' });
   assert.deepEqual(result, { ok: false, error: 'fleet read failed' });

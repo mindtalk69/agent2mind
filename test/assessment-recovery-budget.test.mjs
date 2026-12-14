@@ -8,6 +8,8 @@ import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { planRecovery } from '../src/delegation.mjs';
 import { applyValidation, authorizePlan, createPlanStore, validatePlan } from '../src/plan.mjs';
 import { readProviderCredits } from '../src/provider-credit.mjs';
+import { okBriefCommitted } from './helpers/brief-committed.mjs';
+const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: okBriefCommitted, ...overrides });
 
 function setup(t, maxAttempts = 2, taskRecovery = null, { recovery, impact } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-recovery-budget-'));
@@ -42,7 +44,7 @@ function setup(t, maxAttempts = 2, taskRecovery = null, { recovery, impact } = {
     record: (event) => { events.push(event); return { event }; },
     inbox: (event) => inbox.push(event), routingLog: () => {}
   };
-  const assessor = createAssessor({ ...options, store });
+  const assessor = createTestAssessor({ ...options, store });
   const submit = (id, runner = assessor, dispatch = false, project = 'test') => runner.submit({
     id, project, projectRoot: dir, taskType: 'core', capabilities: ['core'],
     objective: 'Implement parser', deliverable: 'Parser module', files: ['src/parser.mjs'],
@@ -83,7 +85,7 @@ function setup(t, maxAttempts = 2, taskRecovery = null, { recovery, impact } = {
       at: new Date(now).toISOString(),
       providers: { [provider]: { status, at } }
     })),
-    restart: () => createAssessor({ ...options, store: createAssessmentStore({ file }) }),
+    restart: () => createTestAssessor({ ...options, store: createAssessmentStore({ file }) }),
     advance: (ms) => { now += ms; },
     complete: async (id) => {
       statuses.set(id, { state: 'done', exit: 0, commits: 1, finished: new Date(now).toISOString() });
