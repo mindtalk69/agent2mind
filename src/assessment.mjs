@@ -729,7 +729,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const job = readAll().get(id);
         const previous = job?.steps.completion;
         if (!job || job.state !== 'dispatched' || Date.parse(previous?.claim?.until) > now || job.run !== run
-          || job.steps.dispatch?.branch !== completion.branch) return null;
+          || job.steps.dispatch?.branch !== completion.branch || previous?.terminalEmit) return null;
         if (statusError !== undefined && (previous?.artifactsIngested || previous?.statusError)) {
           completion = previous;
         } else if (statusError !== undefined) {
@@ -758,6 +758,29 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const claim = current?.steps.completion?.claim;
         if (current?.state !== 'dispatched' || current.run !== job.run || claim?.id !== job.steps.completion.claim.id) return null;
         return write(structuredClone({ ...current, updatedAt: iso(now), steps: { ...current.steps, completion: { ...completion, claim } } }));
+      });
+    },
+    markTerminalEmitPending(job, { state, summary, requires = [], completion, event, now }) {
+      return withStoreLock('markTerminalEmitPending', () => {
+        const current = readAll({ fresh: true }).get(job.id);
+        const claim = current?.steps.completion?.claim;
+        if (current?.state !== 'dispatched' || current.run !== job.run || claim?.id !== job.steps.completion?.claim?.id
+          || current.steps?.completion?.terminalEmit) return null;
+        return write(structuredClone({
+          ...current, state, summary, reportedAt: iso(now), requires, lease: null, updatedAt: iso(now),
+          steps: { ...current.steps, completion: { ...completion, terminalEmit: { event, pending: true } } }
+        }));
+      });
+    },
+    acknowledgeTerminalEmit(job, eventId, now) {
+      return withStoreLock('acknowledgeTerminalEmit', () => {
+        const current = readAll({ fresh: true }).get(job.id);
+        const pending = current?.steps.completion?.terminalEmit;
+        if (!current || current.run !== job.run || !pending?.pending || pending.event?.id !== eventId) return null;
+        return write(structuredClone({
+          ...current, updatedAt: iso(now),
+          steps: { ...current.steps, completion: { ...current.steps.completion, terminalEmit: { ...pending, pending: false, emittedAt: iso(now) } } }
+        }));
       });
     },
     recordCreditFailure(job, at, signal, restoredAt) {
@@ -1249,6 +1272,21 @@ export function createAssessor(overrides = {}) {
     ...fields,
     data: { assessmentId: job.id, revision: job.revision, run: job.run, ...(fields.data || {}) }
   });
+  const terminalEvent = (job, type, fields = {}) => ({
+    id: `${job.id}:${job.run}:${type}`,
+    type, project: job.project, objective: job.task.objective, objectiveId: slug(job.task.id),
+    correlationId: job.correlationId, taskId: job.taskId, actor: 'hermes', from: 'hermes',
+    ...fields,
+    data: { assessmentId: job.id, revision: job.revision, run: job.run, ...(fields.data || {}) }
+  });
+  const emitPendingTerminal = (job) => {
+    const current = store.get(job.id) || job;
+    const pending = current.steps?.completion?.terminalEmit;
+    if (!pending?.pending || !pending.event) return current;
+    const rec = deps.record(pending.event);
+    if (rec?.ok === true) return store.acknowledgeTerminalEmit(current, pending.event.id, deps.now()) || store.get(current.id) || current;
+    return current;
+  };
   const save = (job, patch, options) => {
     const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
     return store.put(next, options);
@@ -2178,7 +2216,7 @@ export function createAssessor(overrides = {}) {
       }
       const scheduledAt = auto && route.delayMinutes ? iso(deps.now() + route.delayMinutes * 60e3) : null;
       let next = save(job, { failure: { at: failedAt, agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false, authority } } : {}) } });
-      emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
+      emit(next, 'result.reported', { id: `${next.id}:${next.run}:result.reported`, from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
       if (auto && !scheduledAt) {
         // Recovery now, inside the pre-authorization; recorded as Hermes acting for the orchestrator.
         const r = api.decide({ assessmentId, decision, by: `hermes (${authority})`, note: `${failureClass.class}: ${route.why}`, excludeAgents: route.route === 'same' ? [] : excluded });
@@ -2394,6 +2432,14 @@ export function createAssessor(overrides = {}) {
       const capsHash = capabilitiesHash(caps);
       const registryVersion = deps.readRegistryVersion();
       const triggered = [];
+      // Recover durable terminal coordination emissions before checking worker status.
+      const recoveredTerminalIds = new Set();
+      for (const pending of store.view()) {
+        if (pending.steps?.completion?.terminalEmit?.pending) {
+          recoveredTerminalIds.add(pending.id);
+          emitPendingTerminal(pending);
+        }
+      }
       // Consume runtime completions before checking freed capacity.
       const pendingCompletions = [];
       const localStatuses = new Map();
@@ -2451,6 +2497,17 @@ export function createAssessor(overrides = {}) {
         }
         const terminal = ['done', 'failed', 'setup-failed', 'timeout'].includes(status?.state);
         if (!remote && !terminal) return;
+        if (pending.steps?.completion?.terminalEmit?.pending) {
+          if (!recoveredTerminalIds.has(pending.id)) emitPendingTerminal(pending);
+          return;
+        }
+        const pendingTerminal = store.get(pending.id);
+        if (pendingTerminal?.steps?.completion?.terminalEmit) {
+          if (pendingTerminal.steps.completion.terminalEmit.pending && !recoveredTerminalIds.has(pending.id)) {
+            emitPendingTerminal(pendingTerminal);
+          }
+          return;
+        }
         const observation = terminal ? { completedAt: status.finished || (remote && status.at) || iso(now), commits: status.commits,
           branch, state: status.state, exit: status.exit, ...(orphaned && { orphaned: true }) } : { branch };
         let job = store.claimCompletion(pending.id, observation, { run: pending.run, now: deps.now(), leaseMs: deps.config.leaseMs, statusError });
@@ -2464,6 +2521,10 @@ export function createAssessor(overrides = {}) {
         }
         if (orphaned) orphanSuspects.delete(key);
         let { claim: _claim, ...completion } = job.steps.completion;
+        if (completion.terminalEmit?.pending) {
+          emitPendingTerminal(job);
+          return;
+        }
         if (completion.artifactsIngested || completion.statusError) status = completion;
         try {
           if (remote && !completion.artifactsIngested && status.state === 'done') {
@@ -2494,9 +2555,15 @@ export function createAssessor(overrides = {}) {
                 return;
               }
             }
-            job = report(job, 'verifying', `Worker ${job.steps.dispatch.agent} completed ${branch} with ${status.commits} commit(s); awaiting verification.`);
-            emit(job, 'worker.done', { from: job.steps.dispatch.agent, to: 'hermes', agent: job.steps.dispatch.agent,
+            const event = terminalEvent(job, 'worker.done', { from: job.steps.dispatch.agent, to: 'hermes', agent: job.steps.dispatch.agent,
               status: 'done', data: completion });
+            job = store.markTerminalEmitPending(job, {
+              state: 'verifying', summary: `Worker ${job.steps.dispatch.agent} completed ${branch} with ${status.commits} commit(s); awaiting verification.`,
+              completion, event, now: deps.now()
+            });
+            if (!job) return;
+            emitReport(job, 'verifying', job.summary, []);
+            emitPendingTerminal(job);
           } else {
             const error = status.artifactError || completion.statusError;
             const result = await api.failure({ assessmentId: job.id, stopped: !completion.statusError,
