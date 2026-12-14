@@ -286,7 +286,7 @@ export function recordCoordination(input = {}, { file = defaultCoordinationLog()
   const normalized = normalizeCoordinationEvent(enriched, { now });
   if (!normalized.ok) return normalized;
   const event = normalized.event;
-  const existing = readCoordination({ file, shared, correlationId: event.correlationId, limit: MAX_EVENTS }).events;
+  const existing = readCoordination({ file, shared, correlationId: event.correlationId, limit: Infinity }).events;
   if (existing.some((prior) => prior.id === event.id)) return { ok: true, duplicate: true, event, file, shared, warnings: [] };
   const warnings = [];
   let wrote = false;
@@ -327,7 +327,8 @@ export function readCoordination({
       seen.set(entry.id, { entry, file: resolved });
     }
   }
-  const max = Math.max(1, Math.min(Number(limit) || MAX_RETURNED, MAX_EVENTS));
+  const requested = Number(limit);
+  const max = limit === Infinity ? Infinity : Math.max(1, Math.min(requested || MAX_RETURNED, MAX_EVENTS));
   const values = [...seen.values()];
   const compare = (a, b) => String(a.entry.at || '').localeCompare(String(b.entry.at || '')) || String(a.entry.id).localeCompare(String(b.entry.id));
   const selected = values.length <= max ? values : values.sort(compare).slice(-max);

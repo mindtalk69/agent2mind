@@ -767,6 +767,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         if (current?.state !== 'dispatched' || current.run !== job.run || claim?.id !== job.steps.completion?.claim?.id) return null;
         return write(structuredClone({
           ...current, state, summary, reportedAt: iso(now), requires, lease: null, updatedAt: iso(now),
+          failure: completion.failure ?? current.failure,
           steps: { ...current.steps, completion: { ...completion, terminalEmit: { event, pending: true } } }
         }));
       });
@@ -1285,6 +1286,10 @@ export function createAssessor(overrides = {}) {
     if (rec?.ok) return store.acknowledgeTerminalEmit(job, pending.event.id, deps.now()) || job;
     return job;
   };
+  const persistFailureTerminal = (job, failure, event) => store.markTerminalEmitPending(job, {
+    state: job.state, summary: job.summary, requires: job.requires,
+    completion: { ...job.steps.completion, failure }, event, now: deps.now()
+  });
   const save = (job, patch, options) => {
     const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
     return store.put(next, options);
@@ -2213,8 +2218,11 @@ export function createAssessor(overrides = {}) {
             task: { id: failed.task.id, state: failed.task.state, agent, attempt: failed.task.attempt }, failure: failed.task.failure } });
       }
       const scheduledAt = auto && route.delayMinutes ? iso(deps.now() + route.delayMinutes * 60e3) : null;
-      let next = save(job, { failure: { at: failedAt, agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false, authority } } : {}) } });
-      emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
+      const failure = { at: failedAt, agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false, authority } } : {}) };
+      const event = terminalEvent(job, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
+      let next = persistFailureTerminal(job, failure, event);
+      if (!next) return { ok: true, duplicate: true, job: store.get(assessmentId) };
+      emitPendingTerminal(next);
       if (auto && !scheduledAt) {
         // Recovery now, inside the pre-authorization; recorded as Hermes acting for the orchestrator.
         const r = api.decide({ assessmentId, decision, by: `hermes (${authority})`, note: `${failureClass.class}: ${route.why}`, excludeAgents: route.route === 'same' ? [] : excluded });
@@ -2554,6 +2562,7 @@ export function createAssessor(overrides = {}) {
               completion, event, now: deps.now()
             });
             if (!job) return;
+            emitReport(job, 'verifying', job.summary, []);
             emitPendingTerminal(job);
           } else {
             const error = status.artifactError || completion.statusError;
