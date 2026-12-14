@@ -1,0 +1,73 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "T20b",
+  "base": "4cbc36a7289d29aba3798fff3fe93d335b4c4235",
+  "head": "87205733014eb6520e09bd9611bbe4a4758b0334",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/server.mjs",
+      "line": 849,
+      "summary": "Follow-up: /api/roles/save writes role provider/model rows into the roles store with no T20 gate.",
+      "details": "The route replaces `roles` wholesale and validates only orchestrator/decision profile keys; a role row (e.g. roles.orchestrator.model) is saved without assignment minimum-class, live-test or JEV. Because orchestratorProfiles(roles) derives the `default` profile from roles.roles.orchestrator (src/orchestrator-owner.mjs:6) and strategy applyPlan writes that profile into the project owner's ~/.claude/settings.json, this is a live path around the gate — the same shape as the 2026-11-27 incident. Not claimed by T20b's brief; track as follow-up."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/strategy.mjs",
+      "line": 955,
+      "summary": "Follow-up: the project-owner write path (applyPlan -> applyProjectOwner, and POST /api/projects/:name/orchestrator) writes agent config without the live-test/JEV checks.",
+      "details": "Explicit profiles were validated at save time by validateOrchestratorProfile (runtime fit, minimum class, agent readiness), but there is no fresh live test or JEV accept at apply time, and the `default` profile inherits whatever the ungated roles store holds (see S1). Not claimed by this task; the gate here covers only the Settings-tab /api/roles/apply write."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "src/strategy-store.mjs",
+      "line": 109,
+      "summary": "Follow-up: roles revisions are validated without the T20 checks, so a revision can carry a below-class orchestrator model.",
+      "details": "Revision writes run validateRoleAssignment and the profile validators but not validateRoleApply, so no live-test/JEV evidence is required for stored roles documents. The stored document later feeds resolveOwner/applyPlan. Not claimed by this task."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/role-gate.mjs",
+      "line": 41,
+      "summary": "Override reason is unbounded (up to the 2 MB request-body cap) and may contain control characters.",
+      "details": "JSON.stringify escapes control characters, so the JSONL record stays parseable and the file is not corrupted; no key material can enter via this field. A modest length cap on `reason` would keep the audit file readable. Not blocking."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/roles-routes.test.mjs",
+      "line": 157,
+      "summary": "The orchestrator success path is no longer exercised over HTTP after the assertion move.",
+      "details": "The removed route test (orchestrator -> anthropic over HTTP) is replaced by an in-process gate test that still calls the real applyRole/writeClaudeRole into a scratch home, and route-level success wiring is still exercised for hermes and reviewer. The exact incident path (HTTP apply writing ~/.claude/settings.json) is therefore covered only in-process. Acceptable; worth an eventual route-level restoration."
+    }
+  ],
+  "checks": [
+    "git diff main -- src/role-apply.mjs -> empty (byte-identical to main)",
+    "node --check src/role-gate.mjs && node --check src/server.mjs -> passed",
+    "node --test test/role-gate.test.mjs test/role-apply-gate.test.mjs test/roles-routes.test.mjs -> 39 tests, 39 pass, 0 fail, 0 skip",
+    "bash -lc 'npm test' -> 2775 tests, 2775 pass, 0 fail, 0 skip",
+    "Mutation M1 (gate accepts body.test as live-test evidence) on a temp copy -> 2 test failures (gate client-evidence test + route supplies-evidence test)",
+    "Mutation M2 (override.by taken from the body) on a temp copy -> 4 test failures (gate override-identity tests + route assertApplied deepEqual)",
+    "Mutation M3 (JEV called before checks 1-3 pass) on a temp copy -> 4 test failures (every assert jev.calls() === 0)",
+    "Bypass trace of /api/roles/apply: body fields test/liveTest/jev/now are never read by gateRoleApply; override.by is overwritten server-side; arrays, __proto__/constructor roleId values and non-string roleIds all fail closed through the ROLES membership check before any stored value is touched",
+    "Stale/other-role/other-model test rejection: validateRoleApply requires test.ok, modelFound !== false, roleId/provider/model equality with the trimmed assignment, and at <= now <= at+10min; verified in both gate tests and the route 400 test",
+    "Override coverage: validateRoleApply records an override only for the jev check; checks 1-3 are independent (gate test asserts an override cannot pass a failed live test or a below-class orchestrator model, JEV never called)",
+    "Test store: remember() is called only from /api/roles/test with a server-stamped at, only for RC.ROLES roleIds, one entry per role keyed by roleId; recall() expires after 10 min. Replay of one test for several applies within the window is accepted as designed (per-role 10-minute evidence window)",
+    "JEV mapping: only result.ok && verdict === 'accept' maps to accept; escalate maps to escalate (blocked without override); throw -> error; everything else (incl. no_api_key) -> unavailable; ref comes from coordination.resultEventId (the real checkDecision shape) with a coordination.event.id fallback; no raw JEV result or key material reaches any response or record (asserted with a planted key)",
+    "Override record: opened 'a' (append-only) with fchmod to 0600 even when the file pre-exists with a looser mode; fields at/roleId/provider/model/before/by/reason/jev{decision,ref,p}; no key material; written only for an applied change; a write failure adds warnings ['override not recorded'] and still allows the apply (both asserted)",
+    "Other write paths enumerated: gated — /api/roles/apply -> RA.applyRole only. Ungated (follow-up, not claimed): /api/roles/save -> RC.saveRoles (S1), strategy applyPlan -> applyProjectOwner via /api/projects/:name/orchestrator (S2), src/strategy-store.mjs revision writes (S3)",
+    "Moved success-path assertions compared: both replacements (listed in tasks/reports/t20b.md) assert the same or stronger results than the removed route tests; every blocked-path route assertion is retained and new ones added (test response carries at; apply without a prior test returns 400 blocked)",
+    "No new runtime dependency (package.json unchanged vs main); no env var or flag bypasses a check in src/role-gate.mjs or the route; no .skip/.only in the touched test files"
+  ],
+  "unverified": [
+    "No live JEV with a real key was exercised (offline fixtures and injected checks only); the accept path against the hosted JEV is covered by shape-reading src/jev.mjs, not by execution",
+    "A JEV 'escalate' for a routine/moderate apply requires a dashboard override here, which is stricter than the recorded operator policy that treats escalate as advisory for routine work; the spec mandates the stricter behavior, so no change requested",
+    "Concurrency: two simultaneous applies racing the same role between gate validation and RA.applyRole were not tested (single-process store makes TOCTOU narrow and non-bypassing)"
+  ],
+  "notes": "No way found to write a role config through /api/roles/test or /api/roles/apply while skipping any of the four checks; the wiring fails closed on malformed or injected body fields, and all three required mutations are caught by the test suite. The should-fix findings S1-S3 are pre-existing ungated write paths outside this task's claimed scope, filed for follow-up rather than blocking this merge."
+}
