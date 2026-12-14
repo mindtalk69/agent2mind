@@ -80,7 +80,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-name {
 /* Workspace pill trigger and overflow trigger share a positioning context. */
 html[data-oa2m-chrome="on"] .oa2m-tb-ws {
   position: relative;
-  flex: none;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -93,7 +93,8 @@ html[data-oa2m-chrome="on"] .oa2m-tb-pill {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  max-width: 320px;
+  max-width: min(100%, 320px);
+  overflow: hidden;
   padding: 3px 10px;
   background: transparent;
   border: 1px solid var(--border);
@@ -117,6 +118,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-pill[aria-expanded="true"] {
 html[data-oa2m-chrome="on"] .oa2m-tb-ws-host {
   font-family: var(--mono);
   font-size: 12px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -125,6 +127,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-ws-host {
 html[data-oa2m-chrome="on"] .oa2m-tb-ws-path {
   color: var(--text-secondary);
   font-size: 12px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -142,20 +145,30 @@ html[data-oa2m-chrome="on"] .oa2m-tb-status {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex: none;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
 /* Compact the moved nodes to fit the 40px bar. */
 html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill {
+  min-width: 0;
   height: 24px;
   padding: 2px 10px;
   font-size: 10.5px;
+  overflow: hidden;
+}
+
+html[data-oa2m-chrome="on"] .oa2m-tb-status .status-pill b,
+html[data-oa2m-chrome="on"] .oa2m-tb-status .drift-chip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 html[data-oa2m-chrome="on"] .oa2m-tb-status .notices-wrap {
   display: inline-flex;
   align-items: center;
+  flex: none;
 }
 
 html[data-oa2m-chrome="on"] .oa2m-tb-status .drift-chip {
@@ -186,6 +199,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-more {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   height: 28px;
   min-width: 32px;
   padding: 0 8px;
@@ -281,6 +295,10 @@ html[data-oa2m-chrome="on"] .oa2m-tb-menu[hidden] {
   display: none;
 }
 
+html[data-oa2m-chrome="on"] .oa2m-tb-ws .oa2m-tb-menu {
+  max-width: 320px;
+}
+
 html[data-oa2m-chrome="on"] .oa2m-tb-more-wrap .oa2m-tb-menu {
   left: auto;
   right: 0;
@@ -318,6 +336,12 @@ html[data-oa2m-chrome="on"] .oa2m-tb-item[aria-disabled="true"] {
   cursor: not-allowed;
 }
 
+html[data-oa2m-chrome="on"] .oa2m-tb-item[data-action="current"] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 html[data-oa2m-chrome="on"] .oa2m-tb-item[aria-checked="true"]::after {
   content: "\2713\0020";
   margin-left: auto;
@@ -327,7 +351,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-item[aria-checked="true"]::after {
 /* Inline message after the controls area: warning colour plus a text
    label, so it is never colour alone; clipped with an ellipsis. */
 html[data-oa2m-chrome="on"] .oa2m-tb-msg {
-  flex: none;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 280px;
   overflow: hidden;
@@ -383,5 +407,14 @@ html[data-oa2m-chrome="on"] .map-card.is-fallback-full {
 
 html[data-oa2m-chrome="on"] .inspector-scrim {
   top: var(--oa2m-titlebar-h) !important;
+}
+
+/* Move the overlay and its scrim below the bar, keeping the desktop panel cap. */
+html[data-oa2m-chrome="on"] .modal {
+  top: var(--oa2m-titlebar-h) !important;
+}
+
+html[data-oa2m-chrome="on"] .modal-panel {
+  max-height: min(84vh, calc(100vh - var(--oa2m-titlebar-h))) !important;
 }
 /* oa2m-chrome-offsets:end */
