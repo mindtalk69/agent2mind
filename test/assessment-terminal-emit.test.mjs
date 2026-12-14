@@ -162,3 +162,33 @@ test('replaying an id older than 2000 newer records appends no raw JSONL line', 
   const after = fs.readFileSync(s.coordinationFile, 'utf8').trim().split('\n').length;
   assert.equal(after, before);
 });
+
+test('failure acknowledges terminalEmit after block so subsequent ticks do not re-emit result.reported', async (t) => {
+  const s = setup(t, { status: 'failed exit=1 commits=0' });
+  const original = s.assessor.deps.record;
+  const calls = [];
+  s.assessor.deps.record = (event) => {
+    calls.push(event);
+    return original(event);
+  };
+  await s.assessor.tick();
+  await s.assessor.tick();
+  await restart(s, s.assessor.deps.record).tick();
+  const saved = s.store.get(s.job.id);
+  assert.equal(saved.state, 'awaiting-orchestrator');
+  assert.equal(saved.steps.completion.terminalEmit.pending, false);
+  assert.equal(calls.filter((event) => event.type === 'result.reported').length, 1);
+  assert.equal(events(s, 'result.reported').length, 1);
+});
+
+test('failure acknowledges terminalEmit when record returns undefined', async (t) => {
+  const s = setup(t, { status: 'failed exit=1 commits=0' });
+  const calls = [];
+  s.assessor.deps.record = (event) => { calls.push(event); };
+  await s.assessor.tick();
+  await s.assessor.tick();
+  const saved = s.store.get(s.job.id);
+  assert.equal(saved.state, 'awaiting-orchestrator');
+  assert.equal(saved.steps.completion.terminalEmit.pending, false);
+  assert.equal(calls.filter((event) => event.type === 'result.reported').length, 1);
+});

@@ -286,8 +286,11 @@ export function recordCoordination(input = {}, { file = defaultCoordinationLog()
   const normalized = normalizeCoordinationEvent(enriched, { now });
   if (!normalized.ok) return normalized;
   const event = normalized.event;
-  const existing = readCoordination({ file, shared, correlationId: event.correlationId, limit: Infinity }).events;
-  if (existing.some((prior) => prior.id === event.id)) return { ok: true, duplicate: true, event, file, shared, warnings: [] };
+  const duplicate = [shared, file].some((target) => {
+    if (!target) return false;
+    return readIndex(path.resolve(target), []).some((entry) => entry.id === event.id && entry.correlationId === event.correlationId);
+  });
+  if (duplicate) return { ok: true, duplicate: true, event, file, shared, warnings: [] };
   const warnings = [];
   let wrote = false;
   const written = new Set();
