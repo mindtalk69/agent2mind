@@ -35,7 +35,7 @@ live test, JEV, recorded override) as a pure function; this task calls it. The S
    metadata (find how `/api/providers` resolves it; mode 0600, create on first write, append-only): `{ at, roleId, provider, model, before, by, reason, jev: { decision, ref, p } }`.
    Never log keys. A write failure must not turn an allowed apply into a failure, but must add a `warnings: ['override not recorded']` field to the response.
 
-Files: src/role-apply.mjs, src/server.mjs, test/role-apply.test.mjs, test/roles-routes.test.mjs
+Files: src/role-apply.mjs, src/server.mjs, test/role-apply.test.mjs, test/roles-routes.test.mjs, tasks/reports/t20b.md
 
 ## Tests
 `test/role-apply.test.mjs` (new, in-process, fixtures and injected `check`/`tests`, no network, no real config):
