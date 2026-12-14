@@ -262,8 +262,7 @@ export function normalizeTaskPackage(input = {}) {
       authorizedBy: t.recovery.authorizedBy ? String(t.recovery.authorizedBy) : null,
       failedAttempt: t.recovery.failedAttempt ? String(t.recovery.failedAttempt) : null,
       excludeAgents: list(t.recovery.excludeAgents)
-    } : null,
-    ...(t.generatedBrief === true && { generatedBrief: true })
+    } : null
   };
   const missing = [];
   if (!task.objective) missing.push('objective');
@@ -1528,10 +1527,9 @@ export function createAssessor(overrides = {}) {
 
   const submitGateReview = (task, gateReplacement) => {
     task.brief = path.join(path.dirname(store.file), 'review-briefs', `${task.id}.md`);
-    task.generatedBrief = true;
     fs.mkdirSync(path.dirname(task.brief), { recursive: true, mode: 0o700 });
     fs.writeFileSync(task.brief, task.briefText, { mode: 0o600 });
-    return api.submit(task, { channel: 'local', gateReplacement });
+    return api.submit(task, { channel: 'local', gateReplacement, generatedBrief: true });
   };
 
   const ensureGateReview = (parent, reviewer, triggered, { advisory } = {}) => {
@@ -2033,7 +2031,7 @@ export function createAssessor(overrides = {}) {
   const api = {
     dryAgents: () => [...dryAgents().values()],
     deps,
-    submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null } = {}) {
+    submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null, generatedBrief = false } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
       if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
 
@@ -2041,9 +2039,9 @@ export function createAssessor(overrides = {}) {
       // channel named inside the package, so a package cannot declare itself local; internal
       // resubmits ({ ...job.task }) keep the stored channel (security review S-B3, T17b).
       task.channel = channel || (input && input.fromCoordination ? 'coordination' : (input && typeof input.channel === 'string' ? input.channel : 'local'));
-      // Only Hermes' in-process gate-review path may bypass the committed-brief
-      // check. Never retain a caller-supplied marker from an untrusted submit.
-      if (isUntrusted(task.channel)) delete task.generatedBrief;
+      // Provenance is never accepted from package JSON. Only the module-private
+      // gate-review writer can pass this option after it has written the brief.
+      if (generatedBrief === true) task.generatedBrief = true;
       if (isUntrusted(task.channel)) {
         const paths = checkTaskPaths(task, { roots: deps.projectRoots });
         if (!paths.ok) return { ok: false, error: 'rejected_at_boundary', errors: paths.errors, detail: paths.errors.join('; ') };

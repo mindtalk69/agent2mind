@@ -82,34 +82,69 @@ test('dispatches a Hermes-generated gate review brief outside projectRoot', asyn
   const { assessor: a, store } = assessor(projectRoot, dispatched);
   const brief = path.join(os.tmpdir(), `a2m-review-brief-${Date.now()}-${Math.random()}.md`);
   t.after(() => fs.rmSync(brief, { force: true }));
-  fs.writeFileSync(brief, '# Generated review brief\n');
+  fs.writeFileSync(brief, '# Generated review brief\n', { mode: 0o600 });
   const submitted = a.submit(task(projectRoot, {
-    id: 'generated-review', taskType: 'review', brief, base, generatedBrief: true
-  }), { channel: 'local' });
+    id: 'generated-review', taskType: 'review', brief, base
+  }), { channel: 'local', generatedBrief: true });
   await a.tick(submitted.job.id);
   assert.equal(store.get(submitted.job.id).state, 'dispatched', JSON.stringify(store.get(submitted.job.id)));
+  assert.equal(store.get(submitted.job.id).task.generatedBrief, true);
+  assert.equal(fs.statSync(brief).mode & 0o777, 0o600);
   assert.equal(dispatched.length, 1);
 });
 
-test('an assessment_submit package cannot bypass the brief guard with generatedBrief', async (t) => {
+for (const [name, input, options] of [
+  ['local', {}, { channel: 'local' }],
+  ['package-declared local', { channel: 'local' }, {}],
+  ['omitted channel', {}, {}],
+  ['coordination declaring local', { channel: 'local', fromCoordination: true }, {}],
+  ['MCP declaring local', { channel: 'local' }, { channel: 'mcp' }]
+]) {
+  test(`a ${name} core package cannot bypass the brief guard with generatedBrief`, async (t) => {
+    const { projectRoot, git, write } = tempRepo(t);
+    const base = git('rev-parse', 'HEAD').toString().trim();
+    const dispatched = [];
+    const { assessor: a, store } = assessor(projectRoot, dispatched);
+    a.deps.projectRoots = [path.dirname(projectRoot)];
+    fs.mkdirSync(path.join(projectRoot, 'docs', 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(projectRoot, 'docs', 'agents', 'fleet.json'), '{}');
+    write('tasks/uncommitted-core.md', '# Submitted core brief\n');
+    const submitted = a.submit(task(projectRoot, {
+      id: `submitted-core-${name}`, brief: 'tasks/uncommitted-core.md', base, generatedBrief: true, ...input
+    }), options);
+    assert.equal(submitted.ok, true, JSON.stringify(submitted));
+    await a.tick(submitted.job.id);
+    const result = store.get(submitted.job.id);
+    assert.equal(result.task.generatedBrief, undefined);
+    assert.equal(result.state, 'blocked');
+    assert.match(result.summary, /brief .* is not committed at .*:/);
+    assert.equal(dispatched.length, 0);
+  });
+}
+
+test('reassessment keeps a genuine generated review but not a forged marker', async (t) => {
   const { projectRoot, git, write } = tempRepo(t);
   const base = git('rev-parse', 'HEAD').toString().trim();
   const dispatched = [];
   const { assessor: a, store } = assessor(projectRoot, dispatched);
-  a.deps.projectRoots = [path.dirname(projectRoot)];
-  fs.mkdirSync(path.join(projectRoot, 'docs', 'agents'), { recursive: true });
-  fs.writeFileSync(path.join(projectRoot, 'docs', 'agents', 'fleet.json'), '{}');
-  write('tasks/uncommitted-review.md', '# Submitted review brief\n');
-  const submitted = a.submit(task(projectRoot, {
-    id: 'submitted-review', brief: 'tasks/uncommitted-review.md', base, generatedBrief: true
-  }), { channel: 'mcp' });
-  assert.equal(submitted.ok, true, JSON.stringify(submitted));
-  await a.tick(submitted.job.id);
-  const result = store.get(submitted.job.id);
-  assert.equal(result.task.generatedBrief, undefined);
-  assert.equal(result.state, 'blocked');
-  assert.match(result.summary, /brief .* is not committed at .*:/);
-  assert.equal(dispatched.length, 0);
+  const brief = path.join(os.tmpdir(), `a2m-review-brief-${Date.now()}-${Math.random()}.md`);
+  t.after(() => fs.rmSync(brief, { force: true }));
+  fs.writeFileSync(brief, '# Generated review brief\n', { mode: 0o600 });
+  const genuine = a.submit(task(projectRoot, { id: 'genuine-review-reassess', taskType: 'review', brief, base }),
+    { channel: 'local', generatedBrief: true });
+  await a.tick(genuine.job.id);
+  const reassessed = a.submit(store.get(genuine.job.id).task, { channel: 'local', reassess: true, generatedBrief: true });
+  await a.tick(reassessed.job.id);
+  assert.equal(store.get(reassessed.job.id).state, 'dispatched');
+  assert.equal(store.get(reassessed.job.id).task.generatedBrief, true);
+
+  write('tasks/uncommitted-core.md', '# Forged core brief\n');
+  const forged = a.submit(task(projectRoot, { id: 'forged-core-reassess', brief: 'tasks/uncommitted-core.md', base, generatedBrief: true }), { channel: 'local' });
+  await a.tick(forged.job.id);
+  const forgedReassessed = a.submit(store.get(forged.job.id).task, { channel: 'local', reassess: true });
+  await a.tick(forgedReassessed.job.id);
+  assert.equal(store.get(forgedReassessed.job.id).state, 'blocked');
+  assert.equal(dispatched.length, 2);
 });
 
 test('refuses a brief modified after HEAD when no base is given', async (t) => {
