@@ -80,7 +80,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-name {
 /* Workspace pill trigger and overflow trigger share a positioning context. */
 html[data-oa2m-chrome="on"] .oa2m-tb-ws {
   position: relative;
-  flex: none;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -93,7 +93,10 @@ html[data-oa2m-chrome="on"] .oa2m-tb-pill {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 320px;
+  overflow: hidden;
   padding: 3px 10px;
   background: transparent;
   border: 1px solid var(--border);
@@ -117,6 +120,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-pill[aria-expanded="true"] {
 html[data-oa2m-chrome="on"] .oa2m-tb-ws-host {
   font-family: var(--mono);
   font-size: 12px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -125,6 +129,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-ws-host {
 html[data-oa2m-chrome="on"] .oa2m-tb-ws-path {
   color: var(--text-secondary);
   font-size: 12px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -142,7 +147,7 @@ html[data-oa2m-chrome="on"] .oa2m-tb-status {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex: none;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
@@ -383,5 +388,18 @@ html[data-oa2m-chrome="on"] .map-card.is-fallback-full {
 
 html[data-oa2m-chrome="on"] .inspector-scrim {
   top: var(--oa2m-titlebar-h) !important;
+}
+
+/* The modal overlay (position: fixed; inset: 0; z-index: 60 in style.css)
+   starts below the 40px bar so its header never slides under it, and the
+   panel is capped at the space below the bar (keeping the 84vh desktop cap
+   where the viewport is tall). No mobile bottom-sheet variant exists in
+   style.css or compact-panel.css, so nothing else needs overriding. */
+html[data-oa2m-chrome="on"] .modal {
+  top: var(--oa2m-titlebar-h) !important;
+}
+
+html[data-oa2m-chrome="on"] .modal-panel {
+  max-height: min(84vh, calc(100vh - var(--oa2m-titlebar-h) - 32px)) !important;
 }
 /* oa2m-chrome-offsets:end */
