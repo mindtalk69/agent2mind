@@ -1,8 +1,125 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { assess } from '../src/assessor.mjs';
 
 const input = { task: 'Implement parser', decision: 'Assign worker', candidates: ['worker/model'] };
+
+const sumopod = { id: 'sumopod', kind: 'sumopod', endpoint: 'https://ai.sumopod.com/v1/' };
+const vaultKey = 'test-sumopod-key-never-log';
+const registryProfile = {
+  provider: 'jev', fallback: ['mai-decision'], options: { provider: 'sumopod', model: 'jev-1.14.0' }
+};
+
+function registryCheck(t, providers) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-jev-provider-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const registry = path.join(dir, 'providers.json');
+  const log = path.join(dir, 'coordination.jsonl');
+  const shared = path.join(dir, 'shared.jsonl');
+  fs.writeFileSync(registry, JSON.stringify({ providers }));
+  const env = {
+    AGENT2MIND_PROVIDERS: registry, AGENT2MIND_COORDINATION: 'on', AGENT2MIND_COORDINATION_LOG: log,
+    AGENT2MIND_SHARED_COORDINATION_LOG: shared, AGENT2MIND_JEV_PAYLOADS: 'off',
+    A2M_ASSESSOR_FALLBACK: 'on', TYPESAFE_API_KEY: 'test-direct-key'
+  };
+  for (const [name, value] of Object.entries(env)) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const fetch = t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    json: async () => ({
+      answers: {
+        best: { type: 'score', probabilities: { 3: 0.9 }, legend: { 3: 'best' }, confidence: 0.8 },
+        safe: { type: 'noul', noul: 0.9 }
+      },
+      usage: { cost: 0.01, echoed: vaultKey }
+    })
+  }));
+  return { dir, log, shared, fetch };
+}
+
+test('a registry JEV profile sends the chosen model and vault key to SumoPod and redacts the key', async (t) => {
+  const { log, shared, fetch } = registryCheck(t, [sumopod]);
+  const stderr = t.mock.method(console, 'error', () => {});
+  const readProviderKey = t.mock.fn(() => vaultKey);
+  const result = await assess(input, { profile: registryProfile, readProviderKey, fallback: false });
+  assert.equal(fetch.mock.callCount(), 1);
+  const [endpoint, request] = fetch.mock.calls[0].arguments;
+  assert.equal(endpoint, 'https://ai.sumopod.com/v1/systemone');
+  assert.deepEqual(readProviderKey.mock.calls.map((call) => call.arguments), [['sumopod']]);
+  assert.equal(request.headers.authorization, `Bearer ${vaultKey}`);
+  assert.equal(JSON.parse(request.body).model, 'jev-1.14.0');
+  assert.equal(result.outcome, 'accept');
+  assert.equal(result.decidedBy, 'jev');
+  assert.equal(result.model, 'jev-1.14.0');
+  assert.equal(result.usage.echoed, '[redacted]');
+  for (const output of [request.body, JSON.stringify(result), fs.readFileSync(log, 'utf8'),
+    fs.readFileSync(shared, 'utf8'), JSON.stringify(stderr.mock.calls)]) {
+    assert.equal(output.includes(vaultKey), false);
+  }
+});
+
+test('unavailable JEV registry providers continue to the profile fallback without a TypeSafe request', async (t) => {
+  const { fetch } = registryCheck(t, [
+    sumopod, { ...sumopod, id: 'disabled', enabled: false }, { ...sumopod, id: 'wrong-kind', kind: 'openai' }
+  ]);
+  const readProviderKey = t.mock.fn(() => null);
+  const assessMai = t.mock.fn(async () => ({ ok: true, outcome: 'accept' }));
+  for (const [provider, detail] of [
+    ['unknown', /not registered/], ['wrong-kind', /unsupported kind/],
+    ['disabled', /disabled/], ['sumopod', /key.*(?:missing|unreadable)/i]
+  ]) {
+    const profile = { ...registryProfile, options: { ...registryProfile.options, provider } };
+    const result = await assess(input, { profile, readProviderKey, assessMai });
+    assert.equal(result.decidedBy, 'ms-decision', provider);
+    assert.equal(result.primary.outcome, 'unavailable');
+    assert.match(result.primary.detail, detail);
+  }
+  assert.equal(assessMai.mock.callCount(), 4);
+  assert.deepEqual(readProviderKey.mock.calls.map((call) => call.arguments), [['sumopod']]);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('a JEV registry profile honors explicit endpoint and key file overrides', async (t) => {
+  const { dir, fetch } = registryCheck(t, [{ ...sumopod, id: 'typesafe', kind: 'jev' }]);
+  const keyFile = path.join(dir, 'override.key');
+  const endpoint = 'https://decision.example.com/custom-check';
+  fs.writeFileSync(keyFile, 'test-override-key\n');
+  const readProviderKey = t.mock.fn(() => vaultKey);
+  const result = await assess(input, {
+    profile: { provider: 'jev', options: { provider: 'typesafe', endpoint, keyFile } }, readProviderKey
+  });
+  const [url, request] = fetch.mock.calls[0].arguments;
+  assert.equal(url, endpoint);
+  assert.equal(request.headers.authorization, 'Bearer test-override-key');
+  assert.equal(JSON.parse(request.body).model, 'jev-latest');
+  assert.equal(result.model, 'jev-latest');
+  assert.equal(result.outcome, 'accept');
+  assert.equal(readProviderKey.mock.callCount(), 0);
+});
+
+test('a direct JEV profile can pin the model while using the hosted endpoint and key', async (t) => {
+  const { dir, fetch } = registryCheck(t, []);
+  const keyFile = path.join(dir, 'unused.key');
+  fs.writeFileSync(keyFile, 'test-unrelated-key');
+  const result = await assess(input, {
+    profile: { provider: 'jev', options: { model: 'jev-1.14.0', endpoint: 'http://127.0.0.1:8765/v1/systemone', keyFile } }
+  });
+  const [url, request] = fetch.mock.calls[0].arguments;
+  assert.equal(url, 'https://api.typesafe.ai/v1/systemone');
+  assert.equal(request.headers.authorization, 'Bearer test-direct-key');
+  assert.equal(JSON.parse(request.body).model, 'jev-1.14.0');
+  assert.equal(result.model, 'jev-1.14.0');
+  assert.equal(result.outcome, 'accept');
+});
 
 test('JEV accept returns its verdict without calling MS Decision', async () => {
   let maiCalls = 0;

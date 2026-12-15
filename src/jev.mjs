@@ -7,6 +7,7 @@ import { defaultCoordinationLog, recordCoordination } from './coordination.mjs';
 import { withFileLock } from './file-lock.mjs';
 
 const SYSTEMONE_ENDPOINT = 'https://api.typesafe.ai/v1/systemone';
+export const DEFAULT_JEV_MODEL = 'jev-latest';
 
 function keyPath() {
   return process.env.JEV_KEY_FILE || '/etc/jev/api-key';
@@ -82,7 +83,8 @@ export function redactKey(value, key) {
 // separate from gate-push: that binary scores a git diff against a brief, not
 // an arbitrary "which agent/model should take this task" decision.
 export async function checkDecision({ task, decision, candidates = [], coordination = null, evidence = null } = {},
-  { endpoint, key: configuredKey, keyRequired, confidenceField, provider = 'jev' } = {}) {
+  { endpoint, key: configuredKey, keyRequired, confidenceField, provider = 'jev',
+    model = DEFAULT_JEV_MODEL, fetch: fetchImpl } = {}) {
   if (!task || !decision) return { ok: false, error: 'task and decision are required' };
   const label = provider === 'jev' ? 'JEV' : provider;
   const context = coordination && typeof coordination === 'object' ? coordination : {};
@@ -114,33 +116,34 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     status: 'requested',
     detail: context.detail || `routing check requested for ${between(decision, 240)}`,
     data: {
+      model,
       task: between(task, 2000),
       decision: between(decision, 1000),
       candidates: (Array.isArray(candidates) ? candidates : []).slice(0, 20),
       // What JEV was shown, so the decision can be audited against the same facts.
       evidence: evidenceJson ? { capabilitySnapshot: evidence.capabilitySnapshot || null, candidates: (evidence.candidates || []).length, sha256: createHash('sha256').update(evidenceJson).digest('hex') } : null
     }
-  }, coordination && coordination.recordOptions ? coordination.recordOptions : undefined);
+  }, context.recordOptions || undefined);
   const correlationId = (requested.event && requested.event.correlationId) || context.correlationId || null;
   const handoffId = (requested.event && requested.event.handoffId) || context.handoffId || null;
   const recorded = (event) => ({ correlationId, handoffId, requestedEventId: requested.event ? requested.event.id : null, resultEventId: event && event.id ? event.id : null, recorded: !!requested.ok });
   if (!key && keyRequired !== false) {
     const uid = typeof process.getuid === 'function' ? process.getuid() : null;
     const detail = useJevKey ? 'JEV key is not readable for this account' : `${label} key is not configured or readable`;
-    const failed = recordCoordination({
+    const failed = record({
       type: 'jev.check.failed', ...base, correlationId, handoffId, from: provider, to: 'hermes', status: 'failed',
-      detail, data: { error: 'no_api_key', uid }
+      detail, data: { error: 'no_api_key', uid, model }
     });
-    if (!useJevKey) return { ok: false, error: 'no_api_key', detail, coordination: recorded(failed.event) };
+    if (!useJevKey) return { ok: false, error: 'no_api_key', detail, model, coordination: recorded(failed.event) };
     return {
-      ok: false, error: 'no_api_key',
+      ok: false, error: 'no_api_key', model,
       uid, keyPath: found.path || keyPath(), keySource: found.source, readError: found.readError || null,
       hint: `No readable JEV key for uid ${uid} at ${found.path || keyPath()}. Set TYPESAFE_API_KEY in the MCP env, or grant this account read access to that file.`,
       coordination: recorded(failed.event)
     };
   }
   const payload = {
-    model: 'jev-latest',
+    model,
     state: {
       task: String(task).slice(0, 20000),
       decision: String(decision).slice(0, 10000),
@@ -165,13 +168,13 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
   // The payload log feeds replay, which always sends to hosted JEV.
   const payloadFile = provider === 'jev' && (endpoint ?? SYSTEMONE_ENDPOINT) === SYSTEMONE_ENDPOINT
     ? payloadLogPath(context.recordOptions?.file) : null;
-  const { result, failure } = await sendDecision(wire, key, { endpoint, confidenceField });
+  const { result, failure } = await sendDecision(wire, key, { endpoint, confidenceField, fetchImpl });
   if (failure) {
     const failed = record({
       type: 'jev.check.failed', ...base, correlationId, handoffId, from: provider, to: 'hermes', status: 'failed',
-      ...failure
+      ...failure, data: { ...failure.data, model }
     });
-    return { ...result, coordination: recorded(failed.event) };
+    return redactKey({ ...result, model, coordination: recorded(failed.event) }, key);
   }
 
   const sha256 = createHash('sha256').update(wire).digest('hex');
@@ -187,18 +190,20 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
   const completed = record({
     type: 'jev.check.completed', ...base, correlationId, handoffId, from: provider, to: 'hermes', status: 'completed',
     detail: verdict === 'accept' ? `${label} accepted the routing check` : `${label} requires review`,
-    data: { verdict, level, probability, confidence, inScope, reasons, usage, sha256, sizes }
+    data: { model, verdict, level, probability, confidence, inScope, reasons, usage, sha256, sizes }
   });
-  return { ...result, coordination: recorded(completed.event) };
+  return redactKey({ ...result, model, coordination: recorded(completed.event) }, key);
 }
 
-async function sendDecision(payload, key, { endpoint = SYSTEMONE_ENDPOINT, confidenceField = 'confidence' } = {}) {
+async function sendDecision(payload, key, {
+  endpoint = SYSTEMONE_ENDPOINT, confidenceField = 'confidence', fetchImpl = globalThis.fetch
+} = {}) {
   const fail = (error, detail, data = {}, fields = {}) => ({
     result: { ok: false, error, ...fields }, failure: { detail, data: { error, ...data } }
   });
   let res;
   try {
-    res = await fetch(endpoint, {
+    res = await fetchImpl(endpoint, {
       method: 'POST',
       headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), 'content-type': 'application/json' },
       body: payload,

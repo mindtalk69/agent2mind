@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import { assessH2o } from './h2o-decision.mjs';
 import { assessMai } from './mai-decision.mjs';
-import { checkDecision, redactKey } from './jev.mjs';
+import { checkDecision, DEFAULT_JEV_MODEL, redactKey } from './jev.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
 import { validateDecisionProfile } from './decision-profile.mjs';
+import * as PR from './provider-registry.mjs';
+import { readProviderKey } from './provider-vault.mjs';
 
 // Probability and confidence describe different evidence; neither supplies the other.
 export const nullableScore = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
@@ -27,7 +29,7 @@ const withMsRole = (config) => {
   try { return { ...config, role: roleConfig(loadRoles().roles, 'ms-decision') }; } catch { return config; }
 };
 
-function readLayaKey(file) {
+function readKeyFile(file) {
   if (!file) return null;
   try { return fs.readFileSync(file, 'utf8').trim(); }
   catch { return null; }
@@ -39,13 +41,61 @@ function layaOptions(provider, { endpoint, keyFile } = {}) {
     endpoint: endpoint || process.env.LAYA_ENDPOINT || 'http://127.0.0.1:8765/v1/systemone',
     keyRequired: false,
     confidenceField: 'x_jev_confidence',
-    key: readLayaKey(keyFile)
+    key: readKeyFile(keyFile)
   };
   return {
     provider,
     endpoint: endpoint || 'https://api.typesafe.ai/v1/systemone',
     keyRequired: true,
-    key: readLayaKey(keyFile || process.env.LAYA_KEY_FILE)
+    key: readKeyFile(keyFile || process.env.LAYA_KEY_FILE)
+  };
+}
+
+function jevOptions({ provider: id, endpoint, keyFile, model } = {}, readKey = readProviderKey) {
+  if (id === undefined) return model === undefined ? undefined : { model };
+  const provider = PR.loadProviders().providers.find((entry) => entry?.id === id);
+  const unavailable = (error, detail) => ({ error, detail: `JEV provider "${id}" ${detail}` });
+  if (!provider) return unavailable('provider_not_found', 'is not registered');
+  if (provider.enabled === false) return unavailable('provider_disabled', 'is disabled');
+  if (!['jev', 'sumopod'].includes(provider.kind)) return unavailable('unsupported_provider', 'has an unsupported kind (expected jev or sumopod)');
+  if (!endpoint) {
+    const base = typeof provider.endpoint === 'string' && URL.canParse(provider.endpoint)
+      ? new URL(provider.endpoint) : null;
+    if (!base || !['http:', 'https:'].includes(base.protocol)) {
+      return unavailable('invalid_endpoint', 'has no valid HTTP(S) endpoint');
+    }
+    base.pathname = base.pathname.replace(/\/+$/, '') + '/systemone';
+    endpoint = base.href;
+  }
+  let key;
+  try { key = keyFile ? readKeyFile(keyFile) : readKey(id); }
+  catch { /* An unreadable vault entry follows the missing-key path. */ }
+  if (!key) return unavailable('no_api_key', keyFile ? 'key file is missing or unreadable' : 'vault key is missing or unreadable');
+  return { endpoint, key, keyRequired: true, confidenceField: 'confidence', model: model ?? DEFAULT_JEV_MODEL };
+}
+
+async function assessJevRoute(input, config, route, profileOptions) {
+  const laya = route !== 'jev';
+  let result = capabilityEvidenceGap(input.evidence);
+  let options;
+  if (!result) {
+    options = laya ? layaOptions(route, profileOptions) : jevOptions(profileOptions, config.readProviderKey);
+    if (options?.error) result = { ok: false, error: options.error, detail: options.detail };
+    else {
+      const check = config.checkDecision || checkDecision;
+      try { result = options ? await check(input, options) : await check(input); }
+      catch (error) { result = { ok: false, error: 'api_error', detail: String(error?.message || error) }; }
+      result = redactKey(result, options?.key);
+    }
+  }
+  const outcome = result?.ok && ['accept', 'escalate'].includes(result.verdict) ? result.verdict : 'unavailable';
+  const model = laya ? 'laya' : result?.model ?? redactKey(profileOptions?.model ?? DEFAULT_JEV_MODEL, options?.key);
+  return {
+    ...result, ok: outcome !== 'unavailable', outcome,
+    probability: nullableScore(result?.probability), confidence: nullableScore(result?.confidence),
+    provider: route, model, via: route,
+    detail: typeof result?.detail === 'string' ? result.detail : result?.error || result?.reasons?.join('; ') || outcome,
+    fetchedAt: new Date().toISOString()
   };
 }
 
@@ -55,23 +105,7 @@ async function assessProfile(input, config) {
   const valid = validateDecisionProfile(name, profile);
   if (!valid.ok) return { ok: false, outcome: 'unavailable', error: 'invalid_profile', detail: valid.errors.join('; '), profile: name };
   const run = async (route) => {
-    const laya = route === 'laya-local' || route === 'laya-service';
-    if (route === 'jev' || laya) {
-      let result = capabilityEvidenceGap(input.evidence);
-      if (!result) {
-        const options = laya ? layaOptions(route, profile.options) : undefined;
-        const check = config.checkDecision || checkDecision;
-        try { result = options ? await check(input, options) : await check(input); }
-        catch (error) { result = { ok: false, error: 'api_error', detail: String(error?.message || error) }; }
-        result = redactKey(result, options?.key);
-      }
-      const outcome = result?.ok && ['accept', 'escalate'].includes(result.verdict) ? result.verdict : 'unavailable';
-      return { ...result, ok: outcome !== 'unavailable', outcome,
-        probability: nullableScore(result?.probability), confidence: nullableScore(result?.confidence),
-        provider: route, model: laya ? 'laya' : 'jev-latest', via: route,
-        detail: typeof result?.detail === 'string' ? result.detail : result?.error || result?.reasons?.join('; ') || outcome,
-        fetchedAt: new Date().toISOString() };
-    }
+    if (route === 'jev' || route === 'laya-local' || route === 'laya-service') return assessJevRoute(input, config, route, profile.options);
     if (route === 'mai-decision') return (config.assessMai || assessMai)(input, withMsRole(config));
     if (route === 'h2o-lightning') return (config.assessH2o || assessH2o)(input, config);
     return { outcome: 'unavailable', detail: `Unknown decision provider ${route}` };
@@ -124,21 +158,8 @@ async function assessWithoutProfile(input = {}, config = {}) {
       : { ...primary, shadow: results[0] };
   }
   if (provider !== 'jev') return { ok: false, error: 'unknown-assessor' };
-  let result = capabilityEvidenceGap(input.evidence);
-  if (!result) {
-    try { result = await (config.checkDecision || checkDecision)(input); }
-    catch (error) { result = { ok: false, error: 'api_error', detail: String(error?.message || error) }; }
-  }
-  const outcome = result?.ok && ['accept', 'escalate'].includes(result.verdict) ? result.verdict : 'unavailable';
-  const primary = {
-    ...result,
-    ok: outcome !== 'unavailable', outcome,
-    probability: nullableScore(result?.probability), confidence: nullableScore(result?.confidence),
-    provider: 'jev', model: 'jev-latest', via: 'jev',
-    detail: typeof result?.detail === 'string' ? result.detail : result?.error || result?.reasons?.join('; ') || outcome,
-    fetchedAt: new Date().toISOString()
-  };
-  if (outcome !== 'unavailable') return { ...primary, decidedBy: 'jev' };
+  const primary = await assessJevRoute(input, config, 'jev');
+  if (primary.outcome !== 'unavailable') return { ...primary, decidedBy: 'jev' };
   if (config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off') return primary;
 
   let fallbackResult;

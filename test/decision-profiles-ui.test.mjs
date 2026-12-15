@@ -49,7 +49,7 @@ const DECISION_GET = {
 // Minimal DOM mirroring the orchestrator test harness: auto-vivifying
 // elements plus captured document listeners. Only the decision section is
 // asserted, so role cards stay unmounted (null).
-function boot({ decisionGet = DECISION_GET, failDecisionGet = false, postImpl = null, confirmImpl = null, urlImpl = URL } = {}) {
+function boot({ decisionGet = DECISION_GET, failDecisionGet = false, postImpl = null, confirmImpl = null, urlImpl = URL, rolesPayload = ROLES_PAYLOAD } = {}) {
   const calls = [];
   const listeners = {};
   const els = {};
@@ -82,7 +82,7 @@ function boot({ decisionGet = DECISION_GET, failDecisionGet = false, postImpl = 
   const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
   const fetch = async (url, opts = {}) => {
     calls.push({ url, method: opts.method || 'GET', body: opts.body });
-    if (url === '/api/roles') return ok(ROLES_PAYLOAD);
+    if (url === '/api/roles') return ok(rolesPayload);
     if (url === '/api/roles/orchestrator-profiles' && (!opts.method || opts.method === 'GET')) return ok(ORCHESTRATOR_GET);
     if (url === '/api/roles/decision-profiles' && (!opts.method || opts.method === 'GET')) {
       if (failDecisionGet) throw new Error('network down');
@@ -352,6 +352,75 @@ function selectBlock(html, id) {
   assert.ok(end !== -1, `${id} select closed`);
   return html.slice(start, end);
 }
+
+test('JEV provider and model controls escape registry values and round-trip a saved profile', async () => {
+  const t = boot({
+    rolesPayload: {
+      ...ROLES_PAYLOAD,
+      providers: [...ROLES_PAYLOAD.providers,
+        { id: 'sumopod', kind: 'sumopod', label: 'SumoPod <AI>' },
+        { id: 'jev&quot"<', kind: 'jev', label: '"JEV"' }]
+    },
+    postImpl: ({ name, profile }) => ({
+      ok: true, status: 200,
+      json: async () => ({ ok: true, profiles: { ...DECISION_GET.profiles, [name]: profile }, default: 'default' })
+    })
+  });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const html = t.section();
+  const providerId = 'decision-profile-jev-provider';
+  const modelId = 'decision-profile-jev-model';
+  const select = selectBlock(html, providerId);
+  assert.ok(html.includes(`<label for="${providerId}">JEV provider</label>`));
+  assert.ok(html.includes(`<label for="${modelId}">JEV model</label>`));
+  assert.match(html, /id="decision-profile-jev-model"[^>]*placeholder="jev-1\.14\.0"/);
+  assert.ok(select.includes('<option value="" selected>TypeSafe (direct)</option>'));
+  assert.ok(select.includes('<option value="sumopod">SumoPod &lt;AI&gt;</option>'));
+  assert.ok(select.includes('<option value="jev&amp;quot&quot;&lt;">&quot;JEV&quot;</option>'));
+  assert.ok(!select.includes('value="p1"') && !select.includes('value="p2"'));
+  assert.doesNotMatch(html, /\son(?:click|submit|change|input)=/i);
+  await t.fire('submit', fakeForm({ ...ADD_VALUES, [`#${providerId}`]: 'sumopod', [`#${modelId}`]: 'jev-1.14.0' }));
+  await flush();
+  const posted = JSON.parse(t.calls.find((call) => call.method === 'POST').body);
+  assert.deepEqual(posted.profile.options, { provider: 'sumopod', model: 'jev-1.14.0' });
+  assert.match(t.section(), /<span class="rp-tag">sumopod<\/span>/);
+  assert.match(t.section(), /<span class="rp-tag">jev-1\.14\.0<\/span>/);
+  await t.fire('click', fakeClick('[data-decision-profile-edit]', { dataset: { decisionProfileEdit: 'eu-new' } }));
+  await flush();
+  assert.ok(selectBlock(t.section(), providerId).includes('value="sumopod" selected'));
+  assert.match(t.section(), /id="decision-profile-jev-model" value="jev-1\.14\.0"/);
+});
+
+test('invalid JEV options are escaped in the draft and blocked before POST', async () => {
+  const t = boot();
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.fire('submit', fakeForm({
+    ...ADD_VALUES,
+    '#decision-profile-jev-provider': 'bad"<',
+    '#decision-profile-jev-model': 'bad"<',
+  }));
+  assert.equal(t.calls.filter((call) => call.method === 'POST').length, 0);
+  const html = t.section();
+  assert.match(html, /JEV provider[^<]*must/);
+  assert.match(html, /JEV model[^<]*must/);
+  assert.ok(selectBlock(html, 'decision-profile-jev-provider').includes('value="bad&quot;&lt;" selected'));
+  assert.ok(html.includes('id="decision-profile-jev-model" value="bad&quot;&lt;"'));
+});
+
+test('editing a profile preserves the selected JEV provider if it has left the registry', async () => {
+  const t = boot({
+    decisionGet: { ...DECISION_GET, profiles: {
+      ...DECISION_GET.profiles,
+      'former-provider': { provider: 'jev', options: { provider: 'former', model: 'jev-1.14.0' } }
+    } }
+  });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.fire('click', fakeClick('[data-decision-profile-edit]', { dataset: { decisionProfileEdit: 'former-provider' } }));
+  assert.ok(selectBlock(t.section(), 'decision-profile-jev-provider').includes('value="former" selected'));
+});
 
 test('a validation failure keeps the typed values; fixing them and resubmitting POSTs', async () => {
   let posted = null;

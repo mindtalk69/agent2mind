@@ -26,7 +26,13 @@ export function validateDecisionProfile(name, profile) {
   if (options !== undefined) {
     if (!options || typeof options !== 'object' || Array.isArray(options)) errors.push('options must be an object');
     else {
-      const { endpoint, keyFile } = options;
+      const { endpoint, keyFile, provider, model } = options;
+      if (provider !== undefined && (typeof provider !== 'string' || !/^[a-z0-9-]{1,32}$/.test(provider))) {
+        errors.push('options.provider must match ^[a-z0-9-]{1,32}$');
+      }
+      if (model !== undefined && (typeof model !== 'string' || !/^[A-Za-z0-9._:/-]{1,64}$/.test(model))) {
+        errors.push('options.model must contain 1–64 letters, digits, or ._:/-');
+      }
       if (endpoint !== undefined && (typeof endpoint !== 'string' || !/^https?:\/\//i.test(endpoint) || !URL.canParse(endpoint))) {
         errors.push('options.endpoint must be an HTTP(S) URL string');
       }
