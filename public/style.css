@@ -4948,3 +4948,54 @@ html[data-theme="light"] .agent-panel.has-notice-alert{box-shadow:0 0 0 2px var(
 .atomic-overflow.has-notice-alert{border-color:var(--error);box-shadow:0 0 0 2px var(--error),0 0 16px rgba(255,113,133,.35)}
 html[data-theme="light"] .atomic-overflow.has-notice-alert{box-shadow:0 0 0 2px var(--error),0 6px 18px rgba(197,53,78,.18)}
 .neural-node.has-notice-alert .neural-core{border-color:var(--error);box-shadow:0 0 0 2px var(--error),0 0 16px rgba(255,113,133,.35)}
+
+/* ---------- Role Apply Gate, Checks, Override & Caveat (T20c) ---------- */
+.roles-caveat{
+  padding:10px 12px;margin:0 0 12px;border:1px solid var(--border);border-radius:8px;
+  background-color:var(--surface-2,var(--control-bg));color:var(--text-secondary);font-size:12px;line-height:1.45;
+}
+:is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .roles-caveat{
+  background-color:var(--surface);border-color:var(--line);color:var(--text-secondary);box-shadow:var(--shadow-soft);
+}
+.role-status{flex-wrap:wrap}
+.role-status.has-checks{
+  display:flex;flex-direction:column;align-items:flex-start;gap:5px;flex-basis:100%;margin-top:4px;
+  font-size:11.5px;line-height:1.35;
+}
+.role-status .apply-blocked-head{display:inline-flex;align-items:center;gap:6px;font-weight:600;color:var(--status-failed-fg,var(--error))}
+.role-status .apply-checks{list-style:none;margin:0;padding:0;display:grid;gap:3px;width:100%}
+.role-status .apply-check{display:flex;align-items:flex-start;gap:6px}
+.role-status .apply-check.is-pass{color:var(--status-completed-fg,var(--success))}
+.role-status .apply-check.is-fail{color:var(--status-failed-fg,var(--error))}
+.role-status .apply-check-mark{flex:none;font-weight:700;width:12px;text-align:center}
+.role-status .apply-warning{
+  display:block;flex-basis:100%;margin-top:4px;padding:4px 8px;border-radius:6px;font-size:11px;
+  border:1px solid var(--status-waiting-border,var(--amber));background-color:var(--status-waiting-bg,transparent);
+  color:var(--status-waiting-fg,var(--amber));
+}
+html[data-theme="light"] .role-status .apply-check.is-pass{color:var(--status-completed-fg)}
+html[data-theme="light"] .role-status .apply-check.is-fail,
+html[data-theme="light"] .role-status .apply-blocked-head{color:var(--status-failed-fg)}
+html[data-theme="light"] .role-status .apply-warning{
+  background-color:var(--status-waiting-bg);border-color:var(--status-waiting-border);color:var(--status-waiting-fg);
+}
+.role-override{
+  padding:10px 12px;border-top:1px solid var(--border);background-color:var(--surface-2,var(--control-bg));
+}
+.role-override[hidden]{display:none}
+.role-override-form{display:grid;gap:6px}
+.role-override-form label{font-size:11px;font-weight:600;color:var(--text-secondary)}
+.role-override-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.role-override-row input{
+  flex:1 1 180px;min-width:0;background-color:var(--input-bg,var(--control-bg));color:var(--input-color,var(--text-primary));
+  border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12px;
+}
+.role-override-row input:focus-visible,.role-override-row button:focus-visible{
+  outline:2px solid var(--selection);outline-offset:2px;
+}
+:is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .role-override{
+  background-color:var(--surface-2);border-top-color:var(--line);
+}
+html[data-theme="light"] .role-override-row input{
+  background-color:var(--input-bg);color:var(--input-color);border-color:var(--line);
+}
