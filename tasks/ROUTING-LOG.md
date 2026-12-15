@@ -735,3 +735,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-15 | orchestrator | review | tasks/reviews | prepared | T20c fix verified (rebased, roles-ui 52/52, 4 new tests fail on old code, full suite 2786/2786); review brief committed
 2026-12-15 | pi->opencode | review | tasks/reviews/ | auto-reassigned | auth: authentication failed; a retry cannot fix a login (hermes, pre-authorized by claude)
 2026-12-15 | orchestrator | ops | - | finding | Azure 401 (invalid subscription key) kills goose (RT1, 3s) and pi (T20c fix review, 15s); RT1 recovered to agy; review reassign to non-Azure reviewer pending
+2026-12-15 | orchestrator | review | tasks/reviews | prepared | RT1 (agy) verified: scope ok, 12/12 targeted, full suite 2787/2787; review brief committed; store at 1.15 GB (>512MB) needs compaction
