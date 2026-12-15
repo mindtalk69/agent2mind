@@ -19,6 +19,25 @@ export function createRoleTestStore({ now = Date.now, maxAgeMs = 10 * 60 * 1000 
   };
 }
 
+export function createRoleApplyQueue() {
+  const tails = new Map();
+  return {
+    async run(roleId, fn) {
+      const previous = tails.get(roleId);
+      let release;
+      const tail = new Promise((resolve) => { release = resolve; });
+      tails.set(roleId, tail);
+      try {
+        await previous;
+        return await fn();
+      } finally {
+        if (tails.get(roleId) === tail) tails.delete(roleId);
+        release();
+      }
+    }
+  };
+}
+
 function resultJev(result) {
   const ref = result?.coordination?.event?.id ?? result?.coordination?.resultEventId;
   if (result?.ok && ['accept', 'escalate'].includes(result.verdict)) {
