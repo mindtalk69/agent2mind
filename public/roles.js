@@ -207,6 +207,7 @@
   let capsReqSeq = {};
   let applyReqSeq = {};
   let applyInFlight = {};
+  let applyActive = {};
   let userEdited = {};
   let effortDraft = {};
   // Profiles sections (T7/R5): named owners for per-project routing. Loaded
@@ -686,12 +687,24 @@
     capsState = {};
     capsLoaded = {};
     capsReqSeq = {};
-    for (const id of ORDER) applyReqSeq[id] = (applyReqSeq[id] || 0) + 1;
-    applyInFlight = {};
+    for (const id of ORDER) {
+      applyReqSeq[id] = (applyReqSeq[id] || 0) + 1;
+      applyActive[id] = false;
+      if (testState[id] && testState[id].state === 'testing' && testState[id].applySeq != null) {
+        testState[id] = undefined;
+      }
+    }
     userEdited = {};
     effortDraft = {};
     el.innerHTML = roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer');
-    for (const id of ORDER) paintStatus(id);
+    for (const id of ORDER) {
+      paintStatus(id);
+      if (applyInFlight[id]) {
+        const card = document.querySelector(`[data-role="${id}"]`);
+        const applyBtn = card && typeof card.querySelector === 'function' ? card.querySelector('[data-act="apply"]') : null;
+        if (applyBtn) applyBtn.disabled = true;
+      }
+    }
     baseline = snapshot();
     markDirty(false);
     for (const id of ORDER) fetchCapabilities(id);
@@ -1668,34 +1681,36 @@
       `</div></form>`;
   }
 
+  function setApplyButtonsDisabled(id, capturedApplyBtn, disabled) {
+    if (capturedApplyBtn) capturedApplyBtn.disabled = disabled;
+    const liveCard = document.querySelector(`[data-role="${id}"]`);
+    if (!liveCard || typeof liveCard.querySelector !== 'function') return;
+    const liveApplyBtn = liveCard.querySelector('[data-act="apply"]');
+    if (liveApplyBtn) liveApplyBtn.disabled = disabled;
+    const liveOverrideBtn = liveCard.querySelector('[data-apply-override-submit]');
+    if (liveOverrideBtn) liveOverrideBtn.disabled = disabled;
+  }
+
   function invalidateApply(id) {
     if (!id) return;
-    const wasApplying = Boolean(applyInFlight[id]);
     applyReqSeq[id] = (applyReqSeq[id] || 0) + 1;
-    applyInFlight[id] = false;
+    applyActive[id] = false;
     setApplyOverrideForm(id, false);
-    if (wasApplying) {
-      const card = document.querySelector(`[data-role="${id}"]`);
-      const applyBtn = card && typeof card.querySelector === 'function' ? card.querySelector('[data-act="apply"]') : null;
-      if (applyBtn) applyBtn.disabled = false;
-      if (testState[id] && testState[id].state === 'testing') {
-        testState[id] = undefined;
-        paintStatus(id);
-        if (view === 'table') renderTable();
-      }
+    if (testState[id] && testState[id].state === 'testing' && testState[id].applySeq != null) {
+      testState[id] = undefined;
+      paintStatus(id);
+      if (view === 'table') renderTable();
     }
   }
 
   async function applyRole(id, override) {
-    if (applyInFlight[id]) return;
+    if (applyActive[id]) return;
     const seq = (applyReqSeq[id] = (applyReqSeq[id] || 0) + 1);
-    applyInFlight[id] = seq;
+    applyActive[id] = seq;
     const card = document.querySelector(`[data-role="${id}"]`);
     const applyBtn = card && typeof card.querySelector === 'function' ? card.querySelector('[data-act="apply"]') : null;
-    const overrideBtn = card && typeof card.querySelector === 'function' ? card.querySelector('[data-apply-override-submit]') : null;
-    if (applyBtn) applyBtn.disabled = true;
-    if (overrideBtn) overrideBtn.disabled = true;
-    testState[id] = { state: 'testing' };
+    setApplyButtonsDisabled(id, applyBtn, true);
+    testState[id] = { state: 'testing', applySeq: seq };
     paintStatus(id);
     if (view === 'table') renderTable();
     const setStatus = (st, html) => {
@@ -1718,9 +1733,23 @@
       const cur = cfg(id);
       return (cur.provider ?? '') !== sent.provider || (cur.model ?? '') !== sent.model;
     };
+    const clearStalePending = () => {
+      if (testState[id] && testState[id].state === 'testing' && testState[id].applySeq === seq) {
+        testState[id] = undefined;
+        paintStatus(id);
+        if (view === 'table') renderTable();
+      }
+    };
+    let releaseFlight = null;
     try {
       const c = cfg(id);
       sent = { provider: c.provider ?? '', model: c.model ?? '' };
+      while (applyInFlight[id]) {
+        await applyInFlight[id].promise;
+      }
+      if (isStale()) { clearStalePending(); return; }
+      const flightPromise = new Promise((resolve) => { releaseFlight = resolve; });
+      applyInFlight[id] = { seq, promise: flightPromise };
       const payload = { roleId: id, provider: c.provider, model: c.model };
       if (override && override.reason) payload.override = { reason: override.reason };
       const resp = await fetch('/api/roles/apply', {
@@ -1730,7 +1759,7 @@
       });
       let r = null;
       try { r = resp.json ? await resp.json() : null; } catch { r = null; }
-      if (isStale()) return;
+      if (isStale()) { clearStalePending(); return; }
       if (resp.ok && r && r.ok) {
         testState[id] = undefined;
         if (view === 'table') renderTable();
@@ -1770,7 +1799,7 @@
         setStatus('st-bad', `<i aria-hidden="true"></i><span>${esc(text)}</span>`);
       }
     } catch (e) {
-      if (isStale()) return;
+      if (isStale()) { clearStalePending(); return; }
       const text = (e && e.message) || String(e);
       testState[id] = { state: 'bad', text };
       paintStatus(id);
@@ -1778,13 +1807,11 @@
       setApplyOverrideForm(id, false);
       setStatus('st-bad', `<i aria-hidden="true"></i><span>${esc(text)}</span>`);
     } finally {
-      if (applyInFlight[id] === seq) applyInFlight[id] = false;
-      if (seq === applyReqSeq[id]) {
-        if (applyBtn) applyBtn.disabled = false;
-        const liveCard = document.querySelector(`[data-role="${id}"]`);
-        const liveOverrideBtn = liveCard && typeof liveCard.querySelector === 'function'
-          ? liveCard.querySelector('[data-apply-override-submit]') : null;
-        if (liveOverrideBtn) liveOverrideBtn.disabled = false;
+      if (applyInFlight[id] && applyInFlight[id].seq === seq) applyInFlight[id] = null;
+      if (applyActive[id] === seq) applyActive[id] = false;
+      if (releaseFlight) releaseFlight();
+      if (!applyInFlight[id] && !applyActive[id]) {
+        setApplyButtonsDisabled(id, applyBtn, false);
       }
     }
   }

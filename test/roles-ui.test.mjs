@@ -1782,3 +1782,276 @@ test('typing in the model input (input event only) hides an open override form (
   await t.fire('input', { target: modelInput });
   assert.doesNotMatch(t.cardChunk('hermes').chunk, /data-apply-override-form/, 'input on model field hides override form');
 });
+
+test('apply A pending, change model, test B ok, apply B: guard stays held until A settles with one POST in flight (T20c B3)', async () => {
+  let applyCount = 0;
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let activeModel = null;
+  let releaseA = null;
+  let releaseB = null;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const gateB = new Promise((resolve) => { releaseB = resolve; });
+  const t = await boot(PAYLOAD, { fetch: async (url, opts = {}) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url.startsWith('/api/roles/capabilities?')) {
+      const q = new URL(url, 'http://localhost').searchParams;
+      const roleId = q.get('role') || '';
+      return ok({ ok: true, roleId, maxFallback: MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
+    }
+    if (url === '/api/roles/test') return ok({ ok: true, modelFound: true, latencyMs: 11, count: 2 });
+    if (url === '/api/roles/apply') {
+      applyCount += 1;
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      const body = JSON.parse(opts.body || '{}');
+      try {
+        if (applyCount === 1) await gateA;
+        else await gateB;
+        activeModel = body.model;
+        return ok({
+          ok: true,
+          roleId: body.roleId,
+          provider: body.provider,
+          model: body.model,
+          before: 'old',
+          checks: { assignment: true, minClass: true, liveTest: true, jev: true },
+        });
+      } finally {
+        inFlight -= 1;
+      }
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+
+  const clickApply = (respectDisabled) => {
+    const btn = {
+      dataset: { act: 'apply' },
+      disabled: respectDisabled ? Boolean(t.buttonState('orchestrator', 'apply')?.disabled) : false,
+      closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+    };
+    return t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  };
+  const clickTest = () => {
+    const btn = { dataset: { act: 'test' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+    return t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  };
+
+  const applyA = clickApply(true);
+  assert.equal(applyCount, 1, 'Apply A sent');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, true, 'Apply disabled while A pending');
+
+  t.setSelectedModel('orchestrator', 'm1');
+  const modelSel = {
+    value: 'm1',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelSel : sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+  };
+  await t.fire('change', { target: modelSel });
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, true, 'editing model keeps Apply disabled while A is in flight');
+
+  await clickTest();
+  await flush();
+  assert.ok(t.statusOf('orchestrator').className.includes('st-ok'), 'Test for model B succeeds');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, true, 'Apply stays disabled after Test B while A is still in flight');
+
+  // Clicking the disabled button does not send a second POST.
+  await clickApply(true);
+  assert.equal(applyCount, 1, 'disabled Apply button blocks second POST while A is pending');
+
+  // Even a synthetic invocation defers POST B until A settles.
+  const applyB = clickApply(false);
+  await flush();
+  assert.equal(applyCount, 1, 'second POST not sent until A settles');
+  assert.equal(maxInFlight, 1, 'only one Apply POST in flight at any time');
+
+  releaseA();
+  await applyA;
+  await flush();
+  assert.equal(applyCount, 2, 'POST B sent only after A settled');
+  assert.equal(maxInFlight, 1, 'still only one Apply POST in flight at any time');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, true, 'Apply stays disabled while B is in flight');
+
+  releaseB();
+  await applyB;
+  await flush();
+  assert.equal(activeModel, 'm1', 'final active model is B (m1), not overwritten by A (m2)');
+  assert.ok(t.statusOf('orchestrator').className.includes('st-ok'), 'card shows B success');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, false, 'Apply re-enabled after B settles');
+});
+
+test('after stale apply A settles, Apply is enabled again and card shows B state, not A (T20c B3)', async () => {
+  let applyCount = 0;
+  let releaseA = null;
+  const gateA = new Promise((resolve) => { releaseA = resolve; });
+  const t = await boot(PAYLOAD, { fetch: async (url, opts = {}) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url.startsWith('/api/roles/capabilities?')) {
+      const q = new URL(url, 'http://localhost').searchParams;
+      const roleId = q.get('role') || '';
+      return ok({ ok: true, roleId, maxFallback: MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
+    }
+    if (url === '/api/roles/test') return ok({ ok: true, modelFound: true, latencyMs: 15, count: 2 });
+    if (url === '/api/roles/apply') {
+      applyCount += 1;
+      const body = JSON.parse(opts.body || '{}');
+      if (applyCount === 1) {
+        await gateA;
+        return ok({
+          ok: false,
+          blocked: true,
+          error: 'stale A blocked',
+          errors: ['stale A error'],
+          checks: { assignment: true, minClass: true, liveTest: true, jev: false },
+        }, 400);
+      }
+      return ok({
+        ok: true,
+        roleId: body.roleId,
+        provider: body.provider,
+        model: body.model,
+        before: 'm2',
+        checks: { assignment: true, minClass: true, liveTest: true, jev: true },
+      });
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+
+  const clickApply = () => {
+    const btn = {
+      dataset: { act: 'apply' },
+      disabled: Boolean(t.buttonState('orchestrator', 'apply')?.disabled),
+      closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+    };
+    return t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  };
+  const clickTest = () => {
+    const btn = { dataset: { act: 'test' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+    return t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  };
+
+  const applyA = clickApply();
+  t.setSelectedModel('orchestrator', 'm1');
+  const modelSel = {
+    value: 'm1',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelSel : sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+  };
+  await t.fire('change', { target: modelSel });
+  await clickTest();
+  await flush();
+
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, true, 'Apply stays disabled before A settles');
+  await clickApply();
+  assert.equal(applyCount, 1, 'no second POST while Apply is disabled for pending A');
+
+  releaseA();
+  await applyA;
+  await flush();
+
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, false, 'Apply enabled again after stale A settles');
+  const st = t.statusOf('orchestrator');
+  assert.ok(st.className.includes('st-ok'), 'card preserves B test ok state');
+  assert.ok(st.innerHTML.includes('Verified \u00b7 15ms \u00b7 2 models'), 'card displays B state');
+  assert.doesNotMatch(st.innerHTML, /stale A blocked/, 'stale A blocked message discarded');
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, /data-apply-override-form/, 'stale A override form not shown');
+
+  await clickApply();
+  await flush();
+  assert.equal(applyCount, 2, 'Apply B succeeds once Apply is re-enabled');
+  assert.equal(JSON.parse(t.calls.filter((c) => c.url === '/api/roles/apply')[1].body).model, 'm1');
+});
+
+test('Save of another role during Apply clears Apply spinner while preserving running Test on another role (T20c S2)', async () => {
+  const payload = { ...PAYLOAD, roles: { ...PAYLOAD.roles, reviewer: { provider: 'p1', model: 'm1' } } };
+  let savedPayload = payload;
+  let releaseOrchApply = null;
+  let releaseReviewerTest = null;
+  const orchApplyGate = new Promise((resolve) => { releaseOrchApply = resolve; });
+  const reviewerTestGate = new Promise((resolve) => { releaseReviewerTest = resolve; });
+
+  const t = await boot(payload, { fetch: async (url, opts = {}) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(savedPayload);
+    if (url.startsWith('/api/roles/capabilities?')) {
+      const q = new URL(url, 'http://localhost').searchParams;
+      const roleId = q.get('role') || '';
+      return ok({ ok: true, roleId, maxFallback: MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
+    }
+    if (url === '/api/roles/save') {
+      const body = JSON.parse(opts.body || '{}');
+      savedPayload = { ...payload, roles: body.roles };
+      return ok({ ok: true });
+    }
+    if (url === '/api/roles/test') {
+      await reviewerTestGate;
+      return ok({ ok: true, modelFound: true, latencyMs: 9, count: 2 });
+    }
+    if (url === '/api/roles/apply') {
+      await orchApplyGate;
+      return ok({
+        ok: false,
+        blocked: true,
+        error: 'JEV confirmation required',
+        errors: ['JEV must accept'],
+        checks: { assignment: true, minClass: true, liveTest: true, jev: false },
+      }, 400);
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+
+  // Start a genuine Test on reviewer and a pending Apply on orchestrator.
+  const revTestBtn = { dataset: { act: 'test' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('reviewer') : null) };
+  const pendingRevTest = t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? revTestBtn : null) } });
+  const orchApplyBtn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  const pendingOrchApply = t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? orchApplyBtn : null) } });
+
+  assert.ok(t.statusOf('reviewer').className.includes('st-testing'), 'reviewer Test is running');
+  assert.ok(t.statusOf('orchestrator').className.includes('st-testing'), 'orchestrator Apply is running');
+
+  // Edit Hermes model and click Save (triggers load() -> renderPanels()).
+  t.setInputValue('hermes', 'model', 'custom-y');
+  const hermesInput = {
+    value: 'custom-y',
+    matches: (sel) => sel === '[data-f="model"]',
+    closest: (sel) => (sel === '[data-f="model"]' ? hermesInput : sel === '[data-role]' ? t.cardEl('hermes') : null),
+  };
+  await t.fire('input', { target: hermesInput });
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+
+  // After re-render: retired Apply spinner is cleared, running Test spinner on reviewer stays,
+  // and orchestrator Apply button remains disabled until its in-flight POST finishes.
+  assert.equal(t.statusOf('orchestrator').className.includes('st-testing'), false, 'retired Apply spinner cleared on re-render');
+  assert.ok(t.statusOf('reviewer').className.includes('st-testing'), 'genuinely running Test on reviewer keeps its spinner');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, true, 'orchestrator Apply stays disabled until in-flight request settles');
+
+  // Late blocked response arrives for the retired orchestrator Apply.
+  releaseOrchApply();
+  await pendingOrchApply;
+  await flush();
+
+  for (const id of ['orchestrator', 'hermes', 'jev-decision', 'ms-decision']) {
+    assert.equal(t.statusOf(id).className.includes('st-testing'), false, `${id} is not left in st-testing`);
+  }
+  assert.ok(t.statusOf('reviewer').className.includes('st-testing'), 'reviewer Test still spinning until its own fetch finishes');
+  assert.equal(t.buttonState('orchestrator', 'apply').disabled, false, 'orchestrator Apply re-enabled after late response settles');
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, /data-apply-override-form/, 'late blocked response does not open override form');
+
+  releaseReviewerTest();
+  await pendingRevTest;
+  await flush();
+  assert.ok(t.statusOf('reviewer').className.includes('st-ok'), 'reviewer Test finishes cleanly');
+});
