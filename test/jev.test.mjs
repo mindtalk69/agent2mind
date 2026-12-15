@@ -80,6 +80,21 @@ function setup(t) {
   return { dir, file, log, shared, fetch };
 }
 
+test('JEV sends and records the requested model and keeps jev-latest as the default', async (t) => {
+  const { log, shared, fetch } = setup(t);
+  for (const model of ['jev-1.14.0', undefined]) {
+    const expected = model ?? 'jev-latest';
+    const check = await checkDecision(input, { model, fetch });
+    assert.equal(JSON.parse(fetch.mock.calls.at(-1).arguments[1].body).model, expected);
+    assert.equal(check.model, expected);
+  }
+  const events = readCoordination({ file: log, shared }).events;
+  for (const type of ['jev.check.requested', 'jev.check.completed']) {
+    assert.deepEqual(events.filter((event) => event.type === type).map((event) => event.data.model),
+      ['jev-1.14.0', 'jev-latest']);
+  }
+});
+
 test('a completed JEV check saves the exact body in a private log and adds its hash and sizes to the event', async (t) => {
   const { file, log, shared, fetch } = setup(t);
   assert.equal((await checkDecision(input)).verdict, 'accept');

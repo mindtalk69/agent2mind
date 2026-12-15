@@ -2,6 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decisionProfiles, resolveDecisionProfile, validateDecisionProfile } from '../src/decision-profile.mjs';
 
+test('decision profile validates optional JEV registry provider IDs and model names', () => {
+  const validate = (options) => validateDecisionProfile('registry-jev', { provider: 'jev', options });
+  assert.equal(validate({ provider: 'sumopod', model: 'jev-1.14.0' }).ok, true);
+  assert.equal(validate({ provider: 'a'.repeat(32), model: 'org/JEV:variant_1.0' }).ok, true);
+  assert.equal(validate({ provider: 'a', model: 'm'.repeat(64) }).ok, true);
+  for (const provider of ['', 'SumoPod', 'sumo/pod', 'sumo pod', 'a'.repeat(33), 1, null]) {
+    assert.match(validate({ provider }).errors.join(' '), /options\.provider/, JSON.stringify(provider));
+  }
+  for (const model of ['', 'jev 1', 'jev<script>', 'm'.repeat(65), 1, null]) {
+    assert.match(validate({ model }).errors.join(' '), /options\.model/, JSON.stringify(model));
+  }
+});
+
 test('decision profile defaults to JEV with MS Decision fallback', () => {
   assert.deepEqual(decisionProfiles({}), { default: { provider: 'jev', fallback: ['mai-decision'] } });
   assert.deepEqual(resolveDecisionProfile({}, {}), {

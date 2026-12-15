@@ -979,18 +979,13 @@
     },
   });
 
-  // Decision profiles (R5 step 3). Same shared renderer: columns render
-  // fallback providers as chips and the endpoint (or "default"); the form
-  // offers Provider plus maxFallback fallback selects, Endpoint and Key
-  // file. Key file is a path string and is never read. Client checks mirror
-  // the server rules (fallback must not repeat the provider, must be
-  // unique; endpoint must be HTTP(S)); the server stays the authority and
-  // its 400 errors[] go to the section status line.
   let decisionProviders = ['jev', 'mai-decision', 'h2o-lightning', 'laya-local', 'laya-service'];
   let decisionMaxFallback = 3;
   // Reviewer modes (R5 step 4) come from the GET; the built-in default is
   // the backend's implicit profile.
   let reviewerModes = ['lanes', 'dedicated'];
+
+  const decisionChip = (value) => value ? `<span class="rp-tag">${esc(value)}</span>` : '\u2014';
 
   const decisionSection = profilesSection({
     key: 'decision',
@@ -999,6 +994,8 @@
     columns: [
       { label: 'Name', cell: (name) => `<b>${esc(name)}</b>` },
       { label: 'Provider', cell: (name, pr) => esc((pr && pr.provider) || '\u2014') },
+      { label: 'JEV provider', cell: (name, pr) => decisionChip(pr.options?.provider) },
+      { label: 'JEV model', cell: (name, pr) => decisionChip(pr.options?.model) },
       {
         label: 'Fallback',
         cell: (name, pr) => {
@@ -1027,6 +1024,34 @@
           const opts = `<option value=""${eProv ? '' : ' selected'}>\u2014 select \u2014</option>` +
             decisionProviders.map((p) => `<option value="${esc(p)}"${p === eProv ? ' selected' : ''}>${esc(p)}</option>`).join('');
           return `<div class="rp-field"><label for="decision-profile-provider">Provider</label><select id="decision-profile-provider">${opts}</select></div>`;
+        },
+      },
+      {
+        id: 'decision-profile-jev-provider', label: 'JEV provider',
+        render: (editing, editName, draft) => {
+          const src = draft?.profile || editing;
+          const current = src?.options?.provider || '';
+          const providers = state.providers.filter((p) => p.kind === 'jev' || p.kind === 'sumopod');
+          const direct = `<option value=""${current ? '' : ' selected'}>TypeSafe (direct)</option>`;
+          const registered = providers.map((p) =>
+            `<option value="${esc(p.id)}"${p.id === current ? ' selected' : ''}>${esc(p.label || p.id)}</option>`).join('');
+          // Keep the saved selection when its registry entry is unavailable.
+          const missing = current && !providers.some((p) => p.id === current)
+            ? `<option value="${esc(current)}" selected>${esc(current)} (unavailable)</option>` : '';
+          const error = decisionSection.fieldErrors?.jevProvider;
+          const err = error ? `<p class="rp-field-error">${esc(error)}</p>` : '';
+          return `<div class="rp-field"><label for="decision-profile-jev-provider">JEV provider</label>` +
+            `<select id="decision-profile-jev-provider">${direct}${registered}${missing}</select>${err}</div>`;
+        },
+      },
+      {
+        id: 'decision-profile-jev-model', label: 'JEV model',
+        render: (editing, editName, draft) => {
+          const src = draft?.profile || editing;
+          const error = decisionSection.fieldErrors?.jevModel;
+          const err = error ? `<p class="rp-field-error">${esc(error)}</p>` : '';
+          return `<div class="rp-field"><label for="decision-profile-jev-model">JEV model</label>` +
+            `<input id="decision-profile-jev-model" value="${esc(src?.options?.model || '')}" placeholder="jev-1.14.0" maxlength="64" />${err}</div>`;
         },
       },
       {
@@ -1082,10 +1107,14 @@
       const profile = { provider, fallback };
       const endpoint = val('#decision-profile-endpoint');
       const keyFile = val('#decision-profile-keyfile');
-      if (endpoint || keyFile) {
+      const jevProvider = form.querySelector?.('#decision-profile-jev-provider')?.value;
+      const jevModel = form.querySelector?.('#decision-profile-jev-model')?.value;
+      if (endpoint || keyFile || jevProvider || jevModel) {
         profile.options = {};
         if (endpoint) profile.options.endpoint = endpoint;
         if (keyFile) profile.options.keyFile = keyFile;
+        if (jevProvider) profile.options.provider = jevProvider;
+        if (jevModel) profile.options.model = jevModel;
       }
       return profile;
     },
@@ -1095,6 +1124,13 @@
       const fallback = (profile && Array.isArray(profile.fallback)) ? profile.fallback : [];
       if (provider && fallback.includes(provider)) errors.fallback = 'Fallback must not repeat the provider.';
       else if (new Set(fallback).size !== fallback.length) errors.fallback = 'Fallback providers must be unique.';
+      const { provider: jevProvider, model: jevModel } = profile?.options || {};
+      if (jevProvider !== undefined && (typeof jevProvider !== 'string' || !/^[a-z0-9-]{1,32}$/.test(jevProvider))) {
+        errors.jevProvider = 'JEV provider must contain 1–32 lowercase letters, digits, or hyphens.';
+      }
+      if (jevModel !== undefined && (typeof jevModel !== 'string' || !/^[A-Za-z0-9._:/-]{1,64}$/.test(jevModel))) {
+        errors.jevModel = 'JEV model must contain 1–64 letters, digits, or ._:/-.';
+      }
       const endpoint = profile && profile.options && profile.options.endpoint;
       if (endpoint) {
         // Same rule as the server (src/decision-profile.mjs): an HTTP(S)
