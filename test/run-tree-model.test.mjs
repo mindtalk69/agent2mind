@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../public/run-tree-model.js';
+import { normalizeCoordinationEvent } from '../src/coordination.mjs';
+import { normalizeDispatchTask, normalizeOrcaTask, normalizeGates } from '../src/live-state.mjs';
+import { planSummary } from '../src/plan.mjs';
 
 const { buildRunTree, STAGES, EDGE_KINDS } = globalThis.RUN_TREE_MODEL;
 
@@ -645,4 +648,310 @@ test('empty or null input returns empty tree and warning instead of throwing', (
     assert.ok(tree.warnings.length > 0);
   }
   assert.deepEqual(EDGE_KINDS, ['parent', 'retry', 'review']);
+});
+
+test('B1: omitted opts.now never falls back to Date.now(); running elapsedMs is null with warning and stable across advancing clock', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T10:10:00.000Z') });
+
+  const input = {
+    tasks: [
+      {
+        id: 't-run',
+        objectiveId: 'obj-b1',
+        label: 'Running without now',
+        agent: 'codex',
+        lifecycle: 'running',
+        startedAt: '2026-12-15T10:00:00.000Z'
+      },
+      {
+        id: 't-done',
+        objectiveId: 'obj-b1',
+        label: 'Finished with recorded timestamps',
+        agent: 'codex',
+        lifecycle: 'completed',
+        startedAt: '2026-12-15T10:00:00.000Z',
+        endedAt: '2026-12-15T10:03:00.000Z'
+      }
+    ],
+    coordination: {
+      handoffs: [{ id: 'h-b1', objectiveId: 'obj-b1', objective: 'Determinism', lastAt: '2026-12-15T10:03:00.000Z' }]
+    },
+    gates: []
+  };
+
+  const first = buildRunTree(input);
+  t.mock.timers.tick(60_000);
+  const second = buildRunTree(input);
+
+  assert.deepEqual(second, first);
+  const runningNode = first.nodes.find((n) => n.taskId === 't-run');
+  const doneNode = first.nodes.find((n) => n.taskId === 't-done');
+  assert.equal(runningNode.elapsedMs, null);
+  assert.equal(doneNode.elapsedMs, 180_000);
+  assert.ok(first.warnings.some((w) => /opts\.now|clock/i.test(w)));
+});
+
+test('B2: dispatch.acknowledged data.branch resolves to normalized live dispatch worktree and counts summary.running', () => {
+  const plan = planSummary({
+    id: 'plan-b2',
+    revision: 1,
+    project: 'demo',
+    objective: 'Ship branch link',
+    state: 'executing',
+    tasks: [
+      { id: 'prep', objective: 'Prepare', state: 'accepted', dependsOn: [] },
+      { id: 'job', objective: 'Execute job', state: 'queued', dependsOn: ['prep'] }
+    ]
+  });
+
+  const ackEv = normalizeCoordinationEvent({
+    type: 'dispatch.acknowledged',
+    project: 'demo',
+    objectiveId: 'plan-b2',
+    taskId: 'job',
+    agent: 'codex',
+    at: '2026-12-15T10:01:00.000Z',
+    data: { branch: 'agent/codex/job' }
+  }).event;
+
+  const liveJob = normalizeDispatchTask({
+    id: 'demo/agent-codex-job@2026-12-15T10:01:05.000Z',
+    project: 'demo',
+    worktree: 'agent-codex-job',
+    agent: 'codex',
+    state: 'running',
+    started: '2026-12-15T10:01:05.000Z',
+    log: { phase: 'agent', bytes: 120, mtime: '2026-12-15T10:02:00.000Z' }
+  }, { now: new Date('2026-12-15T10:05:00.000Z') });
+
+  const tree = buildRunTree({
+    tasks: [liveJob],
+    plans: [plan],
+    coordination: { handoffs: [], recent: [ackEv] },
+    gates: []
+  }, { objectiveId: 'plan-b2', now: '2026-12-15T10:05:00.000Z' });
+
+  assert.equal(tree.summary.running, 1);
+  assert.equal(tree.nodes.length, 2);
+  const liveNode = tree.nodes.find((n) => n.taskId === liveJob.id);
+  assert.ok(liveNode, 'live dispatch worktree node must be present');
+  assert.equal(liveNode.status, 'running');
+  assert.equal(liveNode.parentId, 'prep#1');
+  assert.ok(tree.edges.some((e) => e.from === 'prep#1' && e.to === liveNode.id && e.kind === 'parent'));
+
+  // Also verify when the ONLY link between the live dispatch and the objective is data.branch (no taskId).
+  const branchOnlyPlan = planSummary({
+    id: 'plan-b2-only',
+    revision: 1,
+    project: 'demo',
+    objective: 'Branch-only link',
+    state: 'executing',
+    tasks: []
+  });
+  const branchOnlyEv = normalizeCoordinationEvent({
+    type: 'dispatch.acknowledged',
+    project: 'demo',
+    objectiveId: 'plan-b2-only',
+    agent: 'codex',
+    at: '2026-12-15T10:01:00.000Z',
+    data: { branch: 'agent/codex/job' }
+  }).event;
+  const wrongProjectLive = normalizeDispatchTask({
+    id: 'other/agent-codex-job@2026-12-15T10:01:05.000Z',
+    project: 'other',
+    worktree: 'agent-codex-job',
+    agent: 'codex',
+    state: 'running',
+    started: '2026-12-15T10:01:05.000Z',
+    log: { phase: 'agent', bytes: 10 }
+  }, { now: new Date('2026-12-15T10:05:00.000Z') });
+
+  const branchOnlyTree = buildRunTree({
+    tasks: [liveJob, wrongProjectLive],
+    plans: [branchOnlyPlan],
+    coordination: { handoffs: [], recent: [branchOnlyEv] },
+    gates: []
+  }, { objectiveId: 'plan-b2-only', now: '2026-12-15T10:05:00.000Z' });
+
+  assert.equal(branchOnlyTree.summary.running, 1);
+  assert.deepEqual(branchOnlyTree.nodes.map((n) => n.taskId), [liveJob.id]);
+});
+
+test('B3: bare Orca dependency and gate IDs resolve within the recorded run and refuse ambiguous multi-run matches', () => {
+  const t1 = normalizeOrcaTask(
+    { id: 't1', title: 'Build schema', status: 'completed', deps: [], updatedAt: '2026-12-15T10:02:00.000Z' },
+    { runId: 'run-1', worker: { dispatch: 'd1', agent: 'codex', startedAt: '2026-12-15T10:00:00.000Z' } }
+  );
+  const t2 = normalizeOrcaTask(
+    { id: 't2', title: 'Deploy schema', status: 'blocked', deps: ['t1'], updatedAt: '2026-12-15T10:03:00.000Z' },
+    { runId: 'run-1', worker: { dispatch: 'd2', agent: 'agy', startedAt: '2026-12-15T10:02:30.000Z' }, gate: { id: 'g1', task: 't2', status: 'open', question: 'Deploy?' } }
+  );
+  const gates = normalizeGates([
+    { id: 'g1', task: 't2', status: 'open', question: 'Deploy?' }
+  ]);
+
+  const tree = buildRunTree({
+    tasks: [
+      { ...t1, objectiveId: 'obj-orca' },
+      { ...t2, objectiveId: 'obj-orca' }
+    ],
+    coordination: {
+      handoffs: [{ id: 'h-orca', objectiveId: 'obj-orca', objective: 'Orca run', lastAt: '2026-12-15T10:03:00.000Z' }],
+      recent: []
+    },
+    gates
+  }, { objectiveId: 'obj-orca', now: '2026-12-15T10:05:00.000Z' });
+
+  const n1 = tree.nodes.find((n) => n.taskId === 'orca:run-1:t1');
+  const n2 = tree.nodes.find((n) => n.taskId === 'orca:run-1:t2');
+  assert.equal(n2.parentId, n1.id);
+  assert.ok(tree.edges.some((e) => e.from === n1.id && e.to === n2.id && e.kind === 'parent'));
+  assert.equal(n2.status, 'needs-you');
+  assert.equal(n2.statusLabel, 'Needs you');
+  assert.equal(n2.needsOperator, true);
+  assert.equal(tree.summary.openDecisions, 1);
+
+  // Ambiguous bare id matching more than one run: do not guess, no edge, one warning.
+  const run1Shared = normalizeOrcaTask(
+    { id: 'shared', title: 'Shared run 1', status: 'completed', deps: [], updatedAt: '2026-12-15T10:02:00.000Z' },
+    { runId: 'run-1', worker: { dispatch: 'd1', agent: 'codex', startedAt: '2026-12-15T10:00:00.000Z' } }
+  );
+  const run2Shared = normalizeOrcaTask(
+    { id: 'shared', title: 'Shared run 2', status: 'completed', deps: [], updatedAt: '2026-12-15T10:02:00.000Z' },
+    { runId: 'run-2', worker: { dispatch: 'd2', agent: 'codex', startedAt: '2026-12-15T10:00:00.000Z' } }
+  );
+  const ambGates = normalizeGates([
+    { id: 'g-amb', task: 'shared', status: 'open', question: 'Which run?' }
+  ]);
+
+  const ambTree = buildRunTree({
+    tasks: [
+      { ...run1Shared, objectiveId: 'obj-amb' },
+      { ...run2Shared, objectiveId: 'obj-amb' },
+      { id: 'consumer', objectiveId: 'obj-amb', label: 'Consumer', lifecycle: 'queued', dependsOn: ['shared'] }
+    ],
+    coordination: {
+      handoffs: [{ id: 'h-amb', objectiveId: 'obj-amb', objective: 'Ambiguous Orca', lastAt: '2026-12-15T10:03:00.000Z' }],
+      recent: []
+    },
+    gates: ambGates
+  }, { objectiveId: 'obj-amb', now: '2026-12-15T10:05:00.000Z' });
+
+  const consumer = ambTree.nodes.find((n) => n.taskId === 'consumer');
+  assert.equal(consumer.parentId, 'obj-amb');
+  assert.deepEqual(ambTree.edges, []);
+  assert.equal(ambTree.summary.openDecisions, 0);
+  const depWarnings = ambTree.warnings.filter((w) => w.includes('consumer') && w.includes('multiple Orca runs'));
+  const gateWarnings = ambTree.warnings.filter((w) => w.includes('g-amb') && w.includes('multiple Orca runs'));
+  assert.equal(depWarnings.length, 1);
+  assert.equal(gateWarnings.length, 1);
+});
+
+test('B4: failed attempt with an open gate counts in both summary.failed and summary.openDecisions', () => {
+  const failedLive = normalizeDispatchTask({
+    id: 'demo/agent-codex-fail@2026-12-15T10:00:00.000Z',
+    project: 'demo',
+    worktree: 'agent-codex-fail',
+    agent: 'codex',
+    state: 'failed',
+    exit: 1,
+    started: '2026-12-15T10:00:00.000Z',
+    finished: '2026-12-15T10:02:00.000Z',
+    log: { phase: 'agent', bytes: 256 }
+  }, { now: new Date('2026-12-15T10:05:00.000Z') });
+
+  const tree = buildRunTree({
+    tasks: [{ ...failedLive, objectiveId: 'obj-b4' }],
+    coordination: {
+      handoffs: [{ id: 'h-b4', objectiveId: 'obj-b4', objective: 'Failure + gate', lastAt: '2026-12-15T10:02:00.000Z' }],
+      recent: []
+    },
+    gates: [{ id: 'g-b4', taskId: failedLive.id, status: 'open', question: 'Retry or abort?' }]
+  }, { objectiveId: 'obj-b4', now: '2026-12-15T10:05:00.000Z' });
+
+  assert.equal(tree.nodes.length, 1);
+  assert.equal(tree.nodes[0].status, 'needs-you');
+  assert.equal(tree.nodes[0].statusLabel, 'Needs you');
+  assert.equal(tree.nodes[0].needsOperator, true);
+  assert.equal(tree.summary.failed, 1);
+  assert.equal(tree.summary.openDecisions, 1);
+});
+
+test('B5: object-valued cost fields are ignored; only finite numeric costUsd or cost counts', () => {
+  const tree = buildRunTree({
+    tasks: [
+      { id: 't-usd-obj', objectiveId: 'obj-b5', label: 'Obj cost', lifecycle: 'completed', cost: { usd: 2 } },
+      { id: 't-total-obj', objectiveId: 'obj-b5', label: 'Obj costUsd', lifecycle: 'completed', costUsd: { totalUsd: 3 } },
+      { id: 't-bad-num', objectiveId: 'obj-b5', label: 'Bad number', lifecycle: 'completed', costUsd: Infinity },
+      { id: 't-str', objectiveId: 'obj-b5', label: 'String cost', lifecycle: 'completed', cost: '1.25' }
+    ],
+    coordination: {
+      handoffs: [{ id: 'h-b5', objectiveId: 'obj-b5', objective: 'Numeric cost', lastAt: '2026-12-15T10:00:00.000Z' }],
+      recent: []
+    },
+    gates: []
+  }, { objectiveId: 'obj-b5', now: '2026-12-15T10:05:00.000Z' });
+
+  for (const node of tree.nodes) {
+    assert.equal(node.cost, null);
+  }
+  assert.deepEqual(tree.summary.cost, {
+    recordedUsd: 0,
+    attemptsWithCost: 0,
+    attemptsTotal: 4,
+    partial: true
+  });
+});
+
+test('B6: cost resolution across duplicate attemptIds and summation are order-independent and flag conflicts', () => {
+  const dupRows = [
+    { id: 't-dup-a', objectiveId: 'obj-b6', label: 'Row without cost', lifecycle: 'completed', attemptId: 'shared#1' },
+    { id: 't-dup-b', objectiveId: 'obj-b6', label: 'Row with cost', lifecycle: 'completed', attemptId: 'shared#1', costUsd: 0.42 }
+  ];
+  const coord = {
+    handoffs: [{ id: 'h-b6', objectiveId: 'obj-b6', objective: 'Cost order', lastAt: '2026-12-15T10:00:00.000Z' }],
+    recent: []
+  };
+
+  const dupFwd = buildRunTree({ tasks: dupRows, coordination: coord, gates: [] }, { objectiveId: 'obj-b6', now: FIXTURE_NOW });
+  const dupRev = buildRunTree({ tasks: [...dupRows].reverse(), coordination: coord, gates: [] }, { objectiveId: 'obj-b6', now: FIXTURE_NOW });
+
+  assert.deepEqual(dupFwd.summary, {
+    running: 0,
+    openDecisions: 0,
+    failed: 0,
+    cost: { recordedUsd: 0.42, attemptsWithCost: 1, attemptsTotal: 1, partial: false }
+  });
+  assert.deepEqual(dupRev.summary, dupFwd.summary);
+  assert.ok(dupFwd.nodes.every((n) => n.cost === 0.42));
+  assert.ok(dupRev.nodes.every((n) => n.cost === 0.42));
+
+  // Precision + order independence for 0.01 + 0.24 + 0.0000005.
+  const sumRows = [
+    { id: 't1', objectiveId: 'obj-b6-sum', label: 'A1', lifecycle: 'completed', attemptId: 'a1#1', costUsd: 0.01 },
+    { id: 't2', objectiveId: 'obj-b6-sum', label: 'A2', lifecycle: 'completed', attemptId: 'a2#1', costUsd: 0.24 },
+    { id: 't3', objectiveId: 'obj-b6-sum', label: 'A3', lifecycle: 'completed', attemptId: 'a3#1', costUsd: 0.0000005 }
+  ];
+  const sumCoord = {
+    handoffs: [{ id: 'h-b6-s', objectiveId: 'obj-b6-sum', objective: 'Sum order', lastAt: '2026-12-15T10:00:00.000Z' }],
+    recent: []
+  };
+  const sumFwd = buildRunTree({ tasks: sumRows, coordination: sumCoord, gates: [] }, { objectiveId: 'obj-b6-sum', now: FIXTURE_NOW });
+  const sumRev = buildRunTree({ tasks: [...sumRows].reverse(), coordination: sumCoord, gates: [] }, { objectiveId: 'obj-b6-sum', now: FIXTURE_NOW });
+  assert.deepEqual(sumRev.summary, sumFwd.summary);
+  assert.equal(sumFwd.summary.cost.recordedUsd, 0.250001);
+
+  // Conflicting cost values for the same attemptId resolve to null + warning.
+  const conflictTree = buildRunTree({
+    tasks: [
+      { id: 'tc1', objectiveId: 'obj-b6-c', label: 'C1', lifecycle: 'completed', attemptId: 'c#1', costUsd: 0.42 },
+      { id: 'tc2', objectiveId: 'obj-b6-c', label: 'C2', lifecycle: 'completed', attemptId: 'c#1', costUsd: 0.99 }
+    ],
+    coordination: { handoffs: [{ id: 'h-c', objectiveId: 'obj-b6-c', objective: 'Conflict', lastAt: '2026-12-15T10:00:00.000Z' }], recent: [] },
+    gates: []
+  }, { objectiveId: 'obj-b6-c', now: FIXTURE_NOW });
+
+  assert.ok(conflictTree.nodes.every((n) => n.cost === null));
+  assert.deepEqual(conflictTree.summary.cost, { recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: 1, partial: true });
+  assert.ok(conflictTree.warnings.some((w) => w.includes('c#1') && /conflicting/i.test(w)));
 });

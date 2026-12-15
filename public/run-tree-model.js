@@ -85,15 +85,38 @@
 
   function extractCost(record) {
     if (!record || typeof record !== 'object') return null;
-    const raw = record.costUsd !== undefined ? record.costUsd : record.cost;
-    if (typeof raw === 'number') {
-      return Number.isFinite(raw) && raw >= 0 ? raw : null;
-    }
-    if (raw && typeof raw === 'object') {
-      const usd = raw.usd !== undefined ? raw.usd : raw.totalUsd;
-      if (typeof usd === 'number' && Number.isFinite(usd) && usd >= 0) return usd;
+    const raw = record.costUsd != null ? record.costUsd : record.cost;
+    return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null;
+  }
+
+  function branchToWorktree(branch) {
+    const s = String(branch || '').trim();
+    return s ? s.replace(/[^A-Za-z0-9._-]/g, '-') : null;
+  }
+
+  function taskWorktree(task) {
+    if (!task || typeof task !== 'object') return null;
+    if (task.worktree) return String(task.worktree);
+    if (typeof task.id === 'string') {
+      const m = task.id.match(/^[^/]+\/([^@]+)@/);
+      if (m) return m[1];
     }
     return null;
+  }
+
+  function taskProject(task) {
+    if (!task || typeof task !== 'object') return null;
+    if (task.project) return String(task.project);
+    if (typeof task.id === 'string') {
+      const m = task.id.match(/^([^/]+)\/[^@]+@/);
+      if (m) return m[1];
+    }
+    return null;
+  }
+
+  function parseOrcaTaskId(id) {
+    const m = String(id || '').match(/^orca:([^:]+):(.+)$/);
+    return m ? { runId: m[1], bareId: m[2] } : null;
   }
 
   function isGateOpen(gate) {
@@ -127,6 +150,7 @@
           planIds: new Set(),
           taskIds: new Set(),
           runIds: new Set(),
+          branches: [],
           hasTask: false,
           hasEvent: false,
           latestAt: null
@@ -134,6 +158,18 @@
         byId.set(key, entry);
       }
       return entry;
+    };
+
+    const recordBranch = (entry, branch, worktree, project, taskId) => {
+      const br = branch ? String(branch).trim() : null;
+      const wt = worktree ? String(worktree).trim() : branchToWorktree(br);
+      if (!br && !wt) return;
+      entry.branches.push({
+        branch: br,
+        worktree: wt,
+        project: project ? String(project) : entry.project,
+        taskId: taskId ? String(taskId) : null
+      });
     };
 
     const bump = (entry, ms) => {
@@ -152,9 +188,13 @@
       if (orch) entry.orchestrator = orch;
       if (Array.isArray(plan.tasks)) {
         for (const pt of plan.tasks) {
-          if (pt && (pt.id || pt.taskId)) {
-            entry.taskIds.add(String(pt.id || pt.taskId));
+          const ptId = pt && (pt.id || pt.taskId) ? String(pt.id || pt.taskId) : null;
+          if (ptId) {
+            entry.taskIds.add(ptId);
             entry.hasTask = true;
+          }
+          if (pt && (pt.branch || (pt.dispatch && pt.dispatch.branch) || pt.worktree)) {
+            recordBranch(entry, (pt.dispatch && pt.dispatch.branch) || pt.branch, pt.worktree, plan.project, ptId);
           }
         }
       }
@@ -165,6 +205,9 @@
       ]));
     }
 
+    const correlationToObj = new Map();
+    const correlationToTask = new Map();
+
     const handoffs = coordination && Array.isArray(coordination.handoffs) ? coordination.handoffs : [];
     for (const h of handoffs) {
       if (!h || typeof h !== 'object') continue;
@@ -172,6 +215,12 @@
       if (!id) continue;
       const entry = ensure(id);
       entry.hasEvent = true;
+      if (h.correlationId) correlationToObj.set(String(h.correlationId), String(id));
+      if (h.handoffId) correlationToObj.set(String(h.handoffId), String(id));
+      if (h.taskId) {
+        if (h.correlationId) correlationToTask.set(String(h.correlationId), String(h.taskId));
+        if (h.handoffId) correlationToTask.set(String(h.handoffId), String(h.taskId));
+      }
       if (!entry.title && h.objective) entry.title = oneLine(h.objective);
       if (!entry.project && h.project) entry.project = String(h.project);
       if (!entry.state && h.status) entry.state = String(h.status);
@@ -182,6 +231,18 @@
       if (h.taskId) {
         entry.taskIds.add(String(h.taskId));
         entry.hasTask = true;
+      }
+      if (h.branch || h.worktree) {
+        recordBranch(entry, h.branch, h.worktree, h.project, h.taskId);
+      }
+      if (Array.isArray(h.events)) {
+        for (const he of h.events) {
+          if (!he || typeof he !== 'object') continue;
+          const heBranch = (he.data && he.data.branch) || he.branch || null;
+          if (heBranch) {
+            recordBranch(entry, heBranch, null, h.project, he.taskId || h.taskId);
+          }
+        }
       }
       bump(entry, latestMs([
         h.lastAt, h.resultAt, h.dispatchAcknowledgedAt, h.dispatchRequestedAt,
@@ -194,6 +255,22 @@
       if (!ev || typeof ev !== 'object') continue;
       const id = ev.objectiveId || (ev.data && ev.data.planId) ||
         (typeof ev.type === 'string' && ev.type.startsWith('objective.') ? (ev.handoffId || ev.correlationId || ev.id) : null);
+      if (id) {
+        if (ev.correlationId && !correlationToObj.has(String(ev.correlationId))) correlationToObj.set(String(ev.correlationId), String(id));
+        if (ev.handoffId && !correlationToObj.has(String(ev.handoffId))) correlationToObj.set(String(ev.handoffId), String(id));
+      }
+      if (ev.taskId) {
+        if (ev.correlationId && !correlationToTask.has(String(ev.correlationId))) correlationToTask.set(String(ev.correlationId), String(ev.taskId));
+        if (ev.handoffId && !correlationToTask.has(String(ev.handoffId))) correlationToTask.set(String(ev.handoffId), String(ev.taskId));
+      }
+    }
+
+    for (const ev of recent) {
+      if (!ev || typeof ev !== 'object') continue;
+      const id = ev.objectiveId || (ev.data && ev.data.planId) ||
+        (typeof ev.type === 'string' && ev.type.startsWith('objective.') ? (ev.handoffId || ev.correlationId || ev.id) : null) ||
+        (ev.correlationId ? correlationToObj.get(String(ev.correlationId)) : null) ||
+        (ev.handoffId ? correlationToObj.get(String(ev.handoffId)) : null);
       if (!id) continue;
       const entry = ensure(id);
       entry.hasEvent = true;
@@ -207,9 +284,14 @@
         const orch = extractOrchestrator(ev);
         if (orch) entry.orchestrator = orch;
       }
-      if (ev.taskId) {
-        entry.taskIds.add(String(ev.taskId));
+      const evTaskId = ev.taskId || (ev.correlationId ? correlationToTask.get(String(ev.correlationId)) : null) || (ev.handoffId ? correlationToTask.get(String(ev.handoffId)) : null);
+      if (evTaskId) {
+        entry.taskIds.add(String(evTaskId));
         entry.hasTask = true;
+      }
+      const evBranch = (ev.data && ev.data.branch) || ev.branch || null;
+      if (evBranch) {
+        recordBranch(entry, evBranch, null, ev.project, evTaskId);
       }
       if (ev.runId) entry.runIds.add(String(ev.runId));
       bump(entry, toMs(ev.at));
@@ -237,10 +319,31 @@
           }
         }
       }
+      if (!target && task.runId) {
+        for (const entry of byId.values()) {
+          if (entry.runIds.has(String(task.runId))) { target = entry; break; }
+        }
+      }
+      if (!target) {
+        const wt = taskWorktree(task);
+        const br = task.branch ? String(task.branch) : null;
+        const tp = taskProject(task);
+        if (wt || br) {
+          const matches = [];
+          for (const entry of byId.values()) {
+            const matched = entry.branches.some((b) =>
+              ((br && b.branch === br) || (wt && b.worktree === wt))
+              && (!b.project || !tp || b.project === tp)
+            );
+            if (matched) matches.push(entry);
+          }
+          if (matches.length === 1) target = matches[0];
+        }
+      }
       if (!target) continue;
       target.hasTask = true;
       if (tid) target.taskIds.add(String(tid));
-      if (task.runId) target.runIds.add(String(task.runId));
+      if (task.runId && task.sourceKind !== 'dispatch') target.runIds.add(String(task.runId));
       if (!target.title && task.objective) target.title = oneLine(task.objective);
       if (!target.project && task.project) target.project = String(task.project);
       if (!target.orchestrator) {
@@ -312,36 +415,36 @@
     }
 
     if (isAwaitingHuman) {
-      return { stage, status: 'needs-you', statusLabel: 'Needs you', tone: 'amber', needsOperator: true };
+      return { stage, status: 'needs-you', statusLabel: 'Needs you', tone: 'amber', needsOperator: true, isFailed };
     }
     if (isFailed) {
-      return { stage, status: 'failed', statusLabel: 'Failed', tone: 'coral', needsOperator: false };
+      return { stage, status: 'failed', statusLabel: 'Failed', tone: 'coral', needsOperator: false, isFailed: true };
     }
     if (isCancelled) {
-      return { stage, status: 'cancelled', statusLabel: 'Cancelled', tone: 'idle', needsOperator: false };
+      return { stage, status: 'cancelled', statusLabel: 'Cancelled', tone: 'idle', needsOperator: false, isFailed: false };
     }
     if (isAwaitingOrch) {
-      return { stage, status: 'orchestrator-deciding', statusLabel: 'Orchestrator deciding', tone: 'orchestrator', needsOperator: false };
+      return { stage, status: 'orchestrator-deciding', statusLabel: 'Orchestrator deciding', tone: 'orchestrator', needsOperator: false, isFailed: false };
     }
     if (isAccepted) {
-      return { stage, status: 'accepted', statusLabel: 'Accepted', tone: 'mint', needsOperator: false };
+      return { stage, status: 'accepted', statusLabel: 'Accepted', tone: 'mint', needsOperator: false, isFailed: false };
     }
     if (isDone) {
-      return { stage, status: 'done', statusLabel: 'Done', tone: 'mint', needsOperator: false };
+      return { stage, status: 'done', statusLabel: 'Done', tone: 'mint', needsOperator: false, isFailed: false };
     }
     if (isVerifying) {
-      return { stage, status: 'in-review', statusLabel: 'In review', tone: 'cyan', needsOperator: false };
+      return { stage, status: 'in-review', statusLabel: 'In review', tone: 'cyan', needsOperator: false, isFailed: false };
     }
     if (isRunning) {
-      return { stage, status: 'running', statusLabel: 'Running', tone: 'cyan', needsOperator: false };
+      return { stage, status: 'running', statusLabel: 'Running', tone: 'cyan', needsOperator: false, isFailed: false };
     }
     if (isQueued) {
-      return { stage, status: 'queued', statusLabel: 'Queued', tone: 'violet', needsOperator: false };
+      return { stage, status: 'queued', statusLabel: 'Queued', tone: 'violet', needsOperator: false, isFailed: false };
     }
     if (isBlocked) {
-      return { stage, status: 'blocked', statusLabel: 'Blocked', tone: 'violet', needsOperator: false };
+      return { stage, status: 'blocked', statusLabel: 'Blocked', tone: 'violet', needsOperator: false, isFailed: false };
     }
-    return { stage, status: 'queued', statusLabel: 'Queued', tone: 'violet', needsOperator: false };
+    return { stage, status: 'queued', statusLabel: 'Queued', tone: 'violet', needsOperator: false, isFailed: false };
   }
 
   function computeElapsedMs(startedAt, endedAt, status, nowMs) {
@@ -358,10 +461,13 @@
 
   function resolveReviewTargetId(rawReviewOf) {
     if (!rawReviewOf) return null;
-    if (typeof rawReviewOf === 'string') return rawReviewOf.trim() || null;
+    if (typeof rawReviewOf === 'string') {
+      const trimmed = rawReviewOf.trim();
+      return trimmed ? { id: trimmed, run: null } : null;
+    }
     if (typeof rawReviewOf === 'object') {
-      if (rawReviewOf.attemptId) return String(rawReviewOf.attemptId);
-      if (rawReviewOf.taskId) return String(rawReviewOf.taskId);
+      if (rawReviewOf.attemptId) return { id: String(rawReviewOf.attemptId), run: rawReviewOf.run ? String(rawReviewOf.run) : null };
+      if (rawReviewOf.taskId) return { id: String(rawReviewOf.taskId), run: rawReviewOf.run ? String(rawReviewOf.run) : null };
     }
     return null;
   }
@@ -445,7 +551,7 @@
   function buildRunTree(input, opts = {}) {
     const warnings = [];
     const options = opts && typeof opts === 'object' ? opts : {};
-    const nowMs = options.now === undefined ? Date.now() : toMs(options.now);
+    const nowMs = options.now === undefined ? null : toMs(options.now);
 
     if (!input || typeof input !== 'object') {
       warnings.push('No input provided; returning an empty RunTree');
@@ -521,31 +627,128 @@
       }
     }
 
+    const selectedBranches = Array.isArray(selected.branches) ? selected.branches : [];
+    const selectedWorktrees = new Set();
+    const selectedBranchStrings = new Set();
+    const worktreeToTaskIds = new Map();
+    const branchToTaskIds = new Map();
+    for (const b of selectedBranches) {
+      if (b.worktree) selectedWorktrees.add(b.worktree);
+      if (b.branch) selectedBranchStrings.add(b.branch);
+      if (b.taskId) {
+        if (b.worktree) {
+          if (!worktreeToTaskIds.has(b.worktree)) worktreeToTaskIds.set(b.worktree, new Set());
+          worktreeToTaskIds.get(b.worktree).add(b.taskId);
+        }
+        if (b.branch) {
+          if (!branchToTaskIds.has(b.branch)) branchToTaskIds.set(b.branch, new Set());
+          branchToTaskIds.get(b.branch).add(b.taskId);
+        }
+      }
+    }
+
     const liveTasksById = new Map();
     const liveTaskOrder = [];
+    const belongingTaskRows = [];
     for (const t of tasks) {
       const tid = t && (t.id || t.taskId);
       if (!tid) continue;
       const id = String(tid);
+      const wt = taskWorktree(t);
+      const br = t.branch ? String(t.branch) : null;
+      const tp = taskProject(t);
+      const projectOk = !selected.project || !tp || selected.project === tp;
+      const branchBelongs = projectOk && ((br && selectedBranchStrings.has(br)) || (wt && selectedWorktrees.has(wt)));
       const belongs = (t.objectiveId && String(t.objectiveId) === selected.id)
         || (t.planId && selected.planIds.has(String(t.planId)))
         || selected.taskIds.has(id)
         || (t.planTaskId && selected.taskIds.has(String(t.planTaskId)))
-        || (t.runId && selected.runIds.has(String(t.runId)));
+        || (t.runId && t.sourceKind !== 'dispatch' && selected.runIds.has(String(t.runId)))
+        || branchBelongs;
       if (!belongs) continue;
+      belongingTaskRows.push(t);
+      if (!liveTasksById.has(id)) liveTaskOrder.push(id);
       liveTasksById.set(id, t);
-      liveTaskOrder.push(id);
+    }
+
+    // Resolve live dispatch tasks back to their recorded plan tasks via planTaskId or recorded branch/worktree.
+    const liveToPlanTaskId = new Map();
+    const planTaskToLiveIds = new Map();
+    for (const id of liveTaskOrder) {
+      const t = liveTasksById.get(id);
+      let matchedPlanId = null;
+      if (planTasksById.has(id)) {
+        matchedPlanId = id;
+      } else if (t.planTaskId && planTasksById.has(String(t.planTaskId))) {
+        matchedPlanId = String(t.planTaskId);
+      } else {
+        const wt = taskWorktree(t);
+        const br = t.branch ? String(t.branch) : null;
+        const tp = taskProject(t);
+        const projectOk = !selected.project || !tp || selected.project === tp;
+        if (projectOk) {
+          const candidateIds = new Set();
+          if (br && branchToTaskIds.has(br)) {
+            for (const cid of branchToTaskIds.get(br)) candidateIds.add(cid);
+          }
+          if (wt && worktreeToTaskIds.has(wt)) {
+            for (const cid of worktreeToTaskIds.get(wt)) candidateIds.add(cid);
+          }
+          const planCandidates = [...candidateIds].filter((cid) => planTasksById.has(cid));
+          if (planCandidates.length === 1) {
+            matchedPlanId = planCandidates[0];
+          }
+        }
+      }
+      if (matchedPlanId) {
+        liveToPlanTaskId.set(id, matchedPlanId);
+        if (matchedPlanId !== id) {
+          if (!planTaskToLiveIds.has(matchedPlanId)) planTaskToLiveIds.set(matchedPlanId, []);
+          planTaskToLiveIds.get(matchedPlanId).push(id);
+        }
+      }
     }
 
     const orderedTaskIds = [];
     const seenTaskIds = new Set();
-    for (const id of [...planTaskOrder, ...liveTaskOrder]) {
+    for (const pid of planTaskOrder) {
+      const aliasedLives = planTaskToLiveIds.get(pid);
+      if (aliasedLives && aliasedLives.length) {
+        for (const lid of aliasedLives) {
+          if (!seenTaskIds.has(lid)) {
+            seenTaskIds.add(lid);
+            orderedTaskIds.push(lid);
+          }
+        }
+      } else if (!seenTaskIds.has(pid)) {
+        seenTaskIds.add(pid);
+        orderedTaskIds.push(pid);
+      }
+    }
+    for (const id of liveTaskOrder) {
       if (seenTaskIds.has(id)) continue;
       seenTaskIds.add(id);
       orderedTaskIds.push(id);
     }
 
-    // Index open gates by attemptId and taskId.
+    // Index Orca runIds and bare task IDs for tasks in this objective.
+    const knownTaskIds = new Set(orderedTaskIds);
+    const orcaRunByTaskId = new Map();
+    const bareOrcaTasks = new Map();
+    for (const tid of orderedTaskIds) {
+      const live = liveTasksById.get(tid);
+      const parsed = parseOrcaTaskId(tid);
+      const runId = parsed ? parsed.runId : (live && live.sourceKind === 'orca' && live.runId ? String(live.runId) : null);
+      if (runId) {
+        orcaRunByTaskId.set(tid, runId);
+        if (parsed) {
+          if (!bareOrcaTasks.has(parsed.bareId)) bareOrcaTasks.set(parsed.bareId, []);
+          bareOrcaTasks.get(parsed.bareId).push({ taskId: tid, runId });
+        }
+      }
+    }
+
+    // Index open gates by attemptId and taskId (resolving plan-task aliases and unambiguous Orca bare IDs).
     const openGates = gates.filter(isGateOpen);
     const gatesByAttemptId = new Map();
     const gatesByTaskId = new Map();
@@ -559,8 +762,78 @@
       }
       const gtid = gateTaskId(gate);
       if (gtid) {
-        if (!gatesByTaskId.has(gtid)) gatesByTaskId.set(gtid, []);
-        gatesByTaskId.get(gtid).push(gate);
+        let targetTaskId = null;
+        if (knownTaskIds.has(gtid)) {
+          targetTaskId = gtid;
+        } else if (planTaskToLiveIds.has(gtid)) {
+          const targets = planTaskToLiveIds.get(gtid);
+          targetTaskId = targets[targets.length - 1];
+        } else if (gate.runId) {
+          const qualified = `orca:${String(gate.runId)}:${gtid}`;
+          if (knownTaskIds.has(qualified)) targetTaskId = qualified;
+        } else {
+          const orcaMatches = bareOrcaTasks.get(gtid) || [];
+          const distinctRuns = [...new Set(orcaMatches.map((m) => m.runId))].sort();
+          if (orcaMatches.length === 1) {
+            targetTaskId = orcaMatches[0].taskId;
+          } else if (distinctRuns.length > 1) {
+            warnings.push(`Gate${gate.id ? ' ' + gate.id : ''}: bare taskId "${gtid}" matches multiple Orca runs (${distinctRuns.join(', ')}); cannot assign without runId`);
+          }
+        }
+        if (targetTaskId) {
+          if (!gatesByTaskId.has(targetTaskId)) gatesByTaskId.set(targetTaskId, []);
+          gatesByTaskId.get(targetTaskId).push(gate);
+        }
+      }
+    }
+
+    // Pre-resolve recorded cost per attemptId across all belonging rows before building nodes/summary.
+    const costValuesByAttemptId = new Map();
+    const recordAttemptCost = (aid, rawRecord) => {
+      const c = extractCost(rawRecord);
+      if (c != null) {
+        if (!costValuesByAttemptId.has(aid)) costValuesByAttemptId.set(aid, new Set());
+        costValuesByAttemptId.get(aid).add(c);
+      } else if (!costValuesByAttemptId.has(aid)) {
+        costValuesByAttemptId.set(aid, new Set());
+      }
+    };
+    for (const t of belongingTaskRows) {
+      const tid = String(t.id || t.taskId);
+      const pt = planTasksById.get(liveToPlanTaskId.get(tid) || tid) || null;
+      const rawHistory = Array.isArray(t.attempts) ? t.attempts : [];
+      for (let i = 0; i < rawHistory.length; i++) {
+        const a = rawHistory[i];
+        if (!a || typeof a !== 'object') continue;
+        const n = Math.max(1, Number(a.n != null ? a.n : a.attempt) || (i + 1));
+        const aid = String(a.id || a.attemptId || `${tid}#${n}`);
+        recordAttemptCost(aid, a);
+      }
+      const currentN = Math.max(1, Number(t.attempt != null ? t.attempt : (pt && pt.attempt)) || 1);
+      const currentAid = String(t.attemptId || `${tid}#${currentN}`);
+      recordAttemptCost(currentAid, t);
+    }
+    for (const taskId of orderedTaskIds) {
+      if (liveTasksById.has(taskId)) continue;
+      const pt = planTasksById.get(taskId);
+      if (!pt) continue;
+      const currentN = Math.max(1, Number(pt.attempt) || 1);
+      const currentAid = String(`${taskId}#${currentN}`);
+      recordAttemptCost(currentAid, pt);
+    }
+
+    const resolvedCostByAttemptId = new Map();
+    const sortedCostAttemptIds = [...costValuesByAttemptId.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const aid of sortedCostAttemptIds) {
+      const vals = costValuesByAttemptId.get(aid);
+      if (!vals || vals.size === 0) {
+        resolvedCostByAttemptId.set(aid, null);
+      } else if (vals.size === 1) {
+        resolvedCostByAttemptId.set(aid, [...vals][0]);
+      } else {
+        resolvedCostByAttemptId.set(aid, null);
+        const sortedVals = [...vals].sort((a, b) => a - b);
+        warnings.push(`Attempt ${aid}: conflicting recorded costs (${sortedVals.join(', ')}); cost set to null`);
       }
     }
 
@@ -570,10 +843,11 @@
     const attemptsByTaskId = new Map();
     const taskMetaById = new Map();
     const usedNodeIds = new Set();
+    const failedNodeIds = new Set();
 
     for (const taskId of orderedTaskIds) {
       const liveTask = liveTasksById.get(taskId) || null;
-      const planTask = planTasksById.get(taskId) || null;
+      const planTask = planTasksById.get(liveToPlanTaskId.get(taskId) || taskId) || null;
       const sourceTask = liveTask || {
         id: taskId,
         agent: planTask.agent || null,
@@ -623,6 +897,13 @@
         const startedAt = toIso(att.startedAt);
         const endedAt = toIso(att.endedAt);
         const elapsedMs = computeElapsedMs(startedAt, endedAt, presentation.status, nowMs);
+        if (nowMs == null && endedAt == null && !TERMINAL_STATUSES.has(presentation.status) && presentation.status !== 'queued') {
+          warnings.push('Reference clock (opts.now) not provided; elapsedMs is null for active attempts');
+        }
+
+        const resolvedCost = resolvedCostByAttemptId.has(att.attemptId)
+          ? resolvedCostByAttemptId.get(att.attemptId)
+          : att.cost;
 
         const node = {
           id: nodeId,
@@ -640,11 +921,13 @@
           startedAt,
           endedAt,
           elapsedMs,
-          cost: att.cost,
+          cost: resolvedCost,
           parentId: null,
           retryOf: null,
           reviewOf: null
         };
+
+        if (presentation.isFailed) failedNodeIds.add(node.id);
 
         nodes.push(node);
         nodeById.set(node.id, node);
@@ -679,6 +962,36 @@
       }
     }
 
+    const resolveTaskRef = (refId, ownerTaskId, explicitRunId = null) => {
+      if (attemptsByTaskId.has(refId)) {
+        return { nodes: attemptsByTaskId.get(refId), ambiguousRuns: null };
+      }
+      if (planTaskToLiveIds.has(refId)) {
+        const targets = planTaskToLiveIds.get(refId);
+        const targetId = targets[targets.length - 1];
+        if (attemptsByTaskId.has(targetId)) {
+          return { nodes: attemptsByTaskId.get(targetId), ambiguousRuns: null };
+        }
+      }
+      const scopedRunId = explicitRunId || orcaRunByTaskId.get(ownerTaskId) || null;
+      if (scopedRunId) {
+        const qualified = `orca:${scopedRunId}:${refId}`;
+        if (attemptsByTaskId.has(qualified)) {
+          return { nodes: attemptsByTaskId.get(qualified), ambiguousRuns: null };
+        }
+        return { nodes: null, ambiguousRuns: null };
+      }
+      const orcaMatches = bareOrcaTasks.get(refId) || [];
+      const distinctRuns = [...new Set(orcaMatches.map((m) => m.runId))].sort();
+      if (orcaMatches.length === 1 && attemptsByTaskId.has(orcaMatches[0].taskId)) {
+        return { nodes: attemptsByTaskId.get(orcaMatches[0].taskId), ambiguousRuns: null };
+      }
+      if (distinctRuns.length > 1) {
+        return { nodes: null, ambiguousRuns: distinctRuns };
+      }
+      return { nodes: null, ambiguousRuns: null };
+    };
+
     // 2. Parent edges from recorded `dependsOn` + Review edges from recorded `reviewOf`.
     for (const taskId of orderedTaskIds) {
       const taskNodes = attemptsByTaskId.get(taskId) || [];
@@ -689,13 +1002,18 @@
       // Resolve recorded reviewOf target first so we know whether this is a review task.
       let reviewTargetNode = null;
       if (meta.rawReviewOf) {
-        const targetRef = resolveReviewTargetId(meta.rawReviewOf);
-        if (targetRef) {
+        const targetInfo = resolveReviewTargetId(meta.rawReviewOf);
+        if (targetInfo) {
+          const targetRef = targetInfo.id;
           if (nodeById.has(targetRef)) {
             reviewTargetNode = nodeById.get(targetRef);
-          } else if (attemptsByTaskId.has(targetRef)) {
-            const list = attemptsByTaskId.get(targetRef);
-            reviewTargetNode = list[list.length - 1] || null;
+          } else {
+            const resolved = resolveTaskRef(targetRef, taskId, targetInfo.run);
+            if (resolved.nodes && resolved.nodes.length) {
+              reviewTargetNode = resolved.nodes[resolved.nodes.length - 1];
+            } else if (resolved.ambiguousRuns) {
+              warnings.push(`Task ${taskId}: reviewOf target "${targetRef}" matches multiple Orca runs (${resolved.ambiguousRuns.join(', ')})`);
+            }
           }
           if (reviewTargetNode) {
             for (const n of taskNodes) n.reviewOf = reviewTargetNode.id;
@@ -709,9 +1027,11 @@
 
       const resolvedParents = [];
       for (const depTaskId of meta.dependsOn) {
-        const depNodes = attemptsByTaskId.get(depTaskId);
-        if (depNodes && depNodes.length) {
-          resolvedParents.push(depNodes[depNodes.length - 1]);
+        const resolved = resolveTaskRef(depTaskId, taskId);
+        if (resolved.nodes && resolved.nodes.length) {
+          resolvedParents.push(resolved.nodes[resolved.nodes.length - 1]);
+        } else if (resolved.ambiguousRuns) {
+          warnings.push(`Task ${taskId}: parent "${depTaskId}" matches multiple Orca runs (${resolved.ambiguousRuns.join(', ')}); cannot resolve`);
         } else {
           warnings.push(`Task ${taskId}: parent "${depTaskId}" not recorded in objective tasks`);
         }
@@ -729,26 +1049,36 @@
       }
     }
 
-    // Summary over ALL attempts of the objective.
+    // Summary over ALL attempts of the objective (lifecycle and operator decision counted independently;
+    // cost resolved per attemptId and summed deterministically in sorted attemptId order).
     let running = 0;
     let nodeDecisions = 0;
     let failed = 0;
-    let recordedUsd = 0;
-    let attemptsWithCost = 0;
-    const costAttemptIds = new Set();
+    const seenCostAttemptIds = new Set();
 
     for (const node of nodes) {
       if (node.status === 'running') running += 1;
       if (node.needsOperator) nodeDecisions += 1;
-      if (node.status === 'failed') failed += 1;
-      if (!costAttemptIds.has(node.attemptId)) {
-        costAttemptIds.add(node.attemptId);
-        if (node.cost != null) {
-          attemptsWithCost += 1;
-          recordedUsd += node.cost;
-        }
+      if (node.status === 'failed' || failedNodeIds.has(node.id)) failed += 1;
+      seenCostAttemptIds.add(node.attemptId);
+    }
+
+    const summaryAttemptIds = [...seenCostAttemptIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    let costSum = 0;
+    let costComp = 0;
+    let attemptsWithCost = 0;
+    for (const aid of summaryAttemptIds) {
+      const c = resolvedCostByAttemptId.has(aid)
+        ? resolvedCostByAttemptId.get(aid)
+        : (nodes.find((n) => n.attemptId === aid)?.cost ?? null);
+      if (c != null) {
+        attemptsWithCost += 1;
+        const t = costSum + c;
+        costComp += Math.abs(costSum) >= Math.abs(c) ? (costSum - t) + c : (c - t) + costSum;
+        costSum = t;
       }
     }
+    const recordedUsd = Math.round((costSum + costComp) * 1e6) / 1e6;
 
     // Also include any unmatched open gate explicitly tied to this objective, or plan-level awaiting-human.
     let extraOpenDecisions = 0;
@@ -762,13 +1092,13 @@
       extraOpenDecisions += 1;
     }
 
-    const attemptsTotal = costAttemptIds.size;
+    const attemptsTotal = summaryAttemptIds.length;
     const summary = {
       running,
       openDecisions: nodeDecisions + extraOpenDecisions,
       failed,
       cost: {
-        recordedUsd: Math.round(recordedUsd * 1e6) / 1e6,
+        recordedUsd,
         attemptsWithCost,
         attemptsTotal,
         partial: attemptsWithCost < attemptsTotal
