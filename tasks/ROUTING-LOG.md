@@ -760,3 +760,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-16 | dsh | review | tasks/reviews | authorized | operator approved dsh for the T20c queue-fix review despite the JEV outage; dsh/deepseek-flash authorized (read-only review)
 2026-12-16 | agy | review | tasks/reviews | authorized | dsh out of balance; operator approved agy for the T20c queue-fix review despite the JEV outage; agy/gemini-4-hydrogen-high authorized (agy did not write the change; read-only)
 2026-12-16 | codex | core | src/role-gate.mjs,src/server.mjs | merged | t20c-server-apply-order (03b8782): createRoleApplyQueue serializes same-role /api/roles/apply in arrival order, survives client disconnect and errors; agy review accept (no findings); orchestrator re-ran 29/29 route tests, bypass fails 4, full suite 2791/2791 after rebase; role-apply.mjs and public/ unchanged
+2026-12-16 | orchestrator | ops | 7317 | restarted | via trigger after the queue-fix merge (0 workers, 0 gates)
