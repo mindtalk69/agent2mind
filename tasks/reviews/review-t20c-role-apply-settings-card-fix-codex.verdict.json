@@ -1,0 +1,39 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6",
+  "task": "T20c",
+  "base": "cf086c96d53cc7242f32ec0d36622a589dd40c39",
+  "head": "5247100599834729cb9541aa95253c3176a0380b",
+  "findings": [
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "public/roles.js",
+      "line": 1639,
+      "summary": "Editing the card releases the Apply guard while the older request can still overwrite the active model.",
+      "details": "Start Apply A, let it reach its JEV check, then select and successfully Test model B and start Apply B. invalidateApply clears the request slot and re-enables Apply while A can still commit. If B passes and writes first, A can pass later and overwrite B. The card keeps showing B's success because the sequence check discards A's response. A temporary UI harness probe observed both POSTs and preserved B's success after A finished. A separate probe used the real gate and runtime writer with matching live-test entries, deferred mocked JEV approval for A and a temporary Claude settings file. Both requests passed, and the file changed from B (claude-opus-4-6) back to A (claude-opus-5-5). The route writes after awaiting the gate at src/server.mjs:1083-1091, and src/role-gate.mjs:42-59 retains each request's own matched live-test evidence across the JEV await. Keep the per-role write guard until the outstanding request settles, independently of invalidating its display state. If the UI accepts a newer Apply intent while A is pending, defer its POST until A settles. Cover two successful requests and assert the final active model as well as the card status."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 689,
+      "summary": "Saving a different role during Apply can leave a permanent testing spinner after the Apply settles.",
+      "details": "Edit the Hermes model, hold an orchestrator Apply pending and click Save. The normal Save reload rerenders the cards. renderPanels retires the Apply request and preserves its testing entry in testState, so the new card paints a spinner. A delayed blocked response then takes the stale return, leaving the new card in st-testing after the request has settled. A temporary UI harness probe verified the second roles load, the closed form and the stuck status. When retiring Apply on rerender, clear its own pending status while preserving any independently running Test."
+    }
+  ],
+  "checks": [
+    "Scope and standards. The fix commit 616a378..5247100 changes exactly public/roles.js, test/roles-ui.test.mjs and tasks/reports/t20c.md. The literal review range cf086c9..5247100 also shows public/style.css from the preceding original T20c commit 616a378. The stylesheet is byte-identical to the earlier reviewed version c5e19c3 and to 616a378. Neither comparison changes src/. git diff --check passed. The worktree HEAD 4a0b400 differs from 5247100 only by the review brief.",
+    "Payload and escaping. The fix preserves the POST /api/roles/apply method, URL, JSON header and body containing roleId, provider, model and optional override.reason. It preserves the four-check renderer and all esc() calls for blocked, error and success text. Exact-body and server-text escaping tests passed. The temporary rejection probe also verified the trimmed override reason and exact body.",
+    "B1. public/roles.js:1677-1697 captures provider and model before fetch and checks the current values and per-role sequence before processing a response. The catch at line 1737 checks the same predicate, and finally at lines 1744-1752 updates controls only for the current sequence. The first deferred test changed m2 to m1 and confirmed no stale form or checks appeared. The second changed away and back to m2, started B, released A first and confirmed B's spinner and disabled Apply button survived until B completed. A scratch probe that changed the model without firing an edit event also kept the old form and checks hidden.",
+    "B2. The guard at public/roles.js:1653-1656 is set before fetch and released by its owning request at line 1745. The duplicate-submit test held the first override request pending and observed exactly two Apply POSTs total, the initial blocked Apply and one override. A scratch probe rejected the pending override fetch, confirmed the error and enabled Apply button, and successfully sent a later Apply.",
+    "S1 and eligibility. Model input alone immediately removed the free-text model's form, while typing the override reason kept it open. The unchanged predicate at public/roles.js:1596-1598 was exercised through the rendered form for all 16 combinations of the four boolean checks in a scratch harness. Only assignment, minClass and liveTest passing with JEV failing displayed the form.",
+    "Test integrity and negative control. The complete pre-fix test file is a byte-identical prefix of the reviewed test file, with four tests appended. In a temporary archive of 5247100, replacing only public/roles.js with the blob from agent/agy/t20c-role-apply-settings-card-r2 (6809b0f, identical to c5e19c3 and 616a378) gave 52 tests, 48 passed and 4 failed. The failures were model-change stale form, older response after a newer Apply, duplicate override submission (3 POSTs versus 2 expected) and immediate text-input invalidation. Restored the reviewed blob in the temporary archive after testing.",
+    "Verification on the reviewed code. node --check public/roles.js passed. The requested node --test test/roles-ui.test.mjs test/settings-assembly-ui.test.mjs passed. A repeat with --experimental-test-isolation=none reported 61 passed, 0 failed and 0 skipped. The first sandboxed npm test run hit EPERM on loopback sockets and child processes. The approved run of bash -lc 'npm test' exited 0 with 2786 passed, 0 failed and 0 skipped. package.json has no lint script."
+  ],
+  "unverified": [
+    "No browser was available for rendered layout, native double-click or Enter dispatch, focus behavior, or aria-live announcements. UI evidence comes from the repository's Node vm DOM harness.",
+    "Live JEV and production HTTP and settings writes were outside the review. The write-order probe used the real gate and writer with mocked JEV and an isolated temporary settings file."
+  ],
+  "notes": "The reported stale-form, duplicate-submit and text-input examples pass. The blocking finding concerns the order of actual role activation when the new invalidation path lets two successful Apply requests overlap."
+}

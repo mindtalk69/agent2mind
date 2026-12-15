@@ -1,0 +1,80 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6",
+  "task": "run-tree-rt1-model",
+  "base": "cf086c96d53cc7242f32ec0d36622a589dd40c39",
+  "head": "6444e1ebc9e2da00b884273e6054cdd0ae2ac93f",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 448,
+      "summary": "The wall-clock default violates the brief's determinism requirement.",
+      "details": "The same running-attempt input with omitted opts.now produced elapsedMs of 600000 and 660000 when Date.now advanced by one minute. The existing determinism test always injects a clock. Derive elapsed time only from recorded timestamps and opts.now, and cover the omitted-option path."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 530,
+      "summary": "The model omits a live dispatch attempt when its recorded branch is the link to the objective.",
+      "details": "src/assessment.mjs:1945 records data.branch on dispatch.acknowledged, while src/runs.mjs:100 and src/live-state.mjs:268-274 expose a project/worktree@started task ID. A fixture built with normalizeCoordinationEvent, normalizeDispatchTask and planSummary recorded the branch agent/codex/job and the running worktree agent-codex-job. The model returned only the queued plan row and summary.running was 0. Resolve the recorded dispatch identity to the live attempt before counting attempts or drawing their relationships."
+    },
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 608,
+      "summary": "Bare Orca task IDs in gates and dependencies fail to match the run-qualified task IDs.",
+      "details": "src/live-state.mjs:346 and :383 emit orca:<runId>:<taskId> node source IDs with bare dependency IDs, and :633-639 emit bare gate task IDs. With both normalized tasks linked to the same objective, a recorded parent dependency was lost at public/run-tree-model.js:712 and an open gate with question Deploy? left the child labelled Orchestrator deciding and openDecisions at 0. Resolve references within the recorded Orca run so both relations survive."
+    },
+    {
+      "id": "B4",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 743,
+      "summary": "An open gate removes a recorded failure from the failed-attempt total.",
+      "details": "A normalized failed dispatch counts as failed: 1. Adding its open gate changes the node presentation to Needs you and the summary to failed: 0 and openDecisions: 1. Count recorded lifecycle and the operator decision independently so the same attempt can contribute to both."
+    },
+    {
+      "id": "B5",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 92,
+      "summary": "Object-valued cost fields are counted despite the explicit numeric-field requirement.",
+      "details": "A probe returned node costs of 2 and 3 for cost: { usd: 2 } and costUsd: { totalUsd: 3 }. Require a finite numeric costUsd or cost on the record itself. The policy-limit mutation is caught by the suite."
+    },
+    {
+      "id": "B6",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 744,
+      "summary": "The cost summary can change when the same attempt records are reordered.",
+      "details": "Two rows for the same attemptId with one recorded cost of 0.42 yielded recordedUsd 0 and partial true in one order, and 0.42 and partial false in reverse. Three distinct attempts priced at 0.01, 0.24 and 0.0000005 yielded 0.250001 versus 0.25 after reversal. Resolve each attempt's recorded cost before summation and use an order-independent total."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/ROUTING-LOG.md",
+      "line": null,
+      "summary": "The specified range contains two inherited paths beyond the RT1 allowlist.",
+      "details": "cf086c9..6444e1e includes tasks/ROUTING-LOG.md and tasks/review-t20c-role-apply-settings-card-fix.md from 8b14afb, 8aabb0e and 2f7e903. The worker commit 2f7e903..6444e1e contains exactly public/run-tree-model.js, test/run-tree-model.test.mjs and tasks/reports/run-tree-rt1.md. The scope discrepancy comes from the range baseline."
+    }
+  ],
+  "checks": [
+    "git diff --name-status and git diff --check cf086c9..6444e1e verified the range, with the inherited files recorded in N1. There are no src/ changes. Source inspection found no DOM operations or network calls. The window reference exports the model.",
+    "node --check public/run-tree-model.js passed. node --test test/run-tree-model.test.mjs passed, and a run with --experimental-test-isolation=none exposed all 12 individual tests as passing.",
+    "bash -lc 'npm test' passed in the review worktree with localhost and temporary Git subprocess access after the sandboxed attempt hit EPERM. 2787 passed, 0 failed, 0 skipped. The only commit after the reviewed head adds the review brief.",
+    "Orphan-parent mutation in a temporary copy failed the Rule 1 orphan test at test/run-tree-model.test.mjs:337 (expected obj-1, got orphan#1), plus the shared fixture and capped-history test.",
+    "Dropping failed historical nodes in a temporary copy failed the shared fixture at test/run-tree-model.test.mjs:178 (expected 5 nodes, got 4), plus the capped-history and cost tests.",
+    "Marking awaiting-orchestrator as Needs you in a temporary copy failed the Rule 4 test at test/run-tree-model.test.mjs:459 (expected false, got true).",
+    "Using limits.costUsd as a cost fallback in a temporary copy failed the Rule 5 test at test/run-tree-model.test.mjs:476 (expected null, got 5).",
+    "The shared fixture asserts the exact recorded dependency, retry and review edges and the summary for five attempts. The targeted tests confirm multiple parents, capped retries, separate execution/review/acceptance stages, and an unchanged summary when collapse options are supplied. Additional probes exposed the live-shape and summary failures above.",
+    "Spot-checked all four data gaps. src/live-state.mjs:187-236 and :432-444 omit model from live task and history rows. src/plan.mjs:973-978 keeps model on the internal dispatch record, while :1260-1266 omits it from the public plan task summary. src/plan.mjs:1268-1296 omits orchestrator identity, exposing authorization and state-derived labels. src/live-state.mjs:268-277 does not pass objectiveId or planId to taskBase. src/live-state.mjs:225 and src/plan.mjs:166 preserve explicit dependencies and default absent ones to an empty array, so lineage is unavailable when neither source records it."
+  ],
+  "unverified": [
+    "No live dashboard feed or historical dispatch/review stream was replayed. The producer-shape probes used local normalizers and synthetic records. Review-edge behavior was checked with explicit reviewOf in the shared fixture.",
+    "Browser rendering and RT2 integration are outside this model review."
+  ]
+}
