@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 
+import { createRoleApplyQueue } from '../src/role-gate.mjs';
 import { startServer } from './helpers/server.mjs';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-roles-routes-'));
 const home = path.join(dir, 'agent-home');
@@ -50,8 +51,19 @@ fs.writeFileSync(path.join(dir, 'agents.json'), JSON.stringify({ agents: [
 ] }));
 // listed: object model rows (one with a deployment); free: empty array; legacy: no models key.
 const listedModels = [{ id: 'listed-model-a', deployment: 'dep-a' }, { id: 'listed-model-b' }];
-const providerServer = http.createServer((req, res) => {
+const opusModels = ['claude-opus-5-5', 'claude-opus-4-6'];
+const heldDecisions = new Map();
+const providerServer = http.createServer(async (req, res) => {
+  if (req.url === '/jev') {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    await heldDecisions.get(JSON.parse(Buffer.concat(chunks)).state.task);
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ answers: { best: { probabilities: { best: 0.95 }, confidence: 0.9 }, safe: { noul: 0.8 } } }));
+    return;
+  }
   const models = {
+    '/anthropic/v1/models': opusModels,
     '/listed/v1/models': ['dep-a'],
     '/free/v1/models': ['anything-1', 'anything-2']
   }[req.url];
@@ -68,17 +80,40 @@ before(async () => {
   providerServer.listen(0, '127.0.0.1');
   await once(providerServer, 'listening');
   const providerBase = `http://127.0.0.1:${providerServer.address().port}`;
+  const preload = path.join(dir, 'roles-preload.mjs');
+  fs.writeFileSync(preload, `
+    import http from 'node:http';
+    const fetch = globalThis.fetch;
+    const routes = {
+      'https://api.typesafe.ai/v1/systemone': '${providerBase}/jev',
+      'https://api.anthropic.com/v1/models': '${providerBase}/anthropic/v1/models'
+    };
+    globalThis.fetch = (url, options) => {
+      if (url === 'https://api.typesafe.ai/v1/systemone') {
+        console.log(JSON.parse(options.body).state.task);
+      }
+      return fetch(routes[url] || url, options);
+    };
+    // Mark when an Apply body has been read and its handler has had a turn.
+    const createServer = http.createServer;
+    http.createServer = (handler) => createServer((req, res) => {
+      handler(req, res);
+      const marker = req.headers['x-apply-test-marker'];
+      if (marker) req.once('end', () => setImmediate(() => console.log('Apply received ' + marker)));
+    });
+  `);
   fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [
-    { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', endpoint: 'https://anthropic.invalid/v1', models: [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5' }], auth: { mode: 'api-key' } },
+    { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', endpoint: 'https://anthropic.invalid/v1', models: [...opusModels, 'claude-sonnet-5-5'].map((id) => ({ id })), auth: { mode: 'api-key' } },
     { id: 'listed', label: 'Listed', kind: 'custom-openai', endpoint: `${providerBase}/listed/v1`, models: listedModels, auth: { mode: 'api-key' } },
     { id: 'free', label: 'Free', kind: 'custom-openai', endpoint: `${providerBase}/free/v1`, models: [], auth: { mode: 'api-key' } },
     { id: 'legacy', label: 'Legacy', kind: 'custom-openai', endpoint: 'https://legacy.invalid/v1', auth: { mode: 'api-key' } }
   ] }));
   fs.mkdirSync(path.join(dir, 'providers'));
-  for (const provider of ['listed', 'free']) {
+  for (const provider of ['anthropic', 'listed', 'free']) {
     fs.writeFileSync(path.join(dir, 'providers', `${provider}.key`), 'local-fixture-key', { mode: 0o600 });
   }
   server = await startServer({
+    args: ['--import', preload],
     env: { A2M_TOKEN: 'rr-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
       AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: home,
       AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry,
@@ -439,4 +474,206 @@ test('legacy roles save keeps a stored profile whose agent is absent from the sc
   assert.deepEqual(saved.orchestratorProfiles, orchestratorProfiles);
   assert.equal(saved.defaultOrchestratorProfile, defaultOrchestratorProfile);
   assert.equal(saved.roles.hermes.model, 'listed-model-a');
+});
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+async function waitForServerLine(line, offset) {
+  const signal = AbortSignal.timeout(5000);
+  while (!server.output().slice(offset).includes(line + '\n')) {
+    await once(server.child.stdout, 'data', { signal });
+  }
+}
+
+async function testRole({ roleId, provider, model }) {
+  const response = await post('/api/roles/test', { roleId, config: { provider, model } });
+  assert.equal(response.status, 200);
+  const tested = await response.json();
+  assert.equal(tested.ok && tested.modelFound, true, JSON.stringify(tested));
+}
+
+const applyRoute = '/api/roles/apply';
+const settingsFile = path.join(home, '.claude', 'settings.json');
+const settingsModel = () => JSON.parse(fs.readFileSync(settingsFile, 'utf8')).model;
+const applyTask = ({ roleId, provider, model }) => `Apply role ${roleId} -> ${provider}/${model}`;
+
+for (const [name, { disconnect, otherRole, writerError }] of [
+  ['writes same-role requests in arrival order', {}],
+  ['writes same-role requests in arrival order after the first client disconnects', { disconnect: true }],
+  ['lets another role finish while the first role has a waiting request', { otherRole: true }],
+  ['continues to the waiting request when the first writer throws', { writerError: true }]
+]) {
+  test(`Apply ${name}`, async (t) => {
+    const first = { roleId: 'orchestrator', provider: 'anthropic', model: opusModels[0] };
+    const second = { ...first, model: opusModels[1] };
+    const independent = { roleId: 'reviewer', provider: 'free', model: 'anything-1' };
+    const holdFirst = deferred();
+    const holdSecond = deferred();
+    heldDecisions.set(applyTask(first), holdFirst.promise);
+    heldDecisions.set(applyTask(second), holdSecond.promise);
+    fs.writeFileSync(settingsFile, JSON.stringify({ model: 'before-apply' }));
+    const keyFile = path.join(dir, 'missing-jev-key');
+    fs.writeFileSync(keyFile, 'route-fixture-jev-key', { mode: 0o600 });
+    t.after(() => {
+      fs.rmSync(keyFile);
+      heldDecisions.clear();
+    });
+
+    let firstResponse;
+    let secondResponse;
+    const offset = server.output().length;
+    try {
+      await testRole(first);
+      // Use a real client socket so the first response can be lost after JEV starts.
+      const request = http.request(base + applyRoute, { method: 'POST', headers, signal: AbortSignal.timeout(10000) });
+      firstResponse = once(request, 'response').then(async ([response]) => {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        return { status: response.statusCode, body: JSON.parse(Buffer.concat(chunks)) };
+      });
+      firstResponse.catch(() => {});
+      request.end(JSON.stringify(first));
+      await waitForServerLine(applyTask(first), offset);
+      if (disconnect) {
+        request.socket.destroy();
+        await assert.rejects(firstResponse, { code: 'ECONNRESET' });
+      }
+
+      await testRole(second);
+      secondResponse = fetch(base + applyRoute, {
+        method: 'POST', headers: { ...headers, 'x-apply-test-marker': name },
+        body: JSON.stringify(second), signal: AbortSignal.timeout(10000)
+      });
+      secondResponse.catch(() => {});
+      await waitForServerLine('Apply received ' + name, offset);
+
+      if (otherRole) {
+        await testRole(independent);
+        const response = await fetch(base + applyRoute, {
+          method: 'POST', headers, body: JSON.stringify(independent), signal: AbortSignal.timeout(5000)
+        });
+        assert.equal(response.status, 200);
+        assert.equal((await response.json()).model, independent.model);
+        assert.equal(JSON.parse(fs.readFileSync(rolesFile, 'utf8')).roles.reviewer.model, independent.model);
+      }
+      assert.equal(settingsModel(), 'before-apply');
+      assert.ok(!server.output().slice(offset).includes(applyTask(second)),
+        'second Apply reached JEV while the first was held');
+
+      if (writerError) {
+        // The real writer throws when it tries to rename its temp file over a directory.
+        fs.rmSync(settingsFile);
+        fs.mkdirSync(settingsFile);
+      }
+      holdFirst.resolve();
+      if (!disconnect) {
+        const response = await firstResponse;
+        if (writerError) {
+          assert.equal(response.status, 500);
+          assert.match(response.body.error, /EISDIR.*rename/);
+          fs.rmdirSync(settingsFile);
+          fs.writeFileSync(settingsFile, JSON.stringify({ model: 'before-apply' }));
+        } else {
+          assert.equal(response.status, 200);
+          assert.deepEqual(response.body, { ok: true, ...first, before: 'before-apply', checks });
+        }
+      }
+      await waitForServerLine(applyTask(second), offset);
+      const before = writerError ? 'before-apply' : first.model;
+      assert.equal(settingsModel(), before, 'the first write has settled before the second decision');
+      holdSecond.resolve();
+      const response = await secondResponse;
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { ok: true, ...second, before, checks });
+      assert.equal(settingsModel(), second.model);
+    } finally {
+      holdFirst.resolve();
+      holdSecond.resolve();
+      await Promise.allSettled([firstResponse, secondResponse]);
+    }
+  });
+}
+
+test('role Apply queue orders waiting callbacks by role and returns their values', { timeout: 5000 }, async () => {
+  const queue = createRoleApplyQueue();
+  const hold = deferred();
+  const calls = [];
+  const first = queue.run('orchestrator', async () => {
+    calls.push('first started');
+    await hold.promise;
+    calls.push('first finished');
+    return 1;
+  });
+  const second = queue.run('orchestrator', () => {
+    calls.push('second started');
+    return 2;
+  });
+  try {
+    await queue.run('reviewer', () => calls.push('reviewer started'));
+    assert.deepEqual(calls, ['first started', 'reviewer started']);
+  } finally {
+    hold.resolve();
+  }
+  assert.deepEqual(await Promise.all([first, second]), [1, 2]);
+  assert.deepEqual(calls, ['first started', 'reviewer started', 'first finished', 'second started']);
+});
+
+test('role Apply queue propagates throws and rejections and still runs the next callback', { timeout: 5000 }, async () => {
+  const queue = createRoleApplyQueue();
+  const thrown = new Error('thrown');
+  const rejected = new Error('rejected');
+  const started = deferred();
+  const hold = deferred();
+  let thirdRan = false;
+  const first = queue.run('hermes', () => { throw thrown; });
+  const second = queue.run('hermes', async () => {
+    started.resolve();
+    await hold.promise;
+    throw rejected;
+  });
+  const third = queue.run('hermes', () => {
+    thirdRan = true;
+    return 'applied';
+  });
+  const results = Promise.allSettled([first, second, third]);
+  try {
+    await started.promise;
+    assert.equal(thirdRan, false);
+  } finally {
+    hold.resolve();
+  }
+  assert.deepEqual(await results, [
+    { status: 'rejected', reason: thrown },
+    { status: 'rejected', reason: rejected },
+    { status: 'fulfilled', value: 'applied' }
+  ]);
+});
+
+test('role Apply queue removes the tail only when that role becomes idle', async (t) => {
+  const queue = createRoleApplyQueue();
+  const role = Symbol('role');
+  const deleteEntry = Map.prototype.delete;
+  const removed = [];
+  t.mock.method(Map.prototype, 'delete', function (key) {
+    const deleted = deleteEntry.call(this, key);
+    if (key === role && deleted) removed.push(key);
+    return deleted;
+  });
+  const hold = deferred();
+  const first = queue.run(role, () => 1);
+  const second = queue.run(role, () => hold.promise);
+  try {
+    await first;
+    assert.deepEqual(removed, []);
+  } finally {
+    hold.resolve();
+  }
+  await second;
+  assert.deepEqual(removed, [role]);
+  await assert.rejects(queue.run(role, () => { throw new Error('last failed'); }), /last failed/);
+  assert.deepEqual(removed, [role, role]);
 });

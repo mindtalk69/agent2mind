@@ -43,7 +43,7 @@ import * as PD from './provider-discovery.mjs';
 import { providerEnvKey } from './provider-kinds.mjs';
 import * as RC from './role-config.mjs';
 import * as RA from './role-apply.mjs';
-import { createRoleTestStore, gateRoleApply, roleApplyResponse } from './role-gate.mjs';
+import { createRoleApplyQueue, createRoleTestStore, gateRoleApply, roleApplyResponse } from './role-gate.mjs';
 import * as RV from './role-validate.mjs';
 import { roleCapabilities } from './role-capabilities.mjs';
 import { DEFAULT_PROFILE, orchestratorProfiles } from './orchestrator-owner.mjs';
@@ -120,6 +120,7 @@ const STATE_TTL_MS = Number(process.env.A2M_STATE_TTL_MS) || 15000;
 const BACKGROUND_STATE_TTL_MS = Number(process.env.A2M_BACKGROUND_STATE_TTL_MS) || 60000;
 let cache = { at: 0, value: null };
 const roleTests = createRoleTestStore();
+const roleApplyQueue = createRoleApplyQueue();
 // Lane-health audit snapshot for the Projects tab; runFleetAudit reads the
 // provider-credit cache, so serving this never triggers a credit refresh.
 // Concurrent requests share one computation; a refresh during a running
@@ -1078,27 +1079,32 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/roles/apply' && req.method === 'POST') {
       const b = await body(req);
-      const providers = PR.loadProviders().providers;
-      const stored = RC.loadRoles().roles;
-      const gate = await gateRoleApply(b, {
-        providers, stored, agents: (await state()).scan.agents || [], tests: roleTests
-      });
-      if (!gate.ok) return json(res, gate.status, gate.body);
-      const { v } = gate;
-      const read = RA.readRole(v.roleId, { home: HOME });
-      const recorded = (stored[v.roleId] && stored[v.roleId].model) || null;
-      const before = read && read.ok ? (read.model ?? null) : recorded;
-      let result = RA.applyRole(v.roleId, { provider: v.provider, model: v.model, reasoningEffort: v.reasoningEffort, fallback: v.fallback }, { home: HOME });
-      if (result && result.ok !== true && /no file target/.test(String(result.error || ''))) {
-        // Runtime roles (jev-decision, ms-decision, reviewer) take effect through
-        // the roles store; recording provider+model there is this role's apply.
-        const saved = RC.saveRoles({ roles: { ...stored, [v.roleId]: { ...stored[v.roleId], provider: v.provider, model: v.model } } });
-        result = { ok: true, recorded: saved.roles[v.roleId] };
-      }
-      if (!result || result.ok !== true) return json(res, 500, { ok: false, error: (result && result.error) || 'apply failed', roleId: v.roleId });
-      // writeClaudeModel reports its own `before`; everything else uses the
-      // previously applied (file) or recorded (roles store) model.
-      return json(res, 200, roleApplyResponse(gate, result.before ?? before, STATE_DIR));
+      const roleId = b?.roleId;
+      const apply = async () => {
+        const providers = PR.loadProviders().providers;
+        const stored = RC.loadRoles().roles;
+        const gate = await gateRoleApply(b, {
+          providers, stored, agents: (await state()).scan.agents || [], tests: roleTests
+        });
+        if (!gate.ok) return json(res, gate.status, gate.body);
+        const { v } = gate;
+        const read = RA.readRole(v.roleId, { home: HOME });
+        const recorded = (stored[v.roleId] && stored[v.roleId].model) || null;
+        const before = read && read.ok ? (read.model ?? null) : recorded;
+        let result = RA.applyRole(v.roleId, { provider: v.provider, model: v.model, reasoningEffort: v.reasoningEffort, fallback: v.fallback }, { home: HOME });
+        if (result && result.ok !== true && /no file target/.test(String(result.error || ''))) {
+          // Runtime roles (jev-decision, ms-decision, reviewer) take effect through
+          // the roles store; recording provider+model there is this role's apply.
+          const saved = RC.saveRoles({ roles: { ...stored, [v.roleId]: { ...stored[v.roleId], provider: v.provider, model: v.model } } });
+          result = { ok: true, recorded: saved.roles[v.roleId] };
+        }
+        if (!result || result.ok !== true) return json(res, 500, { ok: false, error: (result && result.error) || 'apply failed', roleId: v.roleId });
+        // writeClaudeModel reports its own `before`; everything else uses the
+        // previously applied (file) or recorded (roles store) model.
+        return json(res, 200, roleApplyResponse(gate, result.before ?? before, STATE_DIR));
+      };
+      // A closed response socket does not release the role before its write.
+      return await (RC.ROLES.includes(roleId) ? roleApplyQueue.run(roleId, apply) : apply());
     }
     if (url.pathname === '/api/roles/backups' && req.method === 'GET') {
       return json(res, 200, { ok: true, backups: RC.listRoleBackups() });
