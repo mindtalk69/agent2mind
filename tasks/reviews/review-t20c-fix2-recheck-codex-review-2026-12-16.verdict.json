@@ -1,0 +1,31 @@
+{
+  "verdict": "accept",
+  "reviewer": "codex/gpt-6",
+  "task": "T20c",
+  "base": "8c2991d04df4cba1d196386e2a6b83deef652736",
+  "head": "603b0f4ed955ce8e6687fa7263e22ec0c4b8a5c8",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 1803,
+      "summary": "A connection loss surfaces as a transport error and leaves the first write unconfirmed in the card.",
+      "details": "The first request can finish writing on the server after the card displays its transport error. The card discards the error if the request was retired by a model edit. Apply stays disabled while its fetch is pending and becomes available when the browser reports the transport failure."
+    }
+  ],
+  "checks": [
+    "Scope. The three commits in 8c2991d..603b0f4 change exactly public/roles.js, public/style.css, test/roles-ui.test.mjs and tasks/reports/t20c.md. The server queue merge 03b8782 is an ancestor of the base. The range changes nothing under src/, including src/role-apply.mjs. git diff --check passed.",
+    "Lost reply and write order. In a temporary copy at 603b0f4, the repository stub DOM sent Test and Apply through the real loopback routes and reused the held JEV and model discovery fixtures from test/roles-routes.test.mjs. After A reached JEV, its client socket was destroyed and the browser stub received a Failed to fetch rejection. B reached the route while A was still held. The runtime file still contained before-apply and B had not reached JEV. Releasing A wrote claude-opus-5-5 before B reached JEV. Releasing B returned 200 with before set to claude-opus-5-5 and left claude-opus-4-6 in the file. The card showed Applied (was claude-opus-5-5) with claude-opus-4-6 selected and Apply enabled.",
+    "Abandoned request display. When A was current, the card replaced Applying… with Failed to fetch and re-enabled Apply. When the operator had already selected and successfully tested B, A's rejection was stale and the card kept B's Verified · 4ms · 2 models status. In both cases B showed Applying… until its own successful response. A's eventual write did not change the card.",
+    "Control ownership and re-render. A pending override disabled both Apply and Apply with override, and a duplicate submit sent no extra POST. On success the override form closed and Apply was re-enabled. In the Save-of-Hermes probe, the orchestrator card received a distinct replacement Apply button. It stayed disabled until the owning request settled. Both the captured and replacement buttons were then enabled. The retired Apply spinner cleared on Save, and the late blocked reply did not reopen the form or leave a spinner. The independent reviewer Test kept its spinner until its own response. All four temporary probes passed.",
+    "Regression tests. All existing main test bodies are byte-identical in the reviewed branch, and the entire previous-head test file is a byte-identical prefix. Running the 55 current UI tests with only public/roles.js replaced by its 5489563 blob in a temporary copy gave 52 passes and three failures. The two B3 tests caught premature control release at test/roles-ui.test.mjs:1855 and :1952. The S2 test caught the retired spinner at :2037. All three pass at 603b0f4.",
+    "Rendering and dependencies. Reviewed the full JavaScript and CSS diffs. Dynamic status text, check labels, override reason, previous model and warnings are escaped, and the caveat uses textContent. Override submission uses a delegated listener. There are no new inline handlers or dependencies.",
+    "Verification on the review checkout. node --check public/roles.js && node --test test/roles-ui.test.mjs test/roles-routes.test.mjs passed with 84 tests and zero failures or skips. npm test passed with 2805 tests and zero failures or skips. The HTTP fixtures used loopback access after the restricted listener returned EPERM. package.json has no lint script."
+  ],
+  "unverified": [
+    "Browser-native form submission, focus, layout and aria-live announcements were not exercised. Button replacement was modeled with distinct stub nodes.",
+    "The lost-reply probe used real HTTP, the production route queue and the production writer with mocked JEV and provider discovery and an isolated agent home. It did not use live providers or operator settings."
+  ],
+  "notes": "The server queue closes the prior blocking write-order finding for same-role Apply requests. The re-check covers the requested path and leaves other write routes outside its scope."
+}
