@@ -736,3 +736,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-15 | pi->opencode | review | tasks/reviews/ | auto-reassigned | auth: authentication failed; a retry cannot fix a login (hermes, pre-authorized by claude)
 2026-12-15 | orchestrator | ops | - | finding | Azure 401 (invalid subscription key) kills goose (RT1, 3s) and pi (T20c fix review, 15s); RT1 recovered to agy; review reassign to non-Azure reviewer pending
 2026-12-15 | orchestrator | review | tasks/reviews | prepared | RT1 (agy) verified: scope ok, 12/12 targeted, full suite 2787/2787; review brief committed; store at 1.15 GB (>512MB) needs compaction
+2026-12-15 | orchestrator | ops | - | blocked | all review lanes unavailable: pi+kilocode Azure 401, codebuddy rate_limit (no reset), dsh/kimi/grok no credit, codex not allowed for review by routing policy, opencode lane busy (operator's interactive opencode session ~11h); T20c fix review (-r3) blocked, RT1 review queued on opencode
