@@ -51,6 +51,7 @@ test('plan marks installed MCP clients and skips configured ones', () => {
   };
   const plan = planMcpRegistration({
     home,
+    xdgConfigHome: '',
     whichFn: (bin) => bins[bin] || null,
     runFn: (bin, args) => {
       if (bin === '/opt/codex') return { status: 0, stdout: 'Name Command\njcodemunch /opt/jcodemunch-mcp', stderr: '' };
@@ -74,6 +75,7 @@ test('plan skips Hermes when config.yaml already lists jcodemunch', () => {
   fs.writeFileSync(path.join(home, '.hermes', 'config.yaml'), 'mcp_servers:\n  jcodemunch:\n    command: /opt/jcodemunch-mcp\n');
   const plan = planMcpRegistration({
     home,
+    xdgConfigHome: '',
     whichFn: (bin) => (bin === 'jcodemunch-mcp' ? '/opt/jcodemunch-mcp' : bin === 'hermes' ? '/opt/hermes' : null),
     runFn: () => ({ status: 1, stdout: '', stderr: 'not run' })
   });
@@ -193,5 +195,5 @@ test('plan registers muse through settings.json without shelling out', () => {
 test('muse settings path follows an absolute XDG_CONFIG_HOME', () => {
   assert.equal(museSettingsPath({ home: '/home/u', xdgConfigHome: '/xdg' }), '/xdg/muse/settings.json');
   assert.equal(museSettingsPath({ home: '/home/u', xdgConfigHome: 'relative' }), '/home/u/.config/muse/settings.json');
-  assert.equal(museSettingsPath({ home: '/home/u' }), '/home/u/.config/muse/settings.json');
+  assert.equal(museSettingsPath({ home: '/home/u', xdgConfigHome: '' }), '/home/u/.config/muse/settings.json');
 });
