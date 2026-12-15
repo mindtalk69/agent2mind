@@ -1,0 +1,31 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6",
+  "task": "T20c",
+  "base": "616a3780cbb33eca39405349e4e5a10fdddd57ee",
+  "head": "f40b9a426b14e46408b76ee15962c9e6397110a7",
+  "findings": [
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "public/roles.js",
+      "line": 1774,
+      "summary": "A transport timeout releases the Apply guard while the server can still overwrite a newer model.",
+      "details": "Start Apply A (claude-opus-5-5) and hold its JEV response after the dashboard receives the POST. Select and successfully Test B (claude-opus-4-6). Time out A's client transport, then click the newly enabled Apply button for B. In the stub-DOM harness connected to the real dashboard over loopback, both models passed the real Test route with mocked provider discovery. B passed the real Apply route and wrote B to an isolated Claude settings file. Releasing A's mocked JEV approval then wrote A over B, and the card still showed B's success. A separate gate-and-writer probe reproduced the same write order. The fetch rejection reaches finally at public/roles.js:1765-1778 and releases the client guard. The route at src/server.mjs:1079-1101 awaits the gate and proceeds to the write even after the connection closes. Enforce per-role write ordering across transport failure, for example by serializing server-side Apply from receipt through the write. Keep the UI stale-response checks and cover the lost-response case in verification."
+    }
+  ],
+  "checks": [
+    "Scope and standards. f587aa6..f40b9a4 changes exactly public/roles.js, test/roles-ui.test.mjs and tasks/reports/t20c.md. The full 616a378..f40b9a4 range also contains inherited task and routing-log changes. Both ranges leave src/ and public/style.css unchanged. git diff --check passed.",
+    "B3 with a complete HTTP outcome. With A pending, selecting and successfully testing B leaves Apply disabled. The delegated handler ignores a normal click during A. Retrying after A settles sends B, and an independent probe using the real gate and runtime writer observed POSTs and file writes in A then B order. A synthetic B intent accepted during A waits for A to settle and never overlaps the earlier POST in this case.",
+    "B3 failure paths and three intents. A simulated request that fails before reaching the server and a JEV timeout that returns a blocked HTTP response both release waiters and allow B to become active. Three synthetic intents with intervening model edits send A then C because B is stale. The owning finally clears its slot and resolves its promise after each settled path, including a stale response and a rejected fetch. Apply has no client-side deadline, so a fetch that remains pending keeps the same role disabled. The loopback timeout probe demonstrated the blocking case when the fetch rejects while the server still owns a pending write.",
+    "Controls and S2. A pending override disables both buttons and a duplicate submit sends no extra POST. A temporary stub with distinct pre-Save and post-Save Apply nodes confirmed that the replacement button is disabled while the old POST remains pending and is restored when the last owning request settles. Save closes the old override form and clears the retired Apply spinner. The independent reviewer Test remains in st-testing through the Apply outcome and clears when its own response arrives. A synthetic Apply after the Save re-render waits for the earlier request.",
+    "Negative control. In a temporary archive of f40b9a4, replacing only public/roles.js with the blob from agent/agy/t20c-role-apply-settings-card-fix (aa82979, identical to f587aa6 for that file) gave 55 tests with 52 passed and 3 failed. Both B3 tests failed on early button re-enable and S2 failed on the retired spinner. The prior test file is a byte-identical prefix of the fix2 test file, and the full review range adds test lines without deleting any.",
+    "Regression. The four-check renderer, JEV-only override eligibility, escaped response rendering and POST payload are preserved. The temporary harness exercised all 16 boolean check combinations. Every blocked response displayed four marks and escaped the server text. Only a JEV-only failure showed the override form. The override POST carried the exact roleId, provider, model and trimmed override.reason.",
+    "Verification. node --check public/roles.js passed. The requested targeted command passed, and a repeat with --experimental-test-isolation=none reported 64 passed and 0 failed. The sandboxed full suite hit process and loopback restrictions, and an approved archive run exposed one Git-dependent test that needs HEAD. The approved bash -lc 'npm test' rerun in a temporary Git checkout at f40b9a4 reported 2789 passed, 0 failed and 0 skipped. package.json has no lint script."
+  ],
+  "unverified": [
+    "No browser was available to check native disabled-button and keyboard submission behavior, DOM replacement, focus, rendered layout or aria-live announcements. Control state was checked in the stub DOM with separate nodes for the replacement card.",
+    "The loopback probe used the repository dashboard and runtime writer with mocked model-provider and JEV responses, an injected client transport deadline and a temporary agent home."
+  ],
+  "notes": "S2 passes. For B3, the fix brief permits holding Apply disabled until A settles, so a normal B click during A was treated as disabled and retried after release. Synthetic clicks exercised the waiting-promise path. The remaining blocker is the order of actual writes after a transport failure."
+}
