@@ -581,18 +581,18 @@ for (const adjacent of ['tight', 'spaced']) {
   });
 }
 
-/* B1/S1 round 4: the handshake owns exactly one in-flight call, every
- * failure path tears down terminally, and continuations are inert after death. */
+/* B1/S1: the handshake owns exactly one in-flight call, a failure before
+ * acknowledgement tears down terminally, and continuations are inert after death. */
 
-test('B1(a): failed handshake on a persisted pageshow tears down and never retries', async () => {
+test('B1(a): failed first handshake tears down and never retries', async () => {
   const handshake = deferred();
   const s = setup('windows', {
     adjacent: 'tight',
-    onChromeReady: (calls) => names(calls, 'oa2m_chrome_ready').length === 1 ? Promise.resolve() : handshake.promise
+    onChromeReady: () => handshake.promise
   });
   try {
     await flush();
-    assert.equal(names(s.calls, 'oa2m_chrome_ready').length, 1);
+    assert.equal(names(s.calls, 'oa2m_chrome_ready').length, 1, 'the first handshake is pending');
     const bar = s.result.bar;
     const pill = bar.querySelector('.oa2m-tb-pill');
     const more = bar.querySelector('.oa2m-tb-more');
@@ -600,8 +600,7 @@ test('B1(a): failed handshake on a persisted pageshow tears down and never retri
     const moreMenu = bar.querySelector('.oa2m-tb-more-wrap').querySelector('.oa2m-tb-menu');
     s.win.dispatch('pageshow', { persisted: true });
     await flush();
-    assert.equal(names(s.calls, 'oa2m_chrome_ready').length, 2, 'the persisted pageshow runs one handshake');
-    s.win.dispatch('pageshow', { persisted: true });
+    assert.equal(names(s.calls, 'oa2m_chrome_ready').length, 1, 'the persisted pageshow waits for the first handshake');
     handshake.reject(new Error('https://old.example/denied'));
     await flush();
     assert.ok(bar.parentNode === null, 'bar is removed');
@@ -627,7 +626,7 @@ test('B1(a): failed handshake on a persisted pageshow tears down and never retri
     await flush();
     s.timers.runAll();
     await flush();
-    assert.equal(names(s.calls, 'oa2m_chrome_ready').length, 2, 'no queued or later handshake after failure');
+    assert.equal(names(s.calls, 'oa2m_chrome_ready').length, 1, 'no queued or later handshake after failure');
     assert.equal(s.calls.length, count, 'no further invoke calls after terminal failure');
   } finally { s.restore(); }
 });
@@ -664,26 +663,95 @@ test('B1(b): a persisted pageshow during a pending handshake serializes exactly 
   } finally { s.restore(); }
 });
 
-test('B1(c): a rejected handshake promise is treated as failure', async () => {
-  const s = setup('windows');
+test('B1(c): a rejected first handshake tears down completely', async () => {
   const handshake = deferred();
+  const s = setup('windows', { adjacent: 'tight', onChromeReady: () => handshake.promise });
   try {
     await flush();
     assert.equal(names(s.calls, 'oa2m_chrome_ready').length, 1);
     const bar = s.result.bar;
-    s.result.controller.chromeReady = () => handshake.promise;
-    s.win.dispatch('pageshow', { persisted: true });
-    await flush();
+    // A failure while displaying the IPC error makes chromeReady() reject.
+    Object.defineProperty(bar.querySelector('.oa2m-tb-msg'), 'textContent', {
+      set() { throw new Error('Could not display the handshake error'); }
+    });
     handshake.reject(new Error('https://old.example/denied'));
     await flush();
     assert.ok(bar.parentNode === null, 'bar is removed after a rejected handshake');
     assert.ok(s.doc.getElementById('oa2m-titlebar') === null);
     assert.equal(s.doc.documentElement.getAttribute('data-oa2m-chrome'), 'off');
+    assert.equal(s.refs.shared.children.length, s.refs.before.length, 'status nodes restored');
     assert.equal(s.win.listenerCount(), 0, 'no window listeners left');
     assert.equal(s.doc.listenerCount(), 0, 'no document listeners left');
     assert.equal(bar.listenerCount(), 0, 'no bar listeners left');
   } finally { s.restore(); }
 });
+
+for (const outcome of ['reject', 'return false']) {
+  test(`B1 round 5: a queued handshake can ${outcome} after success without losing the title bar`, async () => {
+    const initial = deferred();
+    const followUp = deferred();
+    let nativeVisible = true;
+    let chromeCalls = 0;
+    const s = setup('windows', {
+      onChromeReady: () => {
+        chromeCalls++;
+        return initial.promise.then((ack) => {
+          nativeVisible = false;
+          return ack;
+        });
+      },
+      stateResponses: [{ maximized: false, focused: true }, { maximized: true, focused: false }]
+    });
+    try {
+      const bar = s.result.bar;
+      const customBarAttached = () => s.doc.getElementById('oa2m-titlebar') === bar;
+      const assertTitleBarVisible = (step) => assert.ok(nativeVisible || customBarAttached(), step);
+
+      await flush();
+      assert.equal(chromeCalls, 1, 'initial handshake is pending');
+      assertTitleBarVisible('while the initial handshake is pending');
+      // Drive both failure shapes at the controller boundary.
+      s.result.controller.chromeReady = () => {
+        chromeCalls++;
+        return followUp.promise;
+      };
+      s.win.dispatch('pageshow', { persisted: true });
+      await flush();
+      assert.equal(chromeCalls, 1, 'the persisted pageshow queues a follow-up');
+      assertTitleBarVisible('after the first persisted pageshow');
+
+      initial.resolve(true);
+      await flush();
+      assert.equal(chromeCalls, 2, 'the queued handshake starts after the first succeeds');
+      assert.equal(nativeVisible, false, 'the shell has hidden the native bar');
+      assertTitleBarVisible('after the initial acknowledgement');
+
+      s.win.dispatch('pageshow', { persisted: true });
+      assertTitleBarVisible('while another follow-up is queued');
+      if (outcome === 'reject') followUp.reject(new Error('denied'));
+      else followUp.resolve(false);
+      await flush();
+      assertTitleBarVisible('after the queued handshake fails');
+      assert.ok(customBarAttached(), 'the custom bar stays attached');
+      assert.equal(s.doc.documentElement.getAttribute('data-oa2m-chrome'), 'on');
+      for (const type of ['pageshow', 'resize', 'focus', 'blur']) {
+        assert.equal(s.win.listenerCount(type), 1, `${type} listener stays registered`);
+      }
+      assert.equal(chromeCalls, 2, 'the failed handshake drops the queued follow-up');
+
+      s.win.dispatch('pageshow', { persisted: true });
+      s.clock.advance(100);
+      s.win.dispatch('resize');
+      bar.dispatch('click', { target: bar.querySelector('[data-action="minimize"]') });
+      await flush();
+      assertTitleBarVisible('after a later persisted pageshow');
+      assert.equal(chromeCalls, 2, 'later pageshows do not retry the handshake');
+      assert.equal(bar.getAttribute('data-maximized'), 'true', 'window state still updates');
+      assert.equal(names(s.calls, 'oa2m_window_minimize').length, 1, 'window controls still work');
+      assert.deepEqual(unhandled, []);
+    } finally { s.restore(); }
+  });
+}
 
 for (const outcome of ['resolve', 'reject']) {
   test(`S1(d-${outcome}): a state call settling after teardown causes no timer, DOM update or IPC`, async () => {
