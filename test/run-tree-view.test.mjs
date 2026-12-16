@@ -1,0 +1,791 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import '../public/run-tree-model.js';
+import '../public/run-tree-view.js';
+
+const M = globalThis.RUN_TREE_MODEL;
+const V = globalThis.RUN_TREE_VIEW;
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
+
+/* RT1-shaped fixture: two parallel tasks, one operator gate, a failed
+ * attempt then a successful retry, one review task. Built through the real
+ * RT1 model (`buildRunTree` input and output shape), never hand-shaped. */
+const NOW = '2026-12-15T10:10:00.000Z';
+function fixtureInput() {
+  return {
+    tasks: {
+      'task-a': {
+        id: 'task-a', objectiveId: 'plan-demo-pricing', project: 'demo-app',
+        label: 'Build pricing table component', agent: 'agy', model: 'gemini-4',
+        lifecycle: 'completed', state: 'completed', accepted: true,
+        attempt: 2, attemptId: 'task-a#2',
+        startedAt: '2026-12-15T10:02:30.000Z', endedAt: '2026-12-15T10:05:30.000Z',
+        dependsOn: [],
+        attempts: [{
+          n: 1, id: 'task-a#1', agent: 'codex', model: 'gpt-5.4',
+          lifecycle: 'failed', state: 'failed',
+          startedAt: '2026-12-15T10:00:00.000Z', endedAt: '2026-12-15T10:02:00.000Z'
+        }]
+      },
+      'task-b': {
+        id: 'task-b', objectiveId: 'plan-demo-pricing', project: 'demo-app',
+        label: 'Wire checkout API', agent: 'codex', model: 'gpt-5.4',
+        lifecycle: 'blocked', state: 'waiting',
+        attempt: 1, attemptId: 'task-b#1',
+        startedAt: '2026-12-15T10:01:00.000Z', endedAt: null,
+        dependsOn: [], attempts: []
+      },
+      'task-c': {
+        id: 'task-c', objectiveId: 'plan-demo-pricing', project: 'demo-app',
+        label: 'Add pricing integration tests', agent: 'pi', model: 'claude-sonnet-4-5',
+        lifecycle: 'running', state: 'running',
+        attempt: 1, attemptId: 'task-c#1',
+        startedAt: '2026-12-15T10:06:00.000Z', endedAt: null,
+        dependsOn: ['task-a'], attempts: []
+      },
+      'task-r': {
+        id: 'task-r', objectiveId: 'plan-demo-pricing', project: 'demo-app',
+        label: 'Independent review of pricing table', agent: 'pi', model: 'kimi-k2',
+        lifecycle: 'verifying', state: 'waiting',
+        attempt: 1, attemptId: 'task-r#1',
+        startedAt: '2026-12-15T10:07:00.000Z', endedAt: null,
+        dependsOn: [],
+        reviewOf: { taskId: 'task-a', attemptId: 'task-a#2' },
+        attempts: []
+      }
+    },
+    coordination: {
+      handoffs: [{
+        id: 'demo-app/plan-demo-pricing/corr-1', objectiveId: 'plan-demo-pricing',
+        project: 'demo-app', objective: 'Fix the pricing page',
+        lastAt: '2026-12-15T10:08:00.000Z'
+      }],
+      recent: []
+    },
+    gates: [{ id: 'gate-b-1', taskId: 'task-b', status: 'open', question: 'Approve checkout API schema change?' }],
+    plans: [{
+      id: 'plan-demo-pricing', revision: 1, project: 'demo-app',
+      objective: 'Fix the pricing page', state: 'executing',
+      orchestrator: { agent: 'claude', model: 'claude-opus-4-5' },
+      updatedAt: '2026-12-15T10:08:00.000Z',
+      tasks: [
+        { id: 'task-a', state: 'accepted', dependsOn: [] },
+        { id: 'task-b', state: 'awaiting-human', dependsOn: [] },
+        { id: 'task-c', state: 'running', dependsOn: ['task-a'] },
+        { id: 'task-r', state: 'verifying', dependsOn: [], reviewOf: { taskId: 'task-a' } }
+      ]
+    }]
+  };
+}
+
+function fixtureTree(overrides = {}) {
+  const input = fixtureInput();
+  if (overrides.tasks) input.tasks = overrides.tasks;
+  if (overrides.gates) input.gates = overrides.gates;
+  return M.buildRunTree(input, { objectiveId: 'plan-demo-pricing', now: overrides.now || NOW });
+}
+
+test('run-tree module exposes pure helpers and a controller factory', () => {
+  for (const key of ['esc', 'toneClass', 'statusGlyph', 'formatElapsed', 'formatCost',
+    'costSummaryLabel', 'nodeById', 'nodesForTask', 'orphanTaskIds', 'columnsFor',
+    'hiddenCountFor', 'visibleNodes', 'firstMatch', 'renderTree', 'renderSummary',
+    'renderObjective', 'renderEdges', 'attemptInspector', 'cardLabel', 'createController']) {
+    assert.equal(typeof V[key], 'function', key);
+  }
+});
+
+test('two parallel branches render side by side with the decision marked Needs you', () => {
+  const tree = fixtureTree();
+  const laid = V.columnsFor(tree);
+  assert.equal(laid.columns.length, 2, 'task-a (+child+review) and task-b are two columns');
+  assert.deepEqual(laid.columns[0].tasks, ['task-a', 'task-c']);
+  assert.deepEqual(laid.columns[1].tasks, ['task-b']);
+  assert.deepEqual((laid.columns[0].reviews || []).map((n) => n.id), ['task-r#1']);
+
+  const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.equal((out.match(/data-rt-col=/g) || []).length, 2, 'two branch columns in the markup');
+  assert.ok(out.includes('Needs you'), 'operator-decision card carries the words, not colour alone');
+  assert.ok(out.includes('data-rt-node="task-b#1"'), 'decision card renders');
+  assert.ok(out.includes('aria-label="Needs you:'), 'accessible name starts with "Needs you:"');
+  const summary = V.renderSummary(tree);
+  assert.ok(summary.includes('<b>1</b>'), 'summary counts one open decision');
+  assert.equal(tree.summary.openDecisions, 1);
+  assert.equal(tree.summary.running, 1);
+  assert.equal(tree.summary.failed, 1);
+});
+
+test('failed attempt and retry both render, linked; selecting each opens evidence', () => {
+  const tree = fixtureTree();
+  const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.ok(out.includes('data-rt-node="task-a#1"'), 'failed attempt stays visible');
+  assert.ok(out.includes('data-rt-node="task-a#2"'), 'retry renders');
+  assert.ok(out.includes('retry of attempt 1'), 'retry chip links to the failed attempt');
+  assert.ok(out.includes('data-from="task-a#1" data-to="task-a#2" data-kind="retry"'), 'recorded retry edge only');
+
+  const failed = V.nodeById(tree, 'task-a#1');
+  const retry = V.nodeById(tree, 'task-a#2');
+  const failedEv = V.attemptInspector(failed, tree);
+  assert.ok(failedEv.includes('task-a'), 'task id recorded');
+  assert.ok(failedEv.includes('task-a#1'), 'attempt id recorded');
+  assert.ok(failedEv.includes('retried by'), 'failed attempt names its retry');
+  assert.ok(failedEv.includes('task-a#2'), 'retry id recorded');
+  assert.ok(failedEv.includes('Attempt history'), 'state history section present');
+  assert.ok(failedEv.includes('cost not recorded'), 'missing cost is explicit, never $0');
+  const retryEv = V.attemptInspector(retry, tree);
+  assert.ok(retryEv.includes('retry of'), 'retry names what it retries');
+  assert.ok(retryEv.includes('Recorded relationships'), 'relationships section present');
+  assert.ok(!retryEv.includes('<img'), 'no raw markup survives into evidence');
+});
+
+test('collapsing a branch keeps summary totals identical; reopen restores history', () => {
+  const tree = fixtureTree();
+  const before = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  const collapsed = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
+  assert.ok(collapsed.includes('aria-expanded="false"'), 'toggle reports the collapsed state');
+  assert.ok(/aria-label="Expand branch[^"]*2 child attempts"/.test(collapsed), 'accessible name carries the child count');
+  assert.ok(collapsed.includes('+2'), 'visible child count while collapsed');
+  assert.ok(collapsed.includes('class="rt-kids" hidden'), 'descendants hide behind the hidden container');
+  assert.ok(collapsed.includes('data-rt-node="task-a#1"'), 'branch root attempts stay');
+  assert.ok(collapsed.includes('data-rt-node="task-a#2"'), 'branch root attempts stay');
+  // Summary tiles come from tree.summary, never the visible DOM.
+  const sumOf = (out) => out.slice(out.indexOf('rt-summary'), out.indexOf('rt-objective'));
+  assert.equal(sumOf(collapsed), sumOf(before), 'summary totals identical while collapsed');
+  const reopened = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.equal(reopened, before, 'reopen restores the full history');
+});
+
+test('a live update keeps the selection and the collapsed branch', () => {
+  const selected = [];
+  const collapsed = { 'task-a': true };
+  const ctl = V.createController({
+    getTree: () => fixtureTree(),
+    onSelect: (node) => selected.push(node.id),
+    getSelected: () => 'task-b#1',
+    getCollapsed: () => collapsed,
+    onToggle: (id) => { collapsed[id] = !collapsed[id]; }
+  });
+  ctl.mount(fakeEl());
+  assert.ok(ctl.state.root.innerHTML.includes('data-rt-node="task-b#1"'), 'selection rendered');
+  assert.ok(ctl.state.root.innerHTML.includes('aria-expanded="false"'), 'collapse rendered');
+  // Elapsed ticks forward; the tree rebuilds from the same records.
+  const later = fixtureTree({ now: '2026-12-15T10:12:00.000Z' });
+  ctl.update(later);
+  assert.ok(ctl.state.root.innerHTML.includes('is-selected'), 'selection survives the refresh');
+  assert.ok(ctl.state.root.innerHTML.includes('aria-expanded="false"'), 'collapsed branch survives the refresh');
+  assert.ok(ctl.state.root.innerHTML.includes('06:00') || ctl.state.root.innerHTML.includes('elapsed'), 'new elapsed renders');
+  ctl.select(V.nodeById(later, 'task-a#2'), null);
+  assert.deepEqual(selected, ['task-a#2'], 'selecting a card reports its evidence node');
+  ctl.destroy();
+});
+
+test('an orphan task groups under the objective with no connector invented', () => {
+  const input = fixtureInput();
+  input.tasks['task-o'] = {
+    id: 'task-o', objectiveId: 'plan-demo-pricing', project: 'demo-app',
+    label: 'Unparented follow-up', agent: 'dsh', model: 'deepseek-flash',
+    lifecycle: 'running', state: 'running',
+    attempt: 1, attemptId: 'task-o#1',
+    startedAt: '2026-12-15T10:09:00.000Z', endedAt: null,
+    dependsOn: [], attempts: []
+  };
+  const tree = M.buildRunTree(input, { objectiveId: 'plan-demo-pricing', now: NOW });
+  const orphan = tree.nodes.find((n) => n.taskId === 'task-o');
+  assert.ok(orphan, 'orphan attempt is in the tree');
+  assert.equal(orphan.parentId, 'plan-demo-pricing', 'attached straight to the objective');
+  assert.ok(V.orphanTaskIds(tree).has('task-o'), 'model warning marks it parent-not-recorded');
+  const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.ok(out.includes('data-rt-col="task-o"'), 'orphan gets its own column under the objective');
+  assert.ok(out.includes('parent not recorded'), 'orphan label shown, lineage never guessed');
+  const orphanEdges = (tree.edges || []).filter((e) => e.from === 'task-o#1' || e.to === 'task-o#1');
+  assert.deepEqual(orphanEdges, [], 'no connector invented for the orphan');
+});
+
+test('record text is escaped and missing cost stays explicit', () => {
+  const input = fixtureInput();
+  input.tasks['task-b'].label = '<img src=x onerror=alert(1)> checkout';
+  const tree = M.buildRunTree(input, { objectiveId: 'plan-demo-pricing', now: NOW });
+  const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.ok(!out.includes('<img'), 'markup in a title is escaped');
+  assert.ok(out.includes('&lt;img'), 'escaped form renders instead');
+  assert.ok(out.includes('cost not recorded'), 'cards say cost not recorded');
+  assert.ok(out.includes('not recorded (0 of 5 attempts)'), 'summary partial label with zero coverage');
+  assert.equal(V.costSummaryLabel(tree.summary.cost), 'not recorded (0 of 5 attempts)');
+  assert.equal(V.formatElapsed(null), '—', 'missing elapsed is a dash, never 0:00');
+  assert.equal(V.formatElapsed(252000), '04:12');
+  assert.equal(V.formatCost(null), 'not recorded');
+  assert.equal(V.statusGlyph('needs-you'), '▲', 'status has a text glyph, never colour alone');
+});
+
+test('the switcher accepts runtree and the other four views keep working', () => {
+  assert.match(html, /data-arch-view="runtree"/, 'switcher gains the Run Tree button');
+  for (const v of ['cards', 'characters', 'atomic', 'neural']) {
+    assert.ok(html.includes(`data-arch-view="${v}"`), `switch keeps ${v}`);
+  }
+  assert.ok(html.includes('/run-tree-view.js'), 'view script loads like atomic/neural');
+  assert.ok(html.includes('/run-tree-model.js'), 'model script loads before the view');
+  assert.match(app, /view === 'runtree' \? 'runtree'/, 'setFleetView accepts runtree');
+  assert.match(app, /savedView === 'runtree'/, 'persisted view accepts runtree');
+  assert.match(app, /function runtreeAfterRender\(\)/, 'render path mounts the tree');
+  assert.match(app, /function runtreeAfterPaint\(\)/, 'live ticks refresh the tree, no new poller');
+  assert.match(app, /kind === 'run-attempt'/, 'selection path knows run attempts');
+  assert.match(app, /function runtreeInspectorHtml\(\)/, 'inspector reuses the attempt-evidence section');
+  assert.match(app, /data-rt-node/, 'click delegation selects cards');
+  assert.match(app, /data-rt-toggle/, 'click delegation collapses branches');
+  for (const v of ['cards', 'characters', 'atomic', 'neural']) {
+    assert.ok(app.includes(`'${v}'`), `${v} still a fleet view`);
+  }
+  assert.match(css, /#arch-world\[data-fleet-view="runtree"\]/, 'runtree hides the agent grid');
+  assert.match(css, /\.rt-card/, 'attempt cards styled');
+  assert.match(css, /@media \(max-width:640px\)/, 'narrow layout exists');
+  assert.match(css, /prefers-reduced-motion/, 'reduced motion respected');
+});
+
+/* Minimal stub DOM: the controller only needs innerHTML, classList, dataset
+ * and listener registration. Querying returns nothing, so connector layout
+ * is skipped and the recorded edges still render as data elements. */
+function fakeClassList() {
+  const set = new Set();
+  return {
+    add: (c) => set.add(c),
+    remove: (c) => set.delete(c),
+    toggle: (c, force) => {
+      if (force === undefined) { if (set.has(c)) set.delete(c); else set.add(c); }
+      else if (force) set.add(c); else set.delete(c);
+    },
+    contains: (c) => set.has(c)
+  };
+}
+
+function fakeEl() {
+  const el = {
+    dataset: {},
+    style: {},
+    className: '',
+    innerHTML: '',
+    textContent: '',
+    classList: fakeClassList(),
+    handlers: {},
+    setAttribute: () => {},
+    getAttribute: () => null,
+    appendChild: (c) => c,
+    removeChild: (c) => c,
+    addEventListener: (t, h) => { el.handlers[t] = h; },
+    removeEventListener: (t) => { delete el.handlers[t]; },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ width: 0, height: 0, left: 0, top: 0 }),
+    focus: () => {},
+    scrollIntoView: () => {}
+  };
+  return el;
+}
+
+/* RT2 fix round: each finding below ships a test that fails on the
+ * 70d7214 head and passes with the fix. Production browser behaviour is
+ * exercised through the real controller plus the real app.js functions
+ * (evaluated standalone from source, the same pattern the
+ * onProjectRoleChange comment documents). No browser is available here,
+ * so computed layout is asserted through the pure geometry helpers. */
+
+function extractFn(src, name) {
+  const start = src.indexOf('function ' + name + '(');
+  assert.ok(start >= 0, name + ' is a named production function');
+  let i = src.indexOf('{', start);
+  assert.ok(i >= 0, name + ' has a body');
+  let depth = 0;
+  for (; i < src.length; i++) {
+    const c = src[i];
+    if (c === '{') depth++;
+    else if (c === '}') {
+      depth--;
+      if (!depth) break;
+    }
+  }
+  assert.ok(depth === 0, name + ' body balances');
+  return src.slice(start, i + 1);
+}
+
+// NOTE: keep the eval() calls below direct (never hide them in a helper):
+// in a module, only a direct eval closes over the test's stub consts, so
+// the evaluated production function sees the stubbed globals.
+function fnExpr(fnSrc) {
+  return '(' + fnSrc.replace(/^function\s+[A-Za-z_$][\w$]*/, 'function') + ')';
+}
+
+// Balanced-<div> scan: returns the full element starting at `openIdx`.
+function divBlock(html, openIdx) {
+  const re = /<\/?div\b[^>]*>/g;
+  re.lastIndex = openIdx;
+  let depth = 0;
+  let m;
+  while ((m = re.exec(html))) {
+    depth += m[0][1] === '/' ? -1 : 1;
+    if (depth === 0) return html.slice(openIdx, re.lastIndex);
+  }
+  assert.fail('unbalanced div block');
+  return '';
+}
+
+function hiddenKidsBlock(collapsedHtml) {
+  const openIdx = collapsedHtml.indexOf('<div class="rt-kids" hidden>');
+  assert.ok(openIdx >= 0, 'collapsed markup keeps a hidden kids container');
+  return divBlock(collapsedHtml, openIdx);
+}
+
+// B1: one native activation (click, Space, Enter all deliver a single click
+// on a native button) travels through BOTH production handlers — the mount
+// click handler and the Architecture document click handler — and must flip
+// the collapse exactly once. The mount owns in-mount clicks (like
+// Atomic/Neural own theirs); the document handler defers to it.
+test('B1: one activation through both production handlers toggles exactly once', () => {
+  const collapsed = {};
+  let mountCalls = 0;
+  let docCalls = 0;
+  const tree = fixtureTree();
+  const ctl = V.createController({
+    getTree: () => tree,
+    onSelect: () => {},
+    getSelected: () => null,
+    getCollapsed: () => collapsed,
+    onToggle: (id) => { mountCalls++; collapsed[id] = !collapsed[id]; }
+  });
+  const mountEl = fakeEl();
+  ctl.mount(mountEl);
+  const mountClick = mountEl.handlers.click;
+  assert.equal(typeof mountClick, 'function', 'mount owns a click handler');
+
+  const runtreeToggle = (id) => { docCalls++; collapsed[id] = !collapsed[id]; };
+  const RUNTREE_CTRL = null;
+  const RUNTREE = { tree: null };
+  const runtreeSelectNode = () => { assert.fail('no card select on a toggle click'); };
+  const runtreeDocumentClick = eval(fnExpr(extractFn(app, 'runtreeDocumentClick')));
+
+  const toggleBtn = {
+    dataset: { rtToggle: 'task-a' },
+    closest: (sel) => {
+      if (sel === '[data-rt-toggle]') return toggleBtn;
+      if (sel === '#arch-runtree') return mountEl;
+      return null;
+    }
+  };
+  const stopped = [];
+  const nativeClick = () => ({ target: toggleBtn, stopPropagation: () => stopped.push(1) });
+
+  // One activation: mount first (innermost), then the bubbled document pass.
+  for (const kind of ['click', 'Space', 'Enter']) {
+    const before = mountCalls + docCalls;
+    mountClick(nativeClick());
+    assert.equal(runtreeDocumentClick(toggleBtn), false, kind + ': document defers to the mount');
+    assert.equal(mountCalls + docCalls - before, 1, kind + ': exactly one toggle, got mount=' + mountCalls + ' doc=' + docCalls);
+  }
+  assert.equal(mountCalls, 3, 'all three activations owned by the mount');
+  assert.equal(docCalls, 0, 'document handler never double-fires');
+  ctl.destroy();
+
+  // Collapsing once flips the toggle; the next activation expands it again.
+  const once = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.ok(once.includes('aria-expanded="true"'), 'open branch reports expanded');
+  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
+  assert.ok(shut.includes('aria-expanded="false"'), 'one collapse flips to collapsed');
+});
+
+// B2: the author display:flex rule beats the [hidden] attribute, and the
+// review card is appended outside the collapsible container while
+// hiddenCountFor counts it. Both must be fixed together: real display:none
+// for hidden kids, and the review inside the same container that is
+// counted. Hidden content is out of layout and out of the tab order, so no
+// counted card may sit outside the hidden block.
+test('B2: collapsed cards hide inside the counted container', () => {
+  assert.match(css, /\.rt-kids\[hidden\]\s*\{[^}]*display\s*:\s*none/, 'hidden kids leave layout');
+  const tree = fixtureTree();
+  const count = V.hiddenCountFor(tree, 'task-a');
+  assert.equal(count, 2, 'toggle counts the child attempt plus the review');
+  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
+  const label = shut.match(/aria-label="Expand branch[^"]*(\d+) child attempts"/);
+  assert.ok(label, 'toggle names its child count');
+  assert.equal(Number(label[1]), count, 'toggle count equals hidden cards');
+  const block = hiddenKidsBlock(shut);
+  const inBlock = block.match(/data-rt-node="[^"]+"/g) || [];
+  assert.equal(inBlock.length, count, 'every counted card sits inside the hidden container');
+  assert.ok(block.includes('data-rt-node="task-c#1"'), 'child attempt hides with the branch');
+  assert.ok(block.includes('data-rt-node="task-r#1"'), 'review hides with the branch that counts it');
+});
+
+// B3: the recorded review edge task-a#2 -> task-r#1 crosses task-c#1 at
+// desktop width. Connectors must route through the column gutters (or
+// around any card the straight elbow would cross). Boxes below mirror the
+// fixture at 1200px: two 240px columns, 16px gutter, 120px cards.
+test('B3: recorded connectors detour around unrelated cards', () => {
+  assert.equal(typeof V.routeConnector, 'function', 'pure edge router exists');
+  assert.equal(typeof V.sampleEdgePath, 'function', 'path sampler exists');
+  const boxes = [
+    { id: 'task-a#1', left: 24, top: 80, right: 264, bottom: 200 },
+    { id: 'task-a#2', left: 24, top: 208, right: 264, bottom: 328 },
+    { id: 'task-c#1', left: 24, top: 336, right: 264, bottom: 456 },
+    { id: 'task-r#1', left: 24, top: 464, right: 264, bottom: 584 },
+    { id: 'task-b#1', left: 280, top: 80, right: 520, bottom: 200 }
+  ];
+  const from = { id: 'task-a#2', x: 144, bottom: 328 };
+  const to = { id: 'task-r#1', x: 144, top: 464 };
+  const d = V.routeConnector(from, to, boxes, { width: 1200 });
+  assert.ok(/^M-?\d+ -?\d+/.test(d), 'router returns a path, got ' + d);
+  const pts = V.sampleEdgePath(d, 4);
+  assert.ok(pts.length > 2, 'path samples densely');
+  for (const p of pts) {
+    for (const b of boxes) {
+      if (b.id === from.id || b.id === to.id) continue;
+      const inside = p.x > b.left + 1 && p.x < b.right - 1 && p.y > b.top + 1 && p.y < b.bottom - 1;
+      assert.ok(!inside, 'path stays out of ' + b.id + ' at (' + Math.round(p.x) + ',' + Math.round(p.y) + ')');
+    }
+  }
+  // An edge with a clear lane keeps the simple two-bend elbow.
+  const clear = V.routeConnector(
+    { id: 'task-b#1', x: 400, bottom: 200 },
+    { id: 'task-z', x: 400, top: 320 },
+    boxes, { width: 1200 });
+  assert.equal(clear, 'M400 200 L400 260 L400 260 L400 320', 'clear lane keeps the straight elbow');
+});
+
+test('B3: connector layout uses tree-local coordinates at every camera scale', () => {
+  const tree = fixtureTree();
+  const boxes = [
+    { id: 'task-a#1', left: 20, top: 100, right: 260, bottom: 210 },
+    { id: 'task-a#2', left: 20, top: 230, right: 260, bottom: 320 },
+    { id: 'task-c#1', left: 20, top: 340, right: 260, bottom: 430 },
+    { id: 'task-r#1', left: 276, top: 340, right: 516, bottom: 430 },
+    { id: 'task-b#1', left: 532, top: 100, right: 772, bottom: 190 }
+  ];
+
+  for (const { scale, width } of [{ scale: 1, width: 1200 }, { scale: 0.63, width: 1200 }, { scale: 0.63, width: 680 }]) {
+    const cards = boxes.map((b) => ({
+      dataset: { rtNode: b.id },
+      getBoundingClientRect: () => ({
+        left: b.left * scale, top: b.top * scale,
+        width: (b.right - b.left) * scale, height: (b.bottom - b.top) * scale
+      })
+    }));
+    const paths = (tree.edges || []).map((edge) => ({
+      dataset: { from: edge.from, to: edge.to },
+      setAttribute: function (name, value) { this[name] = value; }
+    }));
+    const svg = {
+      querySelectorAll: () => paths,
+      setAttribute: function (name, value) { this[name] = value; }
+    };
+    const root = fakeEl();
+    root.offsetWidth = width;
+    root.offsetHeight = 600;
+    root.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: width * scale, height: 600 * scale
+    });
+    root.querySelectorAll = (sel) => sel === '[data-rt-node]' ? cards : [];
+    root.querySelector = (sel) => sel === '.rt-edges' ? svg : null;
+
+    const ctl = V.createController({ getTree: () => tree });
+    ctl.mount(root);
+    for (const [from, to] of [['task-a#2', 'task-r#1'], ['task-a#2', 'task-c#1']]) {
+      const path = paths.find((p) => p.dataset.from === from && p.dataset.to === to);
+      assert.ok(path && path.d, `${from} -> ${to} path is laid out at scale ${scale}`);
+      for (const point of V.sampleEdgePath(path.d, 0.25)) {
+        const collision = boxes.find((b) => ![from, to].includes(b.id) &&
+          point.x > b.left + 1 && point.x < b.right - 1 &&
+          point.y > b.top + 1 && point.y < b.bottom - 1);
+        assert.ok(!collision, `${from} -> ${to} crosses ${collision && collision.id} at scale ${scale}`);
+      }
+    }
+    assert.equal(svg.viewBox, `0 0 ${width} 600`);
+    if (width === 680) assert.ok(!paths.find((p) => p.dataset.from === 'task-a#2' && p.dataset.to === 'task-r#1').d.startsWith('M12 '),
+      '680px local container stays on desktop SVG routing despite the scaled screen width');
+    ctl.destroy();
+  }
+});
+
+// B4: the objective header must read the selected project's applied
+// orchestrator profile (fleet.json policy + role profiles) instead of
+// always rendering "orchestrator not recorded".
+test('B4: header shows the applied orchestrator profile, fallback stays honest', () => {
+  const runtreeResolveOrchestrator = eval(fnExpr(extractFn(app, 'runtreeResolveOrchestrator')));
+  const project = { name: 'demo-app', fleet: { policy: { orchestrator: 'default' } } };
+  const roleProfiles = { orchestrator: { profiles: { default: { agent: 'claude', model: 'claude-opus-4-5' } }, default: 'default' } };
+  assert.deepEqual(
+    runtreeResolveOrchestrator(project, roleProfiles),
+    { agent: 'claude', model: 'claude-opus-4-5' },
+    'applied profile resolves to its agent and model');
+  assert.equal(runtreeResolveOrchestrator(project, null), null, 'no profiles means no orchestrator');
+  assert.deepEqual(runtreeResolveOrchestrator({ name: 'demo-app', fleet: { policy: {} } }, roleProfiles),
+    { agent: 'claude', model: 'claude-opus-4-5' }, 'empty policy falls back to the default profile');
+  const tree = fixtureTree();
+  const headed = V.renderObjective({ ...tree, orchestrator: { agent: 'claude', model: 'claude-opus-4-5' } });
+  assert.match(headed, /orchestrator: claude/, 'header names the applied orchestrator');
+  const bare = V.renderObjective({ ...tree, orchestrator: null });
+  assert.match(bare, /orchestrator not recorded/, 'honest fallback without a profile');
+  assert.match(app, /buildRunTree\(\{[^}]*orchestrator/, 'runtreeBuild passes the resolved orchestrator');
+});
+
+// S1: a repaint replaces the focused button, dropping focus to BODY and
+// detaching the inspector's saved opener. Focus must return to the same
+// stable card id; a detached opener must re-point at the live card so
+// drawer close lands back on it.
+test('S1: repaint restores focus and refreshes a detached opener', () => {
+  const tree = fixtureTree();
+  const focused = [];
+  const btnFor = (id) => ({
+    dataset: { rtNode: id },
+    getAttribute: (name) => name === 'data-rt-node' ? id : null,
+    setAttribute: () => {},
+    focus: () => focused.push(id)
+  });
+  const buttons = [btnFor('task-a#1'), btnFor('task-a#2'), btnFor('task-b#1')];
+  const root = fakeEl();
+  root.querySelectorAll = (sel) => (sel.includes('[data-rt-node]') ? buttons : []);
+  root.querySelector = (sel) => {
+    if (sel === '[data-rt-live]') return null;
+    const m = /\[data-rt-node="([^"]+)"\]/.exec(sel);
+    return m ? buttons.find((b) => b.dataset.rtNode === m[1]) || null : null;
+  };
+  root.contains = (el) => buttons.includes(el);
+  const ctl = V.createController({
+    getTree: () => tree,
+    onSelect: () => {},
+    getSelected: () => 'task-a#2',
+    getCollapsed: () => ({}),
+    onToggle: () => {}
+  });
+  ctl.mount(root);
+  const savedDoc = globalThis.document;
+  globalThis.document = { activeElement: buttons[1] };
+  try {
+    ctl.update(fixtureTree({ now: '2026-12-15T10:12:00.000Z' }));
+  } finally {
+    if (savedDoc === undefined) delete globalThis.document;
+    else globalThis.document = savedDoc;
+  }
+  assert.deepEqual(focused, ['task-a#2'], 'same card id focused after repaint');
+  ctl.destroy();
+
+  // Drawer side: a repaint detaches ARCH_UI.drawerOpener; the sync must
+  // re-point it at the live card for the same run-attempt selection.
+  const fresh = {
+    dataset: { rtNode: 'task-a#2' },
+    getAttribute: (name) => name === 'data-rt-node' ? 'task-a#2' : null
+  };
+  const ARCH_UI = { selection: { kind: 'run-attempt', id: 'task-a#2' }, drawerOpener: { isConnected: false } };
+  const RUNTREE_CTRL = { setSelected: () => {}, state: {} };
+  const document = { querySelectorAll: () => [fresh] };
+  const runtreeSyncSelection = eval(fnExpr(extractFn(app, 'runtreeSyncSelection')));
+  runtreeSyncSelection();
+  assert.equal(ARCH_UI.drawerOpener, fresh, 'detached opener re-points at the live card');
+});
+
+test('S1: repaint preserves quoted attempt ids', () => {
+  const input = fixtureInput();
+  input.tasks['task-b'].attemptId = 'task"b#1';
+  const tree = M.buildRunTree(input, { objectiveId: 'plan-demo-pricing', now: NOW });
+  const id = 'task"b#1';
+  const focused = [];
+  const button = {
+    dataset: { rtNode: id },
+    getAttribute: (name) => name === 'data-rt-node' ? id : null,
+    setAttribute: () => {},
+    focus: () => focused.push(id)
+  };
+  const root = fakeEl();
+  root.querySelectorAll = (sel) => sel.includes('data-rt-node') ? [button] : [];
+  root.querySelector = (sel) => {
+    const match = /^\[data-rt-node="([^"]+)"\]$/.exec(sel);
+    return match && match[1] === id ? button : null;
+  };
+  root.contains = (el) => el === button;
+  const ctl = V.createController({
+    getTree: () => tree,
+    getSelected: () => id,
+    getCollapsed: () => ({})
+  });
+  ctl.mount(root);
+  const savedDoc = globalThis.document;
+  globalThis.document = { activeElement: button };
+  try {
+    ctl.update(M.buildRunTree(input, { objectiveId: 'plan-demo-pricing', now: '2026-12-15T10:12:00.000Z' }));
+  } finally {
+    if (savedDoc === undefined) delete globalThis.document;
+    else globalThis.document = savedDoc;
+  }
+  assert.deepEqual(focused, [id], 'exact quoted id is restored after repaint');
+  ctl.destroy();
+});
+
+test('S1: detached opener lookup matches quoted attempt ids', () => {
+  const id = 'task"b#1';
+  const fresh = { getAttribute: (name) => name === 'data-rt-node' ? id : null };
+  const ARCH_UI = { selection: { kind: 'run-attempt', id }, drawerOpener: { isConnected: false } };
+  const RUNTREE_CTRL = { setSelected: () => {}, state: {} };
+  const document = { querySelectorAll: () => [fresh], querySelector: () => null };
+  const runtreeSyncSelection = eval(fnExpr(extractFn(app, 'runtreeSyncSelection')));
+  runtreeSyncSelection();
+  assert.equal(ARCH_UI.drawerOpener, fresh, 'detached opener matches the exact quoted id');
+});
+
+// S2: handoff tree semantics — role=tree/treeitem with level and selection,
+// a single roving tab stop, Arrow/Home/End movement, and a polite live
+// region that only announces running/decisions changes.
+test('S2: tree semantics, roving keys and a quiet live region', () => {
+  const tree = fixtureTree();
+  const out = V.renderTree(tree, { selectedId: 'task-a#2', collapsed: {} });
+  assert.match(out, /role="tree"/, 'columns read as a tree');
+  assert.match(out, /role="treeitem"/, 'cards read as tree items');
+  assert.match(out, /aria-level="1"/, 'branch depth is exposed');
+  assert.match(out, /aria-selected="true"/, 'selection is exposed, not colour alone');
+  assert.match(out, /aria-live="polite"/, 'summary changes are announced politely');
+  assert.match(out, /data-rt-live/, 'live region exists');
+  assert.equal((out.match(/tabindex="0"/g) || []).length, 1, 'exactly one roving tab stop');
+
+  const order = ['task-a#1', 'task-a#2', 'task-b#1'];
+  const buttons = order.map((id) => ({
+    dataset: { rtNode: id },
+    tabIndex: id === 'task-a#2' ? '0' : '-1',
+    focused: false,
+    setAttribute: function (k, v) { if (k === 'tabindex') this.tabIndex = v; },
+    focus: function () { this.focused = true; },
+    closest: function (sel) { return sel === '[data-rt-node],[data-rt-toggle]' ? this : null; }
+  }));
+  const live = { textContent: '' };
+  let writes = 0;
+  Object.defineProperty(live, 'textContent', {
+    get: function () { return this._text || ''; },
+    set: function (v) { writes++; this._text = v; }
+  });
+  const root = fakeEl();
+  root.querySelectorAll = (sel) => (sel === '[data-rt-node],[data-rt-toggle]' || sel === '[data-rt-node]' ? buttons : []);
+  root.querySelector = (sel) => (sel === '[data-rt-live]' ? live : null);
+  const ctl = V.createController({
+    getTree: () => tree,
+    onSelect: () => {},
+    getSelected: () => 'task-a#2',
+    getCollapsed: () => ({}),
+    onToggle: () => {}
+  });
+  ctl.mount(root);
+  assert.equal(typeof root.handlers.keydown, 'function', 'tree owns arrow keys');
+  const press = (key, target) => {
+    let prevented = false;
+    root.handlers.keydown({ key, target, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+  assert.ok(press('ArrowDown', buttons[1]), 'ArrowDown handled');
+  assert.ok(buttons[2].focused, 'ArrowDown moves to the next card');
+  assert.equal(buttons[2].tabIndex, '0', 'roving stop follows focus');
+  assert.equal(buttons[1].tabIndex, '-1', 'old stop leaves the tab order');
+  buttons.forEach((b) => { b.focused = false; });
+  assert.ok(press('Home', buttons[2]), 'Home handled');
+  assert.ok(buttons[0].focused, 'Home jumps to the first card');
+  buttons.forEach((b) => { b.focused = false; });
+  assert.ok(press('End', buttons[0]), 'End handled');
+  assert.ok(buttons[2].focused, 'End jumps to the last card');
+  assert.ok(!press('x', buttons[2]), 'other keys are ignored');
+
+  // Live region: mount baselines silently; only real changes announce.
+  assert.equal(writes, 0, 'mount does not announce the baseline');
+  ctl.update({ ...tree, summary: { ...tree.summary, running: 2 } });
+  assert.equal(writes, 1, 'changed totals announce once');
+  assert.match(live.textContent, /2 running/, 'announcement carries the running total');
+  ctl.update({ ...tree, summary: { ...tree.summary, running: 2 } });
+  assert.equal(writes, 1, 'identical totals stay quiet');
+  ctl.destroy();
+});
+
+test('S2: branch owner treeitem exposes expanded state', () => {
+  const tree = fixtureTree();
+  for (const collapsed of [{}, { 'task-a': true }]) {
+    const htmlOut = V.renderTree(tree, { selectedId: 'task-a#2', collapsed });
+    const parentState = collapsed['task-a'] ? 'false' : 'true';
+    assert.match(htmlOut, new RegExp(`<button[^>]*data-rt-node="task-a#2"[^>]*aria-expanded="${parentState}"`),
+      'branch owner treeitem exposes its expansion state');
+  }
+});
+
+test('S2: collapsed descendants stay out of roving navigation and repaint keeps End stop', () => {
+  const tree = fixtureTree();
+  const collapsed = {};
+  const group = {
+    dataset: { rtTask: 'task-a' },
+    querySelector: (sel) => sel === '[data-rt-toggle]' ? items.find((item) => item.dataset.rtToggle === 'task-a') : null
+  };
+  const makeItem = (data, insideCollapsed = false) => ({
+    dataset: data,
+    tabIndex: '-1',
+    focused: false,
+    setAttribute: function (name, value) { if (name === 'tabindex') this.tabIndex = value; },
+    getAttribute: function (name) { return name === 'data-rt-node' ? this.dataset.rtNode || null : null; },
+    focus: function () { this.focused = true; },
+    closest: function (sel) {
+      if (sel === '[data-rt-node],[data-rt-toggle]') return this;
+      if (sel === '[data-rt-task]' && (this.dataset.rtNode || this.dataset.rtToggle === 'task-a')) return group;
+      if (sel === '[hidden]' && insideCollapsed && collapsed['task-a']) return {};
+      return null;
+    }
+  });
+  const items = [
+    makeItem({ rtNode: 'task-a#1' }),
+    makeItem({ rtNode: 'task-a#2' }),
+    makeItem({ rtToggle: 'task-a' }),
+    makeItem({ rtNode: 'task-c#1' }, true),
+    makeItem({ rtNode: 'task-r#1' }, true),
+    makeItem({ rtNode: 'task-b#1' })
+  ];
+  const root = fakeEl();
+  root.querySelectorAll = (sel) => sel === '[data-rt-node],[data-rt-toggle]' ? items : [];
+  root.querySelector = () => null;
+  let markup = '';
+  Object.defineProperty(root, 'innerHTML', {
+    get: () => markup,
+    set: (html) => {
+      markup = html;
+      for (const item of items) {
+        const attr = item.dataset.rtNode != null ? 'data-rt-node' : 'data-rt-toggle';
+        const value = item.dataset.rtNode != null ? item.dataset.rtNode : item.dataset.rtToggle;
+        const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const match = new RegExp(`<button[^>]*${attr}="${escaped}"[^>]*tabindex="([^"]+)"`).exec(html);
+        item.tabIndex = match ? match[1] : '-1';
+        item.focused = false;
+      }
+    }
+  });
+  const ctl = V.createController({
+    getTree: () => tree,
+    getSelected: () => 'task-a#2',
+    getCollapsed: () => collapsed,
+    onToggle: (id) => { collapsed[id] = !collapsed[id]; }
+  });
+  ctl.mount(root);
+  const press = (key, target) => root.handlers.keydown({
+    key, target, preventDefault: () => {}
+  });
+  const visible = (item) => !item.closest('[hidden]');
+  const assertSingleVisibleStop = (label) => {
+    const stops = items.filter((item) => item.tabIndex === '0');
+    assert.equal(stops.length, 1, `${label}: exactly one tab stop`);
+    assert.ok(visible(stops[0]), `${label}: tab stop is visible`);
+  };
+
+  press('ArrowLeft', items[1]);
+  assert.equal(collapsed['task-a'], true, 'ArrowLeft collapses the branch');
+  press('ArrowDown', items[1]);
+  assert.equal(items[2].tabIndex, '0', 'first ArrowDown reaches the visible toggle');
+  assertSingleVisibleStop('after first ArrowDown');
+  press('ArrowDown', items[2]);
+  assert.equal(items[5].tabIndex, '0', 'second ArrowDown skips hidden child and review');
+  assertSingleVisibleStop('after second ArrowDown');
+  press('End', items[2]);
+  assert.equal(items[5].tabIndex, '0', 'End reaches the last visible card');
+  ctl.update(fixtureTree({ now: '2026-12-15T10:12:00.000Z' }));
+  assert.equal(items[5].tabIndex, '0', 'repaint retains the current roving item');
+  assertSingleVisibleStop('after repaint');
+  ctl.destroy();
+});
