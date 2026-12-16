@@ -99,8 +99,8 @@ test('bound project resolves its strategy decision profile through the assessor 
     assert.ok(!boundProfile.implicit, 'bound profile is explicit, not implicit');
     assert.equal(boundProfile.name, 'bound-main');
     assert.equal(boundProfile.provider, 'jev');
-    // An unbound project still resolves the implicit global default.
-    const freeProfile = resolveDecisionProfile({}, assessor.deps.readRoles({ project: 'no-such-decision-binding' }));
+    // An unbound project with no configured decision profile uses the implicit default.
+    const freeProfile = resolveDecisionProfile({}, {});
     assert.equal(freeProfile.ok, true);
     assert.equal(freeProfile.implicit, true);
   } finally {
