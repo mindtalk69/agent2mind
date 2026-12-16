@@ -3,6 +3,8 @@
 Type: ui · Impact: moderate (read-only) · Plan: `tasks/run-tree-plan.md` · Depends on: RT1 merged (`public/run-tree-model.js`, `buildRunTree`).
 Independent review required before merge. Target worker: muse (UI lane) when ready; any ui lane is acceptable.
 
+**Base (2026-12-16):** RT1 is not merged yet (third review round). This task is based on `agent/agy/run-tree-rt1-model-fix2`, which already holds `public/run-tree-model.js` with the main fixes; a final round only closes two corner cases inside the model and keeps its API (`buildRunTree` input and output shape). Use the model through that API only and do not edit `public/run-tree-model.js` or its test.
+
 See also `tasks/run-tree-design-handoff.md` (card system, tokens, states, a11y).
 
 Files: public/run-tree-view.js, public/style.css, public/app.js, public/index.html, test/run-tree-view.test.mjs, tasks/reports/run-tree-rt2.md
