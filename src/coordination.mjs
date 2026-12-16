@@ -305,6 +305,62 @@ export function recordCoordination(input = {}, { file = defaultCoordinationLog()
   return { ok: wrote, event, file, shared, warnings };
 }
 
+function coordinationIndexesFor(sources, warnings) {
+  return sources.map((target) => {
+    const resolved = path.resolve(target);
+    return [resolved, readIndex(resolved, warnings)];
+  });
+}
+
+const compareIndexedEvents = (a, b) => String(a.entry.at || '').localeCompare(String(b.entry.at || ''))
+  || String(a.entry.id).localeCompare(String(b.entry.id));
+
+const matchesCoordinationFilters = (entry, correlationId, since) =>
+  (!correlationId || entry.correlationId === correlationId) && (!since || String(entry.at || '') >= String(since));
+
+function selectCoordinationWindow(entries, limit, compare = compareIndexedEvents) {
+  const requested = Number(limit);
+  const max = limit === Infinity ? Infinity : Math.floor(Math.max(1, Math.min(requested || MAX_RETURNED, MAX_EVENTS)));
+  const values = [...entries.values()];
+  if (values.length <= max) return values.sort(compare);
+
+  // The append-order tail gives a cutoff for the sort. Earlier entries that
+  // compare equal to the cutoff also lose the stable-sort tie to this tail.
+  const start = values.length - max;
+  const tail = values.slice(start).sort(compare);
+  const candidates = [];
+  for (let i = 0; i < start; i++) {
+    if (compare(values[i], tail[0]) > 0) candidates.push(values[i]);
+  }
+  return candidates.length ? candidates.concat(tail).sort(compare).slice(-max) : tail;
+}
+
+function readCoordinationWindows(windows) {
+  const readers = new Map();
+  const payloads = windows.length > 1 ? new Map() : null;
+  try {
+    return windows.map((window) => window.map(({ entry, file }) => {
+      const cached = payloads?.get(entry);
+      if (cached !== undefined) return cached;
+      if (!readers.has(file)) readers.set(file, fs.openSync(file, 'r'));
+      const event = JSON.parse(readRange(readers.get(file), entry.start, entry.length).toString('utf8'));
+      payloads?.set(entry, event);
+      return event;
+    }));
+  } finally { for (const fd of readers.values()) fs.closeSync(fd); }
+}
+
+// Discover projects from index metadata without reading the event payloads.
+export function listCoordinationProjects({ file = defaultCoordinationLog(), shared = sharedCoordinationLog(), warnings = [] } = {}) {
+  const projects = new Set();
+  for (const [, index] of coordinationIndexesFor([shared, file].filter(Boolean), warnings)) {
+    for (const entry of index) {
+      if (entry.id && entry.project) projects.add(entry.project);
+    }
+  }
+  return [...projects];
+}
+
 export function readCoordination({
   file = defaultCoordinationLog(),
   shared = sharedCoordinationLog(),
@@ -314,36 +370,66 @@ export function readCoordination({
   since = null
 } = {}) {
   const warnings = [];
+  const sources = [shared, file].filter(Boolean);
   const seen = new Map();
-  const indexedTargets = [];
-  for (const target of [shared, file]) {
-    if (!target) continue;
-    const resolved = path.resolve(target);
-    indexedTargets.push([resolved, readIndex(resolved, warnings)]);
-  }
-  for (const [resolved, index] of indexedTargets) {
+  for (const [resolved, index] of coordinationIndexesFor(sources, warnings)) {
     for (const entry of index) {
       if (!entry.id) continue;
       if (project && entry.project && entry.project !== project) continue;
-      if (correlationId && entry.correlationId !== correlationId) continue;
-      if (since && String(entry.at || '') < String(since)) continue;
+      if (!matchesCoordinationFilters(entry, correlationId, since)) continue;
       seen.set(entry.id, { entry, file: resolved });
     }
   }
-  const requested = Number(limit);
-  const max = limit === Infinity ? Infinity : Math.max(1, Math.min(requested || MAX_RETURNED, MAX_EVENTS));
-  const values = [...seen.values()];
-  const compare = (a, b) => String(a.entry.at || '').localeCompare(String(b.entry.at || '')) || String(a.entry.id).localeCompare(String(b.entry.id));
-  const selected = values.length <= max ? values : values.sort(compare).slice(-max);
-  if (!selected.length) return { events: [], warnings, sources: [shared, file].filter(Boolean) };
-  selected.sort(compare);
-  const readers = new Map();
-  for (const { file: source } of selected) if (!readers.has(source)) readers.set(source, fs.openSync(source, 'r'));
-  let events;
-  try {
-    events = selected.map(({ entry, file: source }) => JSON.parse(readRange(readers.get(source), entry.start, entry.length).toString('utf8')));
-  } finally { for (const fd of readers.values()) fs.closeSync(fd); }
-  return { events, warnings, sources: [shared, file].filter(Boolean) };
+  const [events] = readCoordinationWindows([selectCoordinationWindow(seen, limit)]);
+  return { events, warnings, sources };
+}
+
+export function readCoordinationByProject({
+  file = defaultCoordinationLog(),
+  shared = sharedCoordinationLog(),
+  limit = MAX_RETURNED,
+  includeFleet = false,
+  correlationId = null,
+  since = null
+} = {}) {
+  const sources = [shared, file].filter(Boolean);
+  const warnings = [];
+  const buckets = new Map();
+  const common = new Map();
+  const fleet = includeFleet ? new Map() : null;
+  let order = 0;
+  for (const [resolved, index] of coordinationIndexesFor(sources, warnings)) {
+    for (const entry of index) {
+      if (!entry.id) continue;
+      let bucket = common;
+      if (entry.project) {
+        bucket = buckets.get(entry.project);
+        if (!bucket) buckets.set(entry.project, bucket = new Map());
+      }
+      if (!matchesCoordinationFilters(entry, correlationId, since)) continue;
+      const indexed = { entry, file: resolved, order, firstOrder: bucket.get(entry.id)?.firstOrder ?? order };
+      order++;
+      bucket.set(entry.id, indexed);
+      fleet?.set(entry.id, indexed);
+    }
+  }
+  const windows = [fleet ? selectCoordinationWindow(fleet, limit) : []];
+  // Merge projectless records before taking the tail. Dedupe after applying the
+  // project filter: the last eligible occurrence wins, and the first sets the
+  // stable order when two timestamps and IDs compare equal.
+  const compare = (a, b) => compareIndexedEvents(a, b) || a.firstOrder - b.firstOrder;
+  for (const bucket of buckets.values()) {
+    for (const [id, projectless] of common) {
+      const local = bucket.get(id);
+      bucket.set(id, local
+        ? { ...(local.order > projectless.order ? local : projectless), firstOrder: Math.min(local.firstOrder, projectless.firstOrder) }
+        : projectless);
+    }
+    windows.push(selectCoordinationWindow(bucket, limit, compare));
+  }
+  const [events, ...projectEvents] = readCoordinationWindows(windows);
+  const projects = new Map([...buckets.keys()].map((project, i) => [project, projectEvents[i]]));
+  return { events, projects, warnings, sources };
 }
 
 /* ---------- derivation ---------------------------------------------------------------------- */

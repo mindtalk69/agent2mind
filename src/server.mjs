@@ -58,7 +58,7 @@ import { verifyAgent } from './verify.mjs';
 import { ADAPTERS, canBind } from './provider-adapters.mjs';
 import { researchProviderSupport, researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
-import { readCoordination, deriveCoordination, readCoordinationInbox, coordinationSignature, coordinationInboxPath } from './coordination.mjs';
+import { readCoordination, readCoordinationByProject, deriveCoordination, readCoordinationInbox, coordinationSignature, coordinationInboxPath } from './coordination.mjs';
 import { collectNotices, dismissNotices, readDismissed, runFailures } from './notices.mjs';
 import { runFleetAudit, startAuditSchedule } from './audit-schedule.mjs';
 import { projectAuditEntry, createProjectsAuditCache } from './projects-audit.mjs';
@@ -348,6 +348,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 const LIVE_TTL_MS = 5000;
 const LIVE_POLL_FRESH_MS = Number(process.env.A2M_LIVE_POLL_FRESH_MS) || 1000;
 const COORDINATION_TTL_MS = Number(process.env.A2M_COORDINATION_TTL_MS) || 30000;
+const COORDINATION_PROJECT_TTL_MS = Number(process.env.A2M_COORDINATION_PROJECT_TTL_MS) || 10000;
 let NOTICES_CACHE = { sig: '', at: 0, events: null };
 function currentNotices(options) {
   const sig = coordinationSignature({ shared: null, file: coordinationInboxPath() });
@@ -364,24 +365,26 @@ function currentNotices(options) {
 const LIVE_FEEDS = new Map();
 // Claude Code sessions reported by the hook script; see src/claude-hooks.mjs.
 const CLAUDE = createClaudeMonitor();
-let COORDINATION_CACHE = { sig: '', at: 0, value: null, live: null };
+let COORDINATION_CACHE = { sig: '', at: 0, projectsAt: 0, value: null, live: null };
 function collectCoordinationEntry() {
-  // Stat first, parse later: an unchanged log returns the cached snapshot
-  // without replaying up to 1000 events. Derived staleness (ageMs) depends on
-  // `now`, so the cached value still expires after COORDINATION_TTL_MS.
   const sig = coordinationSignature();
-  if (COORDINATION_CACHE.value && COORDINATION_CACHE.sig === sig && Date.now() - COORDINATION_CACHE.at < COORDINATION_TTL_MS) return COORDINATION_CACHE;
-  const read = readCoordination({ limit: 1000 });
-  const fleet = deriveCoordination(read.events);
-  const projects = {};
-  for (const project of new Set(read.events.map((event) => event.project).filter(Boolean))) {
-    const derived = deriveCoordination(read.events, { project });
-    const { recent, ...summary } = derived;
-    projects[project] = summary;
-  }
+  const now = Date.now();
+  const cached = COORDINATION_CACHE;
+  const refreshFleet = !cached.value || cached.sig !== sig || now - cached.at >= COORDINATION_TTL_MS;
+  // Project summaries can be reused for up to 10 s by default. The first poll
+  // at or after expiry rebuilds their windows even if the log signature is unchanged.
+  const refreshProjects = !cached.value || now - cached.projectsAt >= COORDINATION_PROJECT_TTL_MS;
+  if (!refreshFleet && !refreshProjects) return cached;
+  const limit = 1000;
+  const read = refreshProjects ? readCoordinationByProject({ limit, includeFleet: refreshFleet }) : readCoordination({ limit });
+  const fleet = refreshFleet ? deriveCoordination(read.events) : cached.value;
+  const projects = refreshProjects ? Object.fromEntries(Array.from(read.projects, ([project, events]) => {
+    const { recent, ...summary } = deriveCoordination(events, { project });
+    return [project, summary];
+  })) : cached.value.projects;
   const value = { ...fleet, projects, warnings: read.warnings };
   const live = liveCoordinationView(value);
-  COORDINATION_CACHE = { sig, at: Date.now(), value, live };
+  COORDINATION_CACHE = { sig, at: refreshFleet ? Date.now() : cached.at, projectsAt: refreshProjects ? now : cached.projectsAt, value, live };
   return COORDINATION_CACHE;
 }
 function collectCoordinationLive() {
