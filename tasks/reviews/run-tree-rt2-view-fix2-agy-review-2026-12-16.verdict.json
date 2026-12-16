@@ -1,0 +1,47 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "run-tree-rt2-view-fix2",
+  "base": "885c308dfd01bcb91bf722e99e33cd2fa2d4d196",
+  "head": "1747750dbb10358f699bd967cfeeb9e05f5f5bc5",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/run-tree-view.js",
+      "line": 891,
+      "summary": "Polite live region announces only on totals changes, though update() still replaces the [data-rt-live] node on repaint.",
+      "details": "In real Chromium, updateLive() stayed empty on elapsed-only repaints and wrote '1 running, 0 need you' only when openDecisions changed. Because renderTree() renders [data-rt-live] inside state.root.innerHTML, the live container element is still replaced on each update()."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/run-tree-view.js",
+      "line": 708,
+      "summary": "gotoKind() focuses the matched card without updating state.tabItem when opener is null.",
+      "details": "Clicking a summary tile calls selectNode(node, null) and then focuses the matched [data-rt-node] element using CSS.escape. Because opener is null, state.tabItem is not updated to that node until a subsequent key move or click."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/run-tree-view.js",
+      "line": 850,
+      "summary": "Connector narrow routing checks localWidth <= 640 while CSS hides .rt-edges on viewport max-width:640px.",
+      "details": "At 1200 px viewport with a 680 px local #arch-runtree container at 0.63 camera scale (428.4 px screen width), localWidth > 640 correctly kept desktop SVG routing. If a desktop viewport (> 640 px) ever narrows #arch-runtree to <= 640 px localWidth (observed in a 640 px local container probe), routeConnector switches to M12 rail paths while .rt-edges remains display:block."
+    }
+  ],
+  "checks": [
+    "Reviewed git diff 885c308..1747750 (and fix2 commit 14b63a2..1747750). git diff --check 885c308..1747750 passed with no errors. Changed files are public/app.js, public/index.html, public/run-tree-view.js, public/style.css, tasks/reports/run-tree-rt2.md and test/run-tree-view.test.mjs; public/run-tree-model.js and src/ are unchanged.",
+    "Syntax and test checks passed: node --check public/run-tree-view.js && node --check public/app.js exited 0; node --test test/run-tree-view.test.mjs test/architecture-view.test.mjs test/atomic-view.test.mjs test/neural-view.test.mjs passed 98/98; npm test passed 2857/2857 with 0 failures and 0 skips.",
+    "Ran head test/run-tree-view.test.mjs against previous head 14b63a2 public/ sources in a scratch directory: 13 passed and exactly 6 failed (B3: connector layout uses tree-local coordinates at every camera scale; S1: repaint restores focus and refreshes a detached opener; S1: repaint preserves quoted attempt ids; S1: detached opener lookup matches quoted attempt ids; S2: branch owner treeitem exposes expanded state; S2: collapsed descendants stay out of roving navigation and repaint keeps End stop).",
+    "Real headless Chromium 159.0.8154.6 (via playwright-core against the production public/index.html, public/style.css, public/run-tree-model.js, public/run-tree-view.js, public/app.js and sibling scripts served over localhost with synthetic /api/* JSON, SSE /api/exec/stream and LIVE.applySnapshot, 0 console errors, 0 page errors) verified B3: at 1200 px viewport across scales 1, 0.63 and 0.45 (viewBox 0 0 960 713, svg display:block, side-by-side columns), 0.25-unit SVG getPointAtLength + getScreenCTM sampling found 0 hits inside unrelated cards for task-a#1->task-a#2, task-a#2->task-c#1 and task-a#2->task-r#1; with a 680 px local #arch-runtree container at 0.63 scale (428.4 px screen width), localWidth stayed on desktop SVG routing (viewBox 0 0 680 765, 0 collisions); at 640 px viewport across scales 1, 0.63 and 0.45, columns stacked (grid-auto-flow:row), .rt-edges computed to display:none, .rt-kids border-inline-start-width was 2px, narrow M12 rail paths were generated and scrollWidth <= 640.",
+    "Real Chromium verified S1 with attemptId 'task\"b#1': elapsed repaint kept document.activeElement on the live 'task\"b#1' card; Enter opened the inspector with ARCH_UI.drawerOpener pointing to 'task\"b#1'; an elapsed repaint while open refreshed ARCH_UI.drawerOpener to the live connected card; closing via Escape and via [data-close-drawer] both returned focus to 'task\"b#1'.",
+    "Real Chromium verified S2: parent treeitem task-a#2 exposed aria-expanded='true' when open and 'false' when collapsed (while non-owner task-a#1 had no aria-expanded); after ArrowLeft collapse on task-a#2, ArrowDown moved tabindex='0' and focus to [data-rt-toggle='task-a'], then second ArrowDown moved tabindex='0' and focus to task-b#1 (skipping hidden task-c#1 and task-r#1), keeping a single visible [tabindex='0'] inside [role='tree']; pressing Tab from task-b#1 moved focus out of [role='tree']; after ArrowRight expand and End to task-b#1, an elapsed repaint kept focus and the sole tabindex='0' on task-b#1; [data-rt-live] stayed empty on elapsed-only repaint and announced '1 running, 0 need you' when openDecisions changed.",
+    "Real Chromium verified regressions: trusted click, focused Space and focused Enter on [data-rt-toggle='task-a'] each toggled once (+2 / –); collapsed task-c#1 and task-r#1 inside .rt-kids[hidden] computed to display:none with 0 client rects and refused programmatic focus; header showed 'orchestrator: agy (gemini-owner)', 'orchestrator: claude (default-owner)' on empty policy, and 'orchestrator not recorded' without profiles; hostile HTML/script/quote strings in task label and objective escaped cleanly with 0 <img> elements and no script execution; summary totals stayed identical before and after collapse; switching across cards, characters, atomic, neural and runtree updated aria-pressed and mounted/unmounted the expected view containers."
+  ],
+  "unverified": [
+    "Chromium probes used synthetic /api/* responses and LIVE.applySnapshot rather than a live agent-dispatch or Orca daemon feed.",
+    "Actual assistive-technology speech output for [data-rt-live] and aria-expanded, visual contrast across both themes by eye, and sticky/overflow behavior on large multi-column graphs were not tested."
+  ],
+  "notes": "Fix 2 resolves B3, S1 and S2 cleanly without regressions or out-of-scope edits."
+}
