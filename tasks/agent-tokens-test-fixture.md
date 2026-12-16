@@ -38,11 +38,14 @@ Files:
 git show faf6bbcbba7251a34c478ad2b7b45e642981243c:public/style.css | cmp - test/fixtures/style.base.css && echo identical
 node --test test/tokens.test.mjs
 node --test
-# after committing, prove it works with no history:
-rm -rf /tmp/shallow-tokens && git clone -q --depth 1 "file://$(git rev-parse --show-toplevel)" /tmp/shallow-tokens
-cd /tmp/shallow-tokens && git checkout -q "$(git -C - rev-parse HEAD 2>/dev/null || true)"; node --test test/tokens.test.mjs
+# after committing on your branch, prove it works with no history and no network.
+# <worktree> is your worktree's path, <branch> your branch name:
+rm -rf /tmp/shallow-tokens
+git clone -q --depth 1 --branch <branch> "file://<worktree>" /tmp/shallow-tokens
+cd /tmp/shallow-tokens && git log --oneline | wc -l   # must print 1
+node --test test/tokens.test.mjs
 ```
-(In the shallow clone the checked-out head must be your commit, so clone the branch: `git clone -q --depth 1 --branch <your-branch> file://<worktree> /tmp/shallow-tokens`.)
+Report the output of each command in your final message, then delete `/tmp/shallow-tokens`.
 
 ## Review evidence
 Fill at review handoff.
