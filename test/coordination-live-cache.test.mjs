@@ -4,6 +4,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import * as nodeModule from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from './helpers/server.mjs';
@@ -16,7 +17,6 @@ import {
 } from '../src/coordination.mjs';
 
 const TOKEN = 'live-cache-test';
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const coordEvent = (id, objective, project, at = new Date().toISOString()) => ({
   id, at, type: 'objective.submitted', project, objective,
@@ -61,7 +61,8 @@ describe('coordinationSignature', () => {
 });
 
 describe('live coordination cache (server)', () => {
-  let root; let server; let base; let coord; let shared; let inbox;
+  let root; let server; let base; let coord; let shared; let inbox; let clock; let scans; let now;
+  const advance = (ms) => fs.writeFileSync(clock, String(now += ms));
   const headers = { authorization: `Bearer ${TOKEN}` };
   const getCoordination = async () => {
     const response = await fetch(`${base}/api/coordination`, { headers });
@@ -79,17 +80,50 @@ describe('live coordination cache (server)', () => {
     coord = path.join(root, 'coordination.jsonl');
     shared = path.join(root, 'shared.jsonl');
     inbox = path.join(root, 'inbox.jsonl');
+    clock = path.join(root, 'clock');
+    scans = path.join(root, 'scans');
+    now = Date.now();
+    advance(0);
     fs.writeFileSync(coord, JSON.stringify(coordEvent('a', 'probe A', 'cache-probe')) + '\n');
     fs.writeFileSync(shared, '');
     fs.writeFileSync(inbox, JSON.stringify(inboxEvent('i1', 'Worker failed on probe')) + '\n');
 
     const preload = path.join(root, 'no-network.mjs');
-    fs.writeFileSync(preload, 'globalThis.fetch = async () => { throw Error("Unexpected external request"); };');
+    fs.writeFileSync(preload, `
+      import fs from 'node:fs';
+      import * as nodeModule from 'node:module';
+      Date.now = () => Number(fs.readFileSync(${JSON.stringify(clock)}, 'utf8'));
+      globalThis.fetch = async () => { throw Error("Unexpected external request"); };
+      nodeModule.registerHooks?.({
+        load(url, context, nextLoad) {
+          const result = nextLoad(url, context);
+          if (!url.endsWith('/src/coordination.mjs')) return result;
+          const source = Buffer.from(result.source).toString('utf8').replace('function readIndex(', \`
+            function readIndex(file, warnings) {
+              const entries = untrackedReadIndex(file, warnings);
+              const iterate = entries[Symbol.iterator];
+              return new Proxy(entries, {
+                get(target, key, receiver) {
+                  if (key !== Symbol.iterator) return Reflect.get(target, key, receiver);
+                  return function* () {
+                    fs.appendFileSync(${JSON.stringify(scans)}, file + '\\\\n');
+                    yield* iterate.call(entries);
+                  };
+                }
+              });
+            }
+            function untrackedReadIndex(
+          \`);
+          return { ...result, source };
+        }
+      });
+    `);
     server = await startServer({
       args: ['--import', preload],
       env: {
         A2M_TOKEN: TOKEN, A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
         A2M_CAPABILITY_REGISTRY: 'off', A2M_COORDINATION_TTL_MS: '2000',
+        A2M_COORDINATION_PROJECT_TTL_MS: '1500',
         AGENT2MIND_DATA: root, AGENT2MIND_STATE: root,
         AGENT2MIND_AGENT_HOME: root, AGENT2MIND_PROJECT_ROOTS: root,
         AGENT2MIND_COORDINATION_LOG: coord,
@@ -141,7 +175,7 @@ describe('live coordination cache (server)', () => {
     // unchanged: with the logs unreadable the re-read yields no handoffs.
     fs.chmodSync(coord, 0o000);
     fs.chmodSync(shared, 0o000);
-    await delay(2500);
+    advance(2000);
     const expired = await getCoordination();
     assert.equal(expired.handoffs.length, 0);
     fs.chmodSync(coord, 0o600);
@@ -168,6 +202,7 @@ describe('live coordination cache (server)', () => {
   });
 
   it('keeps older project handoffs when another project fills the fleet window', async () => {
+    advance(2000);
     const at = (offset) => new Date(Date.UTC(2026, 0, 1) + offset * 1000).toISOString();
     const busyHandoff = coordEvent('a', 'Busy objective', 'A');
     const busy = Array.from({ length: 1200 }, (_, i) => ({
@@ -179,6 +214,7 @@ describe('live coordination cache (server)', () => {
     const common = coordEvent('common', 'Fleet objective', undefined, at(1205));
     fs.writeFileSync(shared, [objective, ...quiet].map(JSON.stringify).join('\n') + '\n');
     fs.writeFileSync(coord, [...busy, common].map(JSON.stringify).join('\n') + '\n');
+    fs.writeFileSync(scans, '');
 
     const { ok, source, inbox: reports, warnings, projects, ...fleet } = await getCoordination();
     const fleetWindow = [...busy.slice(-999), common];
@@ -193,5 +229,33 @@ describe('live coordination cache (server)', () => {
       { id: objective.handoffId, objective: objective.objective },
     ]);
     assert.equal(projects.B.handoffs[1].events.length, 5);
+    if (nodeModule.registerHooks) {
+      assert.deepEqual(fs.readFileSync(scans, 'utf8').trim().split('\n'), [shared, coord],
+        'one index traversal per log for the fleet and both project summaries');
+    }
+  });
+
+  it('refreshes projects on their own TTL even when only an earlier poll saw the append', async () => {
+    advance(2000);
+    fs.writeFileSync(shared, '');
+    fs.writeFileSync(coord, JSON.stringify(coordEvent('first', 'First', 'A')) + '\n');
+    const first = await getCoordination();
+    advance(100);
+    fs.appendFileSync(coord, [
+      coordEvent('second', 'Second', 'A'),
+      coordEvent('third', 'Third', 'B'),
+    ].map(JSON.stringify).join('\n') + '\n');
+    const grown = await getCoordination();
+    assert.equal(grown.handoffs.length, 3);
+    assert.notEqual(grown.generatedAt, first.generatedAt);
+    assert.deepEqual(grown.projects, first.projects);
+
+    advance(1399);
+    assert.deepEqual((await getCoordination()).projects, first.projects);
+    advance(1);
+    const refreshed = await getCoordination();
+    assert.equal(refreshed.generatedAt, grown.generatedAt, 'the fleet TTL has yet to expire');
+    assert.equal(refreshed.projects.A.handoffs.length, 2);
+    assert.equal(refreshed.projects.B.handoffs.length, 1);
   });
 });

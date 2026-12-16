@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listCoordinationProjects, readCoordination, readCoordinationInbox, resetCoordinationCache } from '../src/coordination.mjs';
+import * as coordination from '../src/coordination.mjs';
+
+const { listCoordinationProjects, readCoordination, readCoordinationInbox, resetCoordinationCache } = coordination;
 
 function logs() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-index-'));
@@ -66,12 +68,55 @@ test('lists distinct projects from both warm indexes without reading payloads', 
   const { dir, file, shared } = logs();
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(shared, [event(1), event(2)].map(JSON.stringify).join('\n') + '\n');
-  fs.writeFileSync(file, [event(5), event(3), event(4, { project: null })].map(JSON.stringify).join('\n') + '\n');
+  fs.writeFileSync(file, [event(5), event(3), event(4, { project: null }), event(0, { id: undefined, project: 'invalid' })].map(JSON.stringify).join('\n') + '\n');
   assert.equal(readCoordination({ file, shared, limit: 1 }).events[0].project, 'p1');
 
   const { bytes, value } = countReadSyncBytes(() => listCoordinationProjects({ file, shared }));
   assert.deepEqual(value.sort(), ['p1', 'p2', 'p3']);
   assert.equal(bytes, 0);
+});
+
+test('grouped windows match fleet and per-project reads over mixed logs', (t) => {
+  const { dir, file, shared } = logs();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sharedRows = [
+    event(15, { project: null, id: 'common' }),
+    event(9, { project: 'A', id: 'mirror' }),
+    event(5, { project: 'A', id: 'scope-change' }),
+    event(7, { project: 'B', id: 'moves-to-common' }),
+    event(8, { project: 'A', id: 'e\u0301' }),
+    event(8, { project: null, id: 'é' }),
+    event(1, { project: '__proto__' }),
+  ];
+  const fileRows = [
+    event(11, { project: 'B', id: 'scope-change' }),
+    event(9, { project: 'A', id: 'mirror', detail: 'private copy' }),
+    event(13, { project: 'A', id: 'common' }),
+    event(4, { project: null, id: 'moves-to-common' }),
+    event(8, { project: 'A', id: 'é' }),
+    event(18, { project: 'invalid', id: undefined }),
+  ];
+  fs.writeFileSync(shared, sharedRows.map(JSON.stringify).join('\n') + '\n{broken}\n');
+  fs.writeFileSync(file, fileRows.map(JSON.stringify).join('\n') + '\n{"torn":');
+  const projectNames = ['A', 'B', '__proto__'];
+  for (const limit of [1, 3, 5, undefined, Infinity]) {
+    for (const filters of [{}, { since: event(8).at }, { correlationId: 'c1' }]) {
+      const options = { file, shared, limit, ...filters };
+      const grouped = coordination.readCoordinationByProject({ ...options, includeFleet: true });
+      assert.deepEqual([...grouped.projects.keys()], projectNames);
+      assert.deepEqual(grouped.events, readCoordination(options).events);
+      for (const project of projectNames) {
+        assert.deepEqual(grouped.projects.get(project), readCoordination({ ...options, project }).events, `${project}, limit ${limit}`);
+      }
+    }
+  }
+  const lengths = [...sharedRows, ...fileRows].map((row) => Buffer.byteLength(JSON.stringify(row)));
+  const grouped = countReadSyncBytes(() => coordination.readCoordinationByProject({ file, shared, limit: 1, includeFleet: true }));
+  // B and __proto__ share the fleet's latest record. A's latest is its private replacement.
+  assert.equal(grouped.bytes, lengths[0] + lengths[sharedRows.length + 2]);
+  const unreadable = coordination.readCoordinationByProject({ shared, file: dir, includeFleet: true });
+  assert.deepEqual(unreadable.warnings, readCoordination({ shared, file: dir }).warnings);
+  assert.equal(unreadable.warnings.length, 1);
 });
 
 test('indexed results equal the old reader over overlapping, invalid, and torn logs', () => {
