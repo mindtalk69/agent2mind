@@ -1,0 +1,62 @@
+{
+  "verdict": "reject",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "assessment-reassess-loop",
+  "base": "dfcacf92c92f65c35ee475884461a1a4db22a2af",
+  "head": "46a77343273d9b799efe523d179beb5b90f9a452",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 2923,
+      "summary": "The 5-minute availability cooldown suppresses reassessment even when the currently proposed lane becomes unavailable or all lanes become blocked.",
+      "details": "At src/assessment.mjs:2923-2935, `checkAvailability` is gated unconditionally by `now - last >= deps.config.reassessCooldownMs` (300000 ms). If a backup-lane or eligible-set change triggers an availability reassessment (`lastAvailabilityReassessedAt = iso(now)`) and the proposed lane subsequently goes down or all lanes become ineligible within the next 5 minutes, `tick()` skips `checkLocalEligibility` for `dispatch-authorization` / `plan-authorization` jobs. Even for `waitingForCapacity` jobs (`requires: ['capacity']`) without a named override, `waitingForCapacity` yields `reason = null` when `current.status === 'blocked'` (`current.status === 'eligible'` is false), and `checkAvailability` is still blocked by the cooldown, leaving the job stuck in `qualified` instead of moving to a healthy fallback or `blocked` for up to 5 minutes. Note that `test/assessment-reassess-loop.test.mjs:141` had to set `reassessCooldownMs: 0` so the final transition to `blocked` would occur. Exempting cases where the currently proposed lane is no longer eligible (or `current.status === 'blocked'`) avoids silently stalling on a dead proposal."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 110,
+      "summary": "waitReportKey omits escalation/hold details, so reassessing an awaiting-orchestrator or blocked job suppresses supervision.report and inbox delivery when the escalation reason changes.",
+      "details": "`waitReportKey(state, requires)` (src/assessment.mjs:110-116) hashes only `[state, [...requires].sort()]`, and `store.submit` (lines 672-673) copies `previousWait` onto any reassessment of a previously reported job. When an `awaiting-orchestrator` or `blocked` job (`requires: ['orchestrator-decision']`) is reassessed (for example via `decide({ decision: 'reassess' })`) and hits `awaiting-orchestrator` again with a different escalation/hold reason (e.g., JEV escalates on `goose/m-goose` instead of `codex/m-codex`, or a different hold condition triggers), `repeatWait` at line 1469 is `true`. `emitReport` (line 1436) emits `assessment.blocked` and returns before `supervision.report` and `deps.inbox(rec.event)`, dropping the orchestrator inbox notice for the new escalation reason."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 2932,
+      "summary": "rankLocalShortlist is skipped when current.status === 'queue', causing spurious reassessments when an unrelated lane changes capsHash while eligible lanes are busy.",
+      "details": "At src/assessment.mjs:2932, `if (current.status === 'eligible') rankLocalShortlist(current, job.steps.evidence?.rankings, override);` skips evidence re-ranking when `current.status === 'queue'` (for example, a `dispatch: false` job in `qualified` whose eligible lanes are temporarily busy). Because `localEligibility` sets `current.proposed = current.shortlist[0]` in `recommend_model` order, skipping `rankLocalShortlist` makes `assignmentInputs(current).proposed` disagree with the evidence-ranked `local.proposed`, triggering an availability reassessment on an unrelated `capsHash` change and flipping `requires` from `['dispatch-authorization']` to `['capacity']`."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 622,
+      "summary": "store.submit expected check uses object reference identity, which rejects reassessment as duplicate:true if readAll() performs a full reload between view() and submit().",
+      "details": "Under normal concurrent appends of different jobs to a shared `assessments.jsonl`, `readAll()` takes the incremental append path (`reload === false`) and preserves object identity for untouched jobs, so two processes appending different jobs do not starve reassessments. However, if `readAll()` triggers a full reload (`!sameFile || !unchangedPrefix || (stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs)` at lines 467-468, e.g., journal compaction/rotation or an mtime change at constant size) between `store.view()` (line 2898) and `store.submit(..., { expected: job })` (line 2964), `readAll()` rebuilds `jobs` with fresh `JSON.parse()` objects. `all.get(expected.id) !== expected` then returns `{ duplicate: true }` even though the expected job did not change on disk, delaying reassessment by at least one tick (`tickMs`, default 30 s) or longer if reloads recur in that window. Comparing durable version fields (`run`, `state`, `updatedAt`) instead of object identity avoids false duplicates across non-mutating reloads."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2925,
+      "summary": "checkAvailability re-runs checkLocalEligibility synchronously on every tick for every qualified job whose local.capsHash differs from capsHash after cooldown.",
+      "details": "When an unrelated lane changes `capsHash` (or two supervisors hold divergent `capabilities.json` snapshots), `local.capsHash !== capsHash` stays true across ticks because no reassessment updates `local.capsHash`. Measured with a real `data/capabilities.json` snapshot: baseline tick vs `checkAvailability` median tick times were 4.91 ms -> 21.16 ms (N=10), 3.41 ms -> 84.98 ms (N=50), 5.90 ms -> 163.11 ms (N=100), and 7.60 ms -> 320.68 ms (N=200), and 15.08 ms -> 198.52 ms with M=1000 total jobs (900 accepted, 100 qualified). Because `checkLocalEligibility` calls `store.view()` and `store.dryAgents()` per qualified job, the cost scales as O(N * M) on the event loop when divergent snapshots persist."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "node --test test/assessment-reassess-loop.test.mjs test/assessment-*.test.mjs -> 258/258 passed",
+    "bash -lc 'npm test' -> 2867/2867 passed (3 suites)",
+    "Read-only snapshot and journal check: confirmed /home/orca/projects/agent2mind/data/capabilities.json (hash 76ac1bb33827af13, 20 agents including aider/freebuff/cursor/kiro) and /home/orca/projects/.worktrees/agent2mind/agent-opencode-review-ae77234991d93db2-opencode/data/capabilities.json (hash 9589f674d675502d, 16 agents) alternate on asm-tokens-css-6e3f03e7583387a3 in ~/.config/agent2mind/assessments.jsonl tail",
+    "Temporary archive run of test/assessment-reassess-loop.test.mjs against main (fb0bfd3) -> 5/6 failed as expected; test 2 (loss of proposed lane) passed on main and remains a valid non-regression check",
+    "Differential check against main (fb0bfd3) for fleet change, registry version change, TTL expiry, capacity freed, proposed unavailable, eligible set altering proposal, and named override carry -> all 7 triggered/carried on HEAD (7-override-carry improved from generic availability reason to capacity freed)",
+    "Reproduced B1/Check 4 (proposed lane unavailable within 5m cooldown suppressed), B2/Check 6 (escalation reason change on awaiting-orchestrator reassess suppressed supervision.report and inbox), S1 (current.status === 'queue' skipping rankLocalShortlist triggers spurious reassessment), S2/Check 3 (different-job append preserves object identity; rename/compaction between view() and submit() triggers duplicate:true), and N1/Check 5 per-tick timings"
+  ],
+  "unverified": [
+    "Multi-process live supervisor run against a real shared assessments.jsonl daemon (concurrency behaviors were verified via dual-store and file-replacement probes in temporary directories rather than two live supervisor processes)"
+  ],
+  "notes": "Root cause analysis in tasks/reports/assessment-reassess-loop.md is accurate and verified read-only against the cited snapshots and journal tail. Verdict semantics, JEV policy, recovery budgets, and dispatch authorization logic were not altered. Review verdict is reject due to B1 (5-minute cooldown blocking reassessment when the proposed lane goes down or all lanes block) and B2 (suppression of supervision.report and inbox notifications when an escalation/hold reason changes on reassessment of a held job)."
+}
