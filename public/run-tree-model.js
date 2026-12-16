@@ -472,75 +472,206 @@
     return null;
   }
 
-  function collectAttemptsForTask(task, planTask, warnings) {
-    const taskId = String(task.id || task.taskId);
-    const merged = [];
-    const seenIds = new Set();
+  function attemptStatusRank({ rawState, lifecycle, accepted, reviewState }) {
+    const st = normalizeStateToken(lifecycle || rawState);
+    const rev = normalizeStateToken(reviewState);
+    const isFailed = st === 'failed' || st === 'error' || st === 'errored' || st === 'timeout' || st === 'timed-out' || st === 'setup-failed' || st === 'crashed' || st === 'killed';
+    const isCancelled = st === 'cancelled' || st === 'canceled';
+    const isAccepted = accepted === true || st === 'accepted';
+    const isAwaitingHuman = st === 'awaiting-human' || st === 'human-decision' || st === 'needs-human' || rev === 'awaiting-human';
+    const isAwaitingOrch = st === 'awaiting-orchestrator' || st === 'orchestrator-decision' || st === 'needs-decision' || rev === 'awaiting-orchestrator';
+    const isVerifying = st === 'verifying' || st === 'verification' || st === 'awaiting-review' || st === 'in-review' || st === 'review';
+    const isRunning = st === 'running' || st === 'working' || st === 'active' || st === 'in-progress';
+    const isQueued = st === 'queued' || st === 'pending' || st === 'created' || st === 'ready' || st === 'verifying-assignment' || st === 'dispatching' || st === 'assigned';
+    const isDone = st === 'completed' || st === 'done' || st === 'complete' || st === 'success' || st === 'succeeded';
+    const isBlocked = st === 'blocked' || st === 'waiting' || st === 'paused' || st === 'on-hold' || st === 'needs-revision' || st === 'cancelling';
 
-    const rawHistory = Array.isArray(task.attempts) ? task.attempts : [];
-    for (let i = 0; i < rawHistory.length; i++) {
-      const a = rawHistory[i];
-      if (!a || typeof a !== 'object') continue;
-      const n = Math.max(1, Number(a.n != null ? a.n : a.attempt) || (i + 1));
-      const aid = String(a.id || a.attemptId || `${taskId}#${n}`);
-      if (seenIds.has(aid)) continue;
-      seenIds.add(aid);
-      merged.push({
-        attempt: n,
-        attemptId: aid,
-        agent: a.agent != null ? String(a.agent) : (task.agent != null ? String(task.agent) : null),
-        model: a.model != null ? String(a.model) : null,
-        title: a.title || a.label || null,
-        lifecycle: a.lifecycle || null,
-        rawState: a.state || null,
-        planState: null,
-        accepted: a.accepted === true,
-        reviewState: a.review && a.review.state ? a.review.state : null,
-        startedAt: a.startedAt || null,
-        endedAt: a.endedAt || null,
-        cost: extractCost(a),
-        isCurrent: false
-      });
+    if (isAccepted) return 7;
+    if (isDone || isFailed || isCancelled) return 6;
+    if (isAwaitingHuman || isAwaitingOrch) return 5;
+    if (isVerifying) return 4;
+    if (isBlocked) return 3;
+    if (isRunning) return 2;
+    if (isQueued) return 1;
+    return 0;
+  }
+
+  function compareAttemptCandidates(a, b) {
+    const ta = latestMs([a.updatedAt, a.endedAt, a.startedAt]);
+    const tb = latestMs([b.updatedAt, b.endedAt, b.startedAt]);
+    if (ta !== tb) {
+      if (tb == null) return -1;
+      if (ta == null) return 1;
+      return tb - ta;
     }
+    const ra = attemptStatusRank(a);
+    const rb = attemptStatusRank(b);
+    if (rb !== ra) return rb - ra;
+    if (a.fromTopLevel !== b.fromTopLevel) return a.fromTopLevel ? -1 : 1;
+    return String(a.lifecycle || '').localeCompare(String(b.lifecycle || ''))
+      || String(a.rawState || '').localeCompare(String(b.rawState || ''))
+      || String(a.agent || '').localeCompare(String(b.agent || ''))
+      || String(a.model || '').localeCompare(String(b.model || ''))
+      || String(a.title || '').localeCompare(String(b.title || ''));
+  }
 
-    const currentN = Math.max(1, Number(task.attempt != null ? task.attempt : (planTask && planTask.attempt)) || 1);
-    const currentAid = String(task.attemptId || `${taskId}#${currentN}`);
-    if (!seenIds.has(currentAid)) {
-      seenIds.add(currentAid);
-      merged.push({
-        attempt: currentN,
-        attemptId: currentAid,
-        agent: task.agent != null ? String(task.agent) : (planTask && planTask.agent ? String(planTask.agent) : null),
+  function compareTaskRows(a, b) {
+    const na = Number(a.attempt) || 0;
+    const nb = Number(b.attempt) || 0;
+    if (nb !== na) return nb - na;
+    const ta = latestMs([a.updatedAt, a.endedAt, a.startedAt, a.assignedAt]);
+    const tb = latestMs([b.updatedAt, b.endedAt, b.startedAt, b.assignedAt]);
+    if (ta !== tb) {
+      if (tb == null) return -1;
+      if (ta == null) return 1;
+      return tb - ta;
+    }
+    const da = Array.isArray(a.dependsOn) ? a.dependsOn.length : 0;
+    const db = Array.isArray(b.dependsOn) ? b.dependsOn.length : 0;
+    if (db !== da) return db - da;
+    const ha = Array.isArray(a.attempts) ? a.attempts.length : 0;
+    const hb = Array.isArray(b.attempts) ? b.attempts.length : 0;
+    if (hb !== ha) return hb - ha;
+    return String(a.attemptId || '').localeCompare(String(b.attemptId || ''))
+      || String(a.label || a.title || '').localeCompare(String(b.label || b.title || ''));
+  }
+
+  function earliestIso(values) {
+    let best = null;
+    for (const v of values) {
+      const ms = toMs(v);
+      if (ms != null && (best == null || ms < best)) best = ms;
+    }
+    return best == null ? null : new Date(best).toISOString();
+  }
+
+  function collectAttemptsForTaskRows(taskId, rows, planTask, warnings) {
+    const byAttemptId = new Map();
+    const pushCandidate = (cand) => {
+      if (!byAttemptId.has(cand.attemptId)) byAttemptId.set(cand.attemptId, []);
+      byAttemptId.get(cand.attemptId).push(cand);
+    };
+
+    const currentRefs = [];
+    for (const task of rows) {
+      const rawHistory = Array.isArray(task.attempts) ? task.attempts : [];
+      for (let i = 0; i < rawHistory.length; i++) {
+        const a = rawHistory[i];
+        if (!a || typeof a !== 'object') continue;
+        const n = Math.max(1, Number(a.n != null ? a.n : a.attempt) || (i + 1));
+        const aid = String(a.id || a.attemptId || `${taskId}#${n}`);
+        pushCandidate({
+          attempt: n,
+          attemptId: aid,
+          agent: a.agent != null ? String(a.agent) : null,
+          fallbackAgent: task.agent != null ? String(task.agent) : null,
+          model: a.model != null ? String(a.model) : null,
+          title: a.title || a.label || null,
+          lifecycle: a.lifecycle || null,
+          rawState: a.state || null,
+          accepted: a.accepted === true,
+          reviewState: a.review && a.review.state ? a.review.state : null,
+          startedAt: a.startedAt || null,
+          endedAt: a.endedAt || null,
+          updatedAt: a.updatedAt || a.endedAt || a.startedAt || null,
+          cost: extractCost(a),
+          fromTopLevel: false
+        });
+      }
+
+      const rowN = Math.max(1, Number(task.attempt != null ? task.attempt : (planTask && planTask.attempt)) || 1);
+      const rowAid = String(task.attemptId || `${taskId}#${rowN}`);
+      const rowTs = latestMs([task.updatedAt, task.endedAt, task.startedAt, task.assignedAt]);
+      currentRefs.push({ n: rowN, aid: rowAid, ts: rowTs });
+
+      pushCandidate({
+        attempt: rowN,
+        attemptId: rowAid,
+        agent: task.agent != null ? String(task.agent) : null,
+        fallbackAgent: planTask && planTask.agent ? String(planTask.agent) : null,
         model: task.model != null ? String(task.model) : null,
-        title: task.label || task.title || task.objective || (planTask && (planTask.objective || planTask.title)) || null,
+        title: task.label || task.title || task.objective || null,
         lifecycle: task.lifecycle || null,
-        rawState: task.state || (planTask && planTask.state) || null,
-        planState: planTask && planTask.state ? String(planTask.state) : null,
-        accepted: task.accepted === true || (planTask && planTask.state === 'accepted'),
+        rawState: task.state || null,
+        accepted: task.accepted === true,
         reviewState: task.review && task.review.state ? task.review.state : null,
         startedAt: task.startedAt || null,
         endedAt: task.endedAt || null,
+        updatedAt: task.updatedAt || task.endedAt || task.startedAt || task.assignedAt || null,
         cost: extractCost(task),
-        isCurrent: true
+        fromTopLevel: true
       });
-    } else {
-      // If current attempt was already in attempts[], mark the matching entry as current and enrich missing fields.
-      const existing = merged.find((m) => m.attemptId === currentAid);
-      if (existing) {
-        existing.isCurrent = true;
-        existing.planState = planTask && planTask.state ? String(planTask.state) : null;
-        if (!existing.model && task.model) existing.model = String(task.model);
-        if (!existing.title && (task.label || task.title || task.objective)) existing.title = task.label || task.title || task.objective;
-        if (task.accepted === true) existing.accepted = true;
-        if (existing.cost == null) existing.cost = extractCost(task);
+    }
+
+    currentRefs.sort((a, b) => {
+      if (b.n !== a.n) return b.n - a.n;
+      if (a.ts !== b.ts) {
+        if (b.ts == null) return -1;
+        if (a.ts == null) return 1;
+        return b.ts - a.ts;
       }
+      return a.aid.localeCompare(b.aid);
+    });
+    const maxCurrentN = currentRefs.length ? currentRefs[0].n : 1;
+    const currentAttemptId = currentRefs.length ? currentRefs[0].aid : null;
+
+    const merged = [];
+    for (const [aid, candidates] of byAttemptId.entries()) {
+      const sorted = candidates.slice().sort(compareAttemptCandidates);
+      const isCurrent = aid === currentAttemptId;
+      const primary = sorted[0];
+
+      const pickFirst = (getter) => {
+        for (const c of sorted) {
+          const val = getter(c);
+          if (val != null && val !== '') return val;
+        }
+        return null;
+      };
+
+      const agent = pickFirst((c) => c.agent)
+        || pickFirst((c) => c.fallbackAgent)
+        || (planTask && planTask.agent ? String(planTask.agent) : null);
+      const model = pickFirst((c) => c.model)
+        || (isCurrent && planTask && planTask.model ? String(planTask.model) : null);
+      const title = pickFirst((c) => c.title)
+        || (isCurrent && planTask ? (planTask.objective || planTask.title || null) : null);
+      const lifecycle = pickFirst((c) => c.lifecycle);
+      const rawState = pickFirst((c) => c.rawState)
+        || (isCurrent && planTask && planTask.state ? String(planTask.state) : null);
+      const planState = isCurrent && planTask && planTask.state ? String(planTask.state) : null;
+      const accepted = sorted.some((c) => c.accepted)
+        || (isCurrent && Boolean(planTask && planTask.state === 'accepted'));
+      const reviewState = pickFirst((c) => c.reviewState);
+      const startedAt = earliestIso(sorted.map((c) => c.startedAt)) || pickFirst((c) => c.startedAt);
+      const latestEndedMs = latestMs(sorted.map((c) => c.endedAt));
+      const endedAt = latestEndedMs != null ? new Date(latestEndedMs).toISOString() : pickFirst((c) => c.endedAt);
+      const cost = pickFirst((c) => c.cost);
+
+      merged.push({
+        attempt: Math.max(...sorted.map((c) => c.attempt)),
+        attemptId: aid,
+        agent,
+        model,
+        title,
+        lifecycle,
+        rawState,
+        planState,
+        accepted,
+        reviewState,
+        startedAt,
+        endedAt,
+        cost,
+        isCurrent
+      });
     }
 
     merged.sort((a, b) => a.attempt - b.attempt || a.attemptId.localeCompare(b.attemptId));
 
     const minN = merged.length ? merged[0].attempt : 1;
-    const maxN = merged.length ? Math.max(currentN, merged[merged.length - 1].attempt) : 1;
-    const capped = task.attemptsTruncated === true || task.attemptsCapped === true || minN > 1 || merged.length < maxN;
+    const maxN = merged.length ? Math.max(maxCurrentN, merged[merged.length - 1].attempt) : 1;
+    const anyTruncated = rows.some((r) => r.attemptsTruncated === true || r.attemptsCapped === true);
+    const capped = anyTruncated || minN > 1 || merged.length < maxN;
     if (capped) {
       warnings.push(`Task ${taskId}: attempt history is capped (${merged.length} of ${maxN} attempts recorded; earliest is #${minN})`);
     }
@@ -647,7 +778,7 @@
       }
     }
 
-    const liveTasksById = new Map();
+    const liveTaskRowsById = new Map();
     const liveTaskOrder = [];
     const belongingTaskRows = [];
     for (const t of tasks) {
@@ -667,37 +798,47 @@
         || branchBelongs;
       if (!belongs) continue;
       belongingTaskRows.push(t);
-      if (!liveTasksById.has(id)) liveTaskOrder.push(id);
-      liveTasksById.set(id, t);
+      if (!liveTaskRowsById.has(id)) {
+        liveTaskOrder.push(id);
+        liveTaskRowsById.set(id, []);
+      }
+      liveTaskRowsById.get(id).push(t);
     }
 
     // Resolve live dispatch tasks back to their recorded plan tasks via planTaskId or recorded branch/worktree.
     const liveToPlanTaskId = new Map();
     const planTaskToLiveIds = new Map();
     for (const id of liveTaskOrder) {
-      const t = liveTasksById.get(id);
+      const rows = (liveTaskRowsById.get(id) || []).slice().sort(compareTaskRows);
       let matchedPlanId = null;
       if (planTasksById.has(id)) {
         matchedPlanId = id;
-      } else if (t.planTaskId && planTasksById.has(String(t.planTaskId))) {
-        matchedPlanId = String(t.planTaskId);
       } else {
-        const wt = taskWorktree(t);
-        const br = t.branch ? String(t.branch) : null;
-        const tp = taskProject(t);
-        const projectOk = !selected.project || !tp || selected.project === tp;
-        if (projectOk) {
-          const candidateIds = new Set();
+        for (const t of rows) {
+          if (t.planTaskId && planTasksById.has(String(t.planTaskId))) {
+            matchedPlanId = String(t.planTaskId);
+            break;
+          }
+        }
+      }
+      if (!matchedPlanId) {
+        const candidateIds = new Set();
+        for (const t of rows) {
+          const wt = taskWorktree(t);
+          const br = t.branch ? String(t.branch) : null;
+          const tp = taskProject(t);
+          const projectOk = !selected.project || !tp || selected.project === tp;
+          if (!projectOk) continue;
           if (br && branchToTaskIds.has(br)) {
             for (const cid of branchToTaskIds.get(br)) candidateIds.add(cid);
           }
           if (wt && worktreeToTaskIds.has(wt)) {
             for (const cid of worktreeToTaskIds.get(wt)) candidateIds.add(cid);
           }
-          const planCandidates = [...candidateIds].filter((cid) => planTasksById.has(cid));
-          if (planCandidates.length === 1) {
-            matchedPlanId = planCandidates[0];
-          }
+        }
+        const planCandidates = [...candidateIds].filter((cid) => planTasksById.has(cid));
+        if (planCandidates.length === 1) {
+          matchedPlanId = planCandidates[0];
         }
       }
       if (matchedPlanId) {
@@ -736,9 +877,10 @@
     const orcaRunByTaskId = new Map();
     const bareOrcaTasks = new Map();
     for (const tid of orderedTaskIds) {
-      const live = liveTasksById.get(tid);
+      const rows = liveTaskRowsById.get(tid) || [];
       const parsed = parseOrcaTaskId(tid);
-      const runId = parsed ? parsed.runId : (live && live.sourceKind === 'orca' && live.runId ? String(live.runId) : null);
+      const orcaRow = rows.find((r) => r && r.sourceKind === 'orca' && r.runId);
+      const runId = parsed ? parsed.runId : (orcaRow ? String(orcaRow.runId) : null);
       if (runId) {
         orcaRunByTaskId.set(tid, runId);
         if (parsed) {
@@ -748,13 +890,91 @@
       }
     }
 
-    // Index open gates by attemptId and taskId (resolving plan-task aliases and unambiguous Orca bare IDs).
+    // Index open gates by attemptId and taskId (resolving recorded runIds first and rejecting
+    // bare IDs that are ambiguous across supplied tasks/runs).
     const openGates = gates.filter(isGateOpen);
     const gatesByAttemptId = new Map();
     const gatesByTaskId = new Map();
     const matchedGateRefs = new Set();
 
+    const collectGateBareMatches = (bareId, includeExternal) => {
+      const candidates = new Map();
+      if (knownTaskIds.has(bareId)) {
+        candidates.set(`sel:${bareId}`, {
+          taskId: bareId,
+          runId: orcaRunByTaskId.get(bareId) || null,
+          selected: true
+        });
+      } else if (planTaskToLiveIds.has(bareId)) {
+        const targets = planTaskToLiveIds.get(bareId);
+        const targetId = targets[targets.length - 1];
+        candidates.set(`sel:${targetId}`, {
+          taskId: targetId,
+          runId: orcaRunByTaskId.get(targetId) || null,
+          selected: true
+        });
+      }
+      for (const m of (bareOrcaTasks.get(bareId) || [])) {
+        candidates.set(`sel:${m.taskId}`, {
+          taskId: m.taskId,
+          runId: m.runId,
+          selected: true
+        });
+      }
+      if (includeExternal) {
+        for (const t of tasks) {
+          const tid = t && (t.id || t.taskId) ? String(t.id || t.taskId) : null;
+          if (!tid || knownTaskIds.has(tid)) continue;
+          const parsed = parseOrcaTaskId(tid);
+          if (parsed && parsed.bareId === bareId) {
+            candidates.set(`ext:${tid}`, {
+              taskId: tid,
+              runId: parsed.runId,
+              selected: false
+            });
+          } else if (tid === bareId || (t.planTaskId && String(t.planTaskId) === bareId)) {
+            const objKey = t.objectiveId
+              ? String(t.objectiveId)
+              : (t.planId ? String(t.planId) : (t.project ? String(t.project) : 'external'));
+            const rId = t.sourceKind === 'orca' && t.runId ? String(t.runId) : null;
+            candidates.set(`ext:${objKey}:${tid}`, {
+              taskId: tid,
+              runId: rId,
+              selected: false
+            });
+          }
+        }
+        for (const p of plans) {
+          const pObjId = String(p.objectiveId || p.id);
+          if (pObjId === selected.id) continue;
+          for (const pt of (Array.isArray(p.tasks) ? p.tasks : [])) {
+            const ptid = pt && (pt.id || pt.taskId) ? String(pt.id || pt.taskId) : null;
+            if (!ptid) continue;
+            const parsed = parseOrcaTaskId(ptid);
+            if (parsed && parsed.bareId === bareId) {
+              candidates.set(`ext:${ptid}`, {
+                taskId: ptid,
+                runId: parsed.runId,
+                selected: false
+              });
+            } else if (ptid === bareId) {
+              const key = `ext:${pObjId}:${ptid}`;
+              if (!candidates.has(key)) {
+                candidates.set(key, {
+                  taskId: ptid,
+                  runId: null,
+                  selected: false
+                });
+              }
+            }
+          }
+        }
+      }
+      return [...candidates.values()];
+    };
+
     for (const gate of openGates) {
+      if (gate.objectiveId && String(gate.objectiveId) !== selected.id) continue;
       if (gate.attemptId) {
         const aid = String(gate.attemptId);
         if (!gatesByAttemptId.has(aid)) gatesByAttemptId.set(aid, []);
@@ -763,21 +983,32 @@
       const gtid = gateTaskId(gate);
       if (gtid) {
         let targetTaskId = null;
-        if (knownTaskIds.has(gtid)) {
-          targetTaskId = gtid;
-        } else if (planTaskToLiveIds.has(gtid)) {
-          const targets = planTaskToLiveIds.get(gtid);
-          targetTaskId = targets[targets.length - 1];
-        } else if (gate.runId) {
-          const qualified = `orca:${String(gate.runId)}:${gtid}`;
-          if (knownTaskIds.has(qualified)) targetTaskId = qualified;
+        const explicitGateRunId = (gate.runId || gate.run) ? String(gate.runId || gate.run) : null;
+        if (parseOrcaTaskId(gtid)) {
+          if (knownTaskIds.has(gtid)) targetTaskId = gtid;
+        } else if (explicitGateRunId) {
+          const qualified = `orca:${explicitGateRunId}:${gtid}`;
+          if (knownTaskIds.has(qualified)) {
+            targetTaskId = qualified;
+          } else if (planTaskToLiveIds.has(qualified)) {
+            const targets = planTaskToLiveIds.get(qualified);
+            targetTaskId = targets[targets.length - 1];
+          }
         } else {
-          const orcaMatches = bareOrcaTasks.get(gtid) || [];
-          const distinctRuns = [...new Set(orcaMatches.map((m) => m.runId))].sort();
-          if (orcaMatches.length === 1) {
-            targetTaskId = orcaMatches[0].taskId;
-          } else if (distinctRuns.length > 1) {
-            warnings.push(`Gate${gate.id ? ' ' + gate.id : ''}: bare taskId "${gtid}" matches multiple Orca runs (${distinctRuns.join(', ')}); cannot assign without runId`);
+          const allMatches = collectGateBareMatches(gtid, !gate.objectiveId);
+          const selectedMatches = allMatches.filter((m) => m.selected);
+          if (selectedMatches.length > 0) {
+            if (allMatches.length === 1) {
+              targetTaskId = selectedMatches[0].taskId;
+            } else {
+              const distinctRuns = [...new Set(allMatches.map((m) => m.runId).filter(Boolean))].sort();
+              if (distinctRuns.length > 1) {
+                warnings.push(`Gate${gate.id ? ' ' + gate.id : ''}: bare taskId "${gtid}" matches multiple Orca runs (${distinctRuns.join(', ')}); cannot assign without runId`);
+              } else {
+                const matchLabels = [...new Set(allMatches.map((m) => m.taskId))].sort();
+                warnings.push(`Gate${gate.id ? ' ' + gate.id : ''}: bare taskId "${gtid}" matches multiple tasks (${matchLabels.join(', ')}); cannot assign without runId`);
+              }
+            }
           }
         }
         if (targetTaskId) {
@@ -814,7 +1045,7 @@
       recordAttemptCost(currentAid, t);
     }
     for (const taskId of orderedTaskIds) {
-      if (liveTasksById.has(taskId)) continue;
+      if (liveTaskRowsById.has(taskId)) continue;
       const pt = planTasksById.get(taskId);
       if (!pt) continue;
       const currentN = Math.max(1, Number(pt.attempt) || 1);
@@ -846,28 +1077,61 @@
     const failedNodeIds = new Set();
 
     for (const taskId of orderedTaskIds) {
-      const liveTask = liveTasksById.get(taskId) || null;
+      const liveRows = (liveTaskRowsById.get(taskId) || []).slice().sort(compareTaskRows);
       const planTask = planTasksById.get(liveToPlanTaskId.get(taskId) || taskId) || null;
-      const sourceTask = liveTask || {
-        id: taskId,
-        agent: planTask.agent || null,
-        model: planTask.model || null,
-        label: planTask.objective || planTask.title || taskId,
-        state: planTask.state || 'queued',
-        attempt: planTask.attempt || 1,
-        dependsOn: planTask.dependsOn || [],
-        reviewOf: planTask.reviewOf || null
-      };
+      const effectiveRows = liveRows.length
+        ? liveRows
+        : [{
+          id: taskId,
+          agent: planTask.agent || null,
+          model: planTask.model || null,
+          label: planTask.objective || planTask.title || taskId,
+          state: planTask.state || 'queued',
+          attempt: planTask.attempt || 1,
+          dependsOn: planTask.dependsOn || [],
+          reviewOf: planTask.reviewOf || null
+        }];
 
-      const dependsOnRaw = Array.isArray(sourceTask.dependsOn) && sourceTask.dependsOn.length
-        ? sourceTask.dependsOn
-        : (planTask && Array.isArray(planTask.dependsOn) ? planTask.dependsOn : []);
-      const dependsOn = [...new Set(dependsOnRaw.map(String).filter(Boolean))];
-      const rawReviewOf = sourceTask.reviewOf || (planTask && planTask.reviewOf) || null;
+      const dependsOnCollected = [];
+      for (const r of effectiveRows) {
+        if (Array.isArray(r.dependsOn)) {
+          for (const d of r.dependsOn) {
+            const s = String(d);
+            if (s && !dependsOnCollected.includes(s)) dependsOnCollected.push(s);
+          }
+        }
+      }
+      if (!dependsOnCollected.length && planTask && Array.isArray(planTask.dependsOn)) {
+        for (const d of planTask.dependsOn) {
+          const s = String(d);
+          if (s && !dependsOnCollected.includes(s)) dependsOnCollected.push(s);
+        }
+      }
+      const dependsOn = dependsOnCollected;
+
+      let rawReviewOf = null;
+      for (const r of effectiveRows) {
+        if (r.reviewOf) {
+          rawReviewOf = r.reviewOf;
+          break;
+        }
+      }
+      if (!rawReviewOf && planTask && planTask.reviewOf) {
+        rawReviewOf = planTask.reviewOf;
+      }
+
+      let taskFallbackTitle = null;
+      for (const r of effectiveRows) {
+        const t = r.label || r.title || r.objective;
+        if (t) {
+          taskFallbackTitle = t;
+          break;
+        }
+      }
 
       taskMetaById.set(taskId, { dependsOn, rawReviewOf });
 
-      const rawAttempts = collectAttemptsForTask(sourceTask, planTask, warnings);
+      const rawAttempts = collectAttemptsForTaskRows(taskId, effectiveRows, planTask, warnings);
       const taskNodes = [];
 
       for (let i = 0; i < rawAttempts.length; i++) {
@@ -893,7 +1157,7 @@
           hasOpenGate: matchedGates.length > 0
         });
 
-        const title = oneLine(att.title || sourceTask.label || sourceTask.title || sourceTask.objective || (planTask && planTask.objective) || taskId) || taskId;
+        const title = oneLine(att.title || taskFallbackTitle || (planTask && (planTask.objective || planTask.title)) || taskId) || taskId;
         const startedAt = toIso(att.startedAt);
         const endedAt = toIso(att.endedAt);
         const elapsedMs = computeElapsedMs(startedAt, endedAt, presentation.status, nowMs);
@@ -963,6 +1227,21 @@
     }
 
     const resolveTaskRef = (refId, ownerTaskId, explicitRunId = null) => {
+      const scopedRunId = explicitRunId || orcaRunByTaskId.get(ownerTaskId) || null;
+      const isQualified = Boolean(parseOrcaTaskId(refId));
+      if (scopedRunId && !isQualified) {
+        const qualified = `orca:${scopedRunId}:${refId}`;
+        if (attemptsByTaskId.has(qualified)) {
+          return { nodes: attemptsByTaskId.get(qualified), ambiguousRuns: null };
+        }
+        if (planTaskToLiveIds.has(qualified)) {
+          const targets = planTaskToLiveIds.get(qualified);
+          const targetId = targets[targets.length - 1];
+          if (attemptsByTaskId.has(targetId)) {
+            return { nodes: attemptsByTaskId.get(targetId), ambiguousRuns: null };
+          }
+        }
+      }
       if (attemptsByTaskId.has(refId)) {
         return { nodes: attemptsByTaskId.get(refId), ambiguousRuns: null };
       }
@@ -973,12 +1252,7 @@
           return { nodes: attemptsByTaskId.get(targetId), ambiguousRuns: null };
         }
       }
-      const scopedRunId = explicitRunId || orcaRunByTaskId.get(ownerTaskId) || null;
       if (scopedRunId) {
-        const qualified = `orca:${scopedRunId}:${refId}`;
-        if (attemptsByTaskId.has(qualified)) {
-          return { nodes: attemptsByTaskId.get(qualified), ambiguousRuns: null };
-        }
         return { nodes: null, ambiguousRuns: null };
       }
       const orcaMatches = bareOrcaTasks.get(refId) || [];

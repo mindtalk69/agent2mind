@@ -847,6 +847,120 @@ test('B3: bare Orca dependency and gate IDs resolve within the recorded run and 
   assert.equal(gateWarnings.length, 1);
 });
 
+test('B3: Orca task resolves bare dependency inside its recorded run before plain tasks; unscoped gates reject plain-vs-Orca and cross-objective ambiguity', () => {
+  const plainPrep = {
+    id: 'prep',
+    objectiveId: 'obj-plain-orca',
+    label: 'Plain prep',
+    agent: 'codex',
+    lifecycle: 'completed',
+    accepted: true,
+    dependsOn: []
+  };
+  const plainOnly = {
+    id: 'plain-only',
+    objectiveId: 'obj-plain-orca',
+    label: 'Plain only',
+    agent: 'codex',
+    lifecycle: 'completed',
+    accepted: true,
+    dependsOn: []
+  };
+  const orcaPrep = normalizeOrcaTask(
+    { id: 'prep', title: 'Orca prep', status: 'completed', deps: [], updatedAt: '2026-12-15T10:01:00.000Z' },
+    { runId: 'run-a', worker: { dispatch: 'd1', agent: 'codex', startedAt: '2026-12-15T10:00:00.000Z' } }
+  );
+  const orcaDeploy = normalizeOrcaTask(
+    { id: 'deploy', title: 'Orca deploy', status: 'dispatched', deps: ['prep', 'plain-only'], updatedAt: '2026-12-15T10:02:00.000Z' },
+    { runId: 'run-a', worker: { dispatch: 'd2', agent: 'agy', liveness: 'live', startedAt: '2026-12-15T10:01:30.000Z' } }
+  );
+
+  const unscopedGates = normalizeGates([
+    { id: 'g-prep', task: 'prep', status: 'open', question: 'Approve prep?' }
+  ]);
+
+  const tree = buildRunTree({
+    tasks: [
+      plainPrep,
+      plainOnly,
+      { ...orcaPrep, objectiveId: 'obj-plain-orca' },
+      { ...orcaDeploy, objectiveId: 'obj-plain-orca' }
+    ],
+    coordination: {
+      handoffs: [{ id: 'h-po', objectiveId: 'obj-plain-orca', objective: 'Plain vs Orca', lastAt: '2026-12-15T10:02:00.000Z' }],
+      recent: []
+    },
+    gates: unscopedGates
+  }, { objectiveId: 'obj-plain-orca', now: '2026-12-15T10:05:00.000Z' });
+
+  const plainNode = tree.nodes.find((n) => n.taskId === 'prep');
+  const orcaPrepNode = tree.nodes.find((n) => n.taskId === 'orca:run-a:prep');
+  const orcaDeployNode = tree.nodes.find((n) => n.taskId === 'orca:run-a:deploy');
+  const plainOnlyNode = tree.nodes.find((n) => n.taskId === 'plain-only');
+
+  assert.equal(orcaDeployNode.parentId, orcaPrepNode.id);
+  assert.ok(tree.edges.some((e) => e.from === orcaPrepNode.id && e.to === orcaDeployNode.id && e.kind === 'parent'));
+  assert.ok(tree.edges.some((e) => e.from === plainOnlyNode.id && e.to === orcaDeployNode.id && e.kind === 'parent'));
+  assert.ok(!tree.edges.some((e) => e.from === plainNode.id && e.to === orcaDeployNode.id));
+  assert.equal(plainNode.needsOperator, false);
+  assert.equal(plainNode.status, 'accepted');
+  assert.equal(orcaPrepNode.needsOperator, false);
+  assert.equal(tree.summary.openDecisions, 0);
+  assert.ok(tree.warnings.some((w) => w.includes('g-prep') && w.includes('prep')));
+
+  // Run-scoped gate attaches to the Orca run task first, never the plain task.
+  const scopedGateTree = buildRunTree({
+    tasks: [
+      plainPrep,
+      { ...orcaPrep, objectiveId: 'obj-plain-orca' },
+      { ...orcaDeploy, objectiveId: 'obj-plain-orca' }
+    ],
+    coordination: {
+      handoffs: [{ id: 'h-po-scoped', objectiveId: 'obj-plain-orca', objective: 'Plain vs Orca scoped', lastAt: '2026-12-15T10:02:00.000Z' }],
+      recent: []
+    },
+    gates: [{ id: 'g-prep-scoped', taskId: 'prep', runId: 'run-a', status: 'open', question: 'Approve Orca prep?' }]
+  }, { objectiveId: 'obj-plain-orca', now: '2026-12-15T10:05:00.000Z' });
+
+  assert.equal(scopedGateTree.nodes.find((n) => n.taskId === 'prep').needsOperator, false);
+  assert.equal(scopedGateTree.nodes.find((n) => n.taskId === 'orca:run-a:prep').needsOperator, true);
+  assert.equal(scopedGateTree.summary.openDecisions, 1);
+
+  // Bare gate matching prep in two Orca runs assigned to different objectives must not mark the selected objective's prep.
+  const run1Prep = normalizeOrcaTask(
+    { id: 'prep', title: 'Run 1 prep', status: 'dispatched', deps: [], updatedAt: '2026-12-15T10:02:00.000Z' },
+    { runId: 'run-1', worker: { dispatch: 'd1', agent: 'codex', liveness: 'live', startedAt: '2026-12-15T10:00:00.000Z' } }
+  );
+  const run2Prep = normalizeOrcaTask(
+    { id: 'prep', title: 'Run 2 prep', status: 'dispatched', deps: [], updatedAt: '2026-12-15T10:02:00.000Z' },
+    { runId: 'run-2', worker: { dispatch: 'd2', agent: 'codex', liveness: 'live', startedAt: '2026-12-15T10:00:00.000Z' } }
+  );
+  const crossObjGates = normalizeGates([
+    { id: 'g-cross', task: 'prep', status: 'open', question: 'Which objective run?' }
+  ]);
+
+  const crossObjTree = buildRunTree({
+    tasks: [
+      { ...run1Prep, objectiveId: 'obj-1' },
+      { ...run2Prep, objectiveId: 'obj-2' }
+    ],
+    coordination: {
+      handoffs: [
+        { id: 'h-1', objectiveId: 'obj-1', objective: 'Obj 1', lastAt: '2026-12-15T10:02:00.000Z' },
+        { id: 'h-2', objectiveId: 'obj-2', objective: 'Obj 2', lastAt: '2026-12-15T10:01:00.000Z' }
+      ],
+      recent: []
+    },
+    gates: crossObjGates
+  }, { objectiveId: 'obj-1', now: '2026-12-15T10:05:00.000Z' });
+
+  const selectedPrep = crossObjTree.nodes.find((n) => n.taskId === 'orca:run-1:prep');
+  assert.equal(selectedPrep.needsOperator, false);
+  assert.equal(selectedPrep.status, 'running');
+  assert.equal(crossObjTree.summary.openDecisions, 0);
+  assert.ok(crossObjTree.warnings.some((w) => w.includes('g-cross') && w.includes('multiple Orca runs')));
+});
+
 test('B4: failed attempt with an open gate counts in both summary.failed and summary.openDecisions', () => {
   const failedLive = normalizeDispatchTask({
     id: 'demo/agent-codex-fail@2026-12-15T10:00:00.000Z',
@@ -954,4 +1068,95 @@ test('B6: cost resolution across duplicate attemptIds and summation are order-in
   assert.ok(conflictTree.nodes.every((n) => n.cost === null));
   assert.deepEqual(conflictTree.summary.cost, { recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: 1, partial: true });
   assert.ok(conflictTree.warnings.some((w) => w.includes('c#1') && /conflicting/i.test(w)));
+});
+
+test('B6: multiple rows sharing the same taskId preserve the union of attempts, edges and costs in any row order', () => {
+  const fullRow = {
+    id: 'job',
+    objectiveId: 'obj-b6-union',
+    label: 'Run job',
+    agent: 'agy',
+    model: 'gemini-4',
+    lifecycle: 'completed',
+    accepted: true,
+    attempt: 2,
+    attemptId: 'job#2',
+    costUsd: 0.42,
+    startedAt: '2026-12-15T10:02:00.000Z',
+    endedAt: '2026-12-15T10:05:00.000Z',
+    attempts: [
+      {
+        n: 1,
+        id: 'job#1',
+        agent: 'codex',
+        model: 'gpt-5.4',
+        lifecycle: 'failed',
+        costUsd: 0.18,
+        startedAt: '2026-12-15T10:00:00.000Z',
+        endedAt: '2026-12-15T10:01:30.000Z'
+      }
+    ]
+  };
+  const shortRow = {
+    id: 'job',
+    objectiveId: 'obj-b6-union',
+    label: 'Run job',
+    agent: 'agy',
+    model: 'gemini-4',
+    lifecycle: 'completed',
+    accepted: true,
+    attempt: 2,
+    attemptId: 'job#2',
+    costUsd: 0.42,
+    startedAt: '2026-12-15T10:02:00.000Z',
+    endedAt: '2026-12-15T10:05:00.000Z',
+    attempts: []
+  };
+  const coord = {
+    handoffs: [{ id: 'h-b6-union', objectiveId: 'obj-b6-union', objective: 'Row union', lastAt: '2026-12-15T10:05:00.000Z' }],
+    recent: []
+  };
+
+  const fwd = buildRunTree({ tasks: [fullRow, shortRow], coordination: coord, gates: [] }, { objectiveId: 'obj-b6-union', now: FIXTURE_NOW });
+  const rev = buildRunTree({ tasks: [shortRow, fullRow], coordination: coord, gates: [] }, { objectiveId: 'obj-b6-union', now: FIXTURE_NOW });
+
+  assert.deepEqual(rev.nodes, fwd.nodes);
+  assert.deepEqual(rev.edges, fwd.edges);
+  assert.deepEqual(rev.summary, fwd.summary);
+  assert.deepEqual(rev.warnings, fwd.warnings);
+
+  assert.deepEqual(fwd.nodes.map((n) => n.id), ['job#1', 'job#2']);
+  assert.equal(fwd.nodes[0].status, 'failed');
+  assert.equal(fwd.nodes[0].cost, 0.18);
+  assert.equal(fwd.nodes[1].status, 'accepted');
+  assert.equal(fwd.nodes[1].cost, 0.42);
+  assert.equal(fwd.nodes[1].retryOf, 'job#1');
+  assert.deepEqual(fwd.edges, [{ from: 'job#1', to: 'job#2', kind: 'retry' }]);
+  assert.deepEqual(fwd.summary, {
+    running: 0,
+    openDecisions: 0,
+    failed: 1,
+    cost: {
+      recordedUsd: 0.6,
+      attemptsWithCost: 2,
+      attemptsTotal: 2,
+      partial: false
+    }
+  });
+
+  // Conflicting cost for job#2 across rows sharing taskId sets job#2 cost to null + warning while keeping job#1 cost.
+  const conflictingShort = { ...shortRow, costUsd: 0.55 };
+  const cFwd = buildRunTree({ tasks: [fullRow, conflictingShort], coordination: coord, gates: [] }, { objectiveId: 'obj-b6-union', now: FIXTURE_NOW });
+  const cRev = buildRunTree({ tasks: [conflictingShort, fullRow], coordination: coord, gates: [] }, { objectiveId: 'obj-b6-union', now: FIXTURE_NOW });
+
+  assert.deepEqual(cRev, cFwd);
+  assert.equal(cFwd.nodes.find((n) => n.id === 'job#1').cost, 0.18);
+  assert.equal(cFwd.nodes.find((n) => n.id === 'job#2').cost, null);
+  assert.deepEqual(cFwd.summary.cost, {
+    recordedUsd: 0.18,
+    attemptsWithCost: 1,
+    attemptsTotal: 2,
+    partial: true
+  });
+  assert.ok(cFwd.warnings.some((w) => w.includes('job#2') && /conflicting/i.test(w)));
 });
