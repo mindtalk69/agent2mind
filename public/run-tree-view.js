@@ -461,7 +461,7 @@
     const initial = esc(String(node.agent || '?').charAt(0).toUpperCase());
     return `<button type="button" class="rt-card tone-${tone}` +
       `${node.status === 'failed' ? ' is-failed' : ''}${muted ? ' is-muted' : ''}${selected ? ' is-selected' : ''}` +
-      `${branchHasKids(node) ? ' has-kids' : ''}${spawnIndex != null ? ' is-spawn' : ''}"` +
+      `${nodeHasKids(tree, node) ? ' has-kids' : ''}${spawnIndex != null ? ' is-spawn' : ''}"` +
       ` data-rt-node="${esc(node.id)}" role="treeitem" aria-level="${level}" aria-selected="${selected ? 'true' : 'false'}" tabindex="${tabbable ? '0' : '-1'}"` +
       `${expanded == null ? '' : ` aria-expanded="${expanded ? 'true' : 'false'}"`}` +
       `${spawnIndex != null ? ` style="--i:${spawnIndex}"` : ''}` +
@@ -484,9 +484,10 @@
     const latest = list && list.length ? list[list.length - 1] : null;
     const owner = (latest && (latest.agent || latest.title)) || taskId;
     const verb = collapsed ? 'Show' : 'Hide';
+    const unit = descendantCount === 1 ? 'sub-agent' : 'sub-agents';
     return {
       text: collapsed ? `+${descendantCount} >` : `${descendantCount} v`,
-      label: `${verb} ${descendantCount} sub-agents of ${owner}`
+      label: `${verb} ${descendantCount} ${unit} of ${owner}`
     };
   }
 
@@ -717,10 +718,12 @@
   // roving tab stop (`ui.tabId`, defaulting to the selection or the first
   // visible card) is resolved here; arrow keys move it in the controller.
   function renderTree(tree, ui) {
+    // No recorded objective: an empty root stays mounted so live updates can
+    // fill it later. Warnings stay in the model output; the view prints none
+    // here. With an objective and zero attempts the objective card and the
+    // summary strip still render — only the branch columns stay empty.
     if (!tree || !tree.objective) {
-      const warnings = ((tree && tree.warnings) || []).map((w) => `<span>${esc(w)}</span>`).join('');
-      return `<section class="rt" data-rt-root aria-label="Run Tree"><div class="rt-empty">` +
-        `<b>No objective recorded</b><span>Run Tree follows the recorded plans, coordination and tasks; nothing is recorded for this scope yet.</span>${warnings}</div></section>`;
+      return `<section class="rt" data-rt-root aria-label="Run Tree"></section>`;
     }
     const laid = columnsFor(tree);
     const orphans = orphanTaskIds(tree);
@@ -763,7 +766,7 @@
     const dialogKind = ui && (ui.dialog === 'decisions' || ui.dialog === 'failed') ? ui.dialog : null;
     return `<section class="rt" data-rt-root aria-label="Run Tree">` +
       `${renderSummary(tree, view)}${renderObjective(tree)}${renderOrchRow(tree, view)}` +
-      `<div class="rt-cols" role="tree" aria-label="Run attempts">${cols || '<div class="rt-empty"><b>No tasks recorded</b></div>'}</div>` +
+      `<div class="rt-cols" role="tree" aria-label="Run attempts">${cols}</div>` +
       `${renderEdges(tree, view)}` +
       `${dialogKind ? renderDialog(tree, dialogKind) : ''}` +
       `<div class="rt-live sr-only" data-rt-live aria-live="polite" role="status"></div></section>`;
@@ -992,9 +995,11 @@
       return null;
     }
 
-    // Every focusable stop in the tree: cards, branch toggles, header tiles
-    // and the root fold-all control.
-    var FOCUS_SEL = '[data-rt-node],[data-rt-toggle],[data-rt-dialog],[data-rt-toggle-all]';
+    // Roving tab stop inside the tree: cards and branch toggles only. The
+    // header dialog tiles and the root fold-all control stay ordinary
+    // tabbable buttons outside the roving order, so Tab reaches them in
+    // DOM order before the single tree stop.
+    var FOCUS_SEL = '[data-rt-node],[data-rt-toggle]';
 
     function navigationItems() {
       if (!state.root || typeof state.root.querySelectorAll !== 'function') return [];
@@ -1017,7 +1022,12 @@
     function openDialog(kind, opener) {
       if (kind !== 'decisions' && kind !== 'failed') return;
       state.dialog = kind;
-      if (opener) state.tabItem = itemIdentity(opener);
+      // The invoking tile stays an ordinary tab stop outside the roving
+      // order: never move the tree's single tabindex="0" onto it.
+      const openerItem = itemIdentity(opener);
+      if (openerItem && (openerItem.type === 'node' || openerItem.type === 'toggle')) {
+        state.tabItem = openerItem;
+      }
       paint();
       syncRovingItem();
       focusCloseButton();
@@ -1121,8 +1131,7 @@
       const all = target.closest('[data-rt-toggle-all]');
       if (all) {
         stop();
-        state.tabItem = itemIdentity(all);
-        syncRovingItem();
+        // Fold-all stays an ordinary tab stop: the roving stop does not move.
         toggleAll();
         return;
       }
@@ -1366,6 +1375,11 @@
       const prevTree = state.tree;
       state.prevTree = prevTree || null;
       state.tree = incoming;
+      // A live tick may land mid-fade: keep branches already settling so the
+      // intermediate update does not cancel their fold. Membership is
+      // re-checked against the new tree below; only still-settled open
+      // branches survive.
+      const inFlight = (state.settling || []).slice();
       clearSettleTimer();
       // A pin lapses when new open work arrives in that branch: a later
       // settle pass may fold it again once it finishes.
@@ -1380,22 +1394,37 @@
         }
       }
       if (prevTree && state.tree) {
-        const fresh = settleCandidates(prevTree, state.tree)
-          .filter((id) => !collapsed[id] && !state.pinOpen.has(id));
-        if (fresh.length && state.root) {
+        const open = (id) => !collapsed[id] && !state.pinOpen.has(id);
+        // Branches already fading stay fading while their new tree is still
+        // fully settled: the intermediate tick carries no new transition, so
+        // the prev/next diff alone would name nothing and the branch would
+        // snap back open.
+        const stillSettled = inFlight.filter((id) => {
+          if (!open(id)) return false;
+          const members = branchMemberIds(state.tree, id);
+          if (!members.length) return false;
+          const byId = new Map((state.tree.nodes || []).filter(Boolean).map((n) => [n.id, n]));
+          const nodes = members.map((mid) => byId.get(mid)).filter(Boolean);
+          return nodes.length === members.length
+            && nodes.every((n) => SETTLED_OK[n.status])
+            && !nodes.some((n) => n.status === 'failed' || n.needsOperator);
+        });
+        const fresh = settleCandidates(prevTree, state.tree).filter(open);
+        const pending = [...new Set([...stillSettled, ...fresh])];
+        if (pending.length && state.root) {
           if (reducedMotion()) {
-            for (const id of fresh) {
+            for (const id of pending) {
               try { onToggle(id); } catch {}
             }
             paint();
             return;
           }
-          state.settling = fresh;
+          state.settling = pending;
           paint();
           state.settleTimer = setTimeout(() => {
             state.settleTimer = null;
             state.settling = [];
-            for (const id of fresh) {
+            for (const id of pending) {
               try { onToggle(id); } catch {}
             }
             paint();

@@ -198,6 +198,74 @@ Verification:
 - Full: `bash -lc 'npm test'` — 2880/2880 pass, 0 failures (fix 2 adds
   4 tests).
 
+## Fix 3 (2026-12-16): agy real-Chromium findings (reject) + empty-state request
+
+Verdict `tasks/reviews/run-tree-rt4b-agy-review-2026-12-16.verdict.json`
+(reject): one blocking keyboard finding (B1), two should-fix (S1, S2),
+one note (N1, no change). Plus the operator empty-state request
+(`tasks/run-tree-rt4b-empty-state.md`: drop the "No tasks recorded" box
+too) and the "Show 1 sub-agent" singular. All in
+`public/run-tree-view.js`; no `public/app.js`, `public/style.css` or
+`public/run-tree-model.js` change.
+
+- B1 (blocking): `FOCUS_SEL` covered `[data-rt-dialog]` and
+  `[data-rt-toggle-all]`, so `syncRovingItem()` put the only `tabindex="0"`
+  on the Needs-you tile while `onKey()` only handled
+  `[data-rt-node],[data-rt-toggle]`. Fix: the roving list is cards and
+  branch toggles only (`FOCUS_SEL =
+  '[data-rt-node],[data-rt-toggle]'`); header dialog tiles and the root
+  fold-all control stay ordinary tabbable buttons in DOM order before the
+  single tree stop. `openDialog`/`toggle-all` click paths no longer move
+  `state.tabItem` onto header identities.
+- S1 (should-fix): a live tick (`runtreeAfterPaint` → `update()`) during
+  the 450 ms fade called `clearSettleTimer()` and the prev/next diff was
+  empty, snapping the branch back open. Fix: `update()` carries the
+  in-flight `state.settling` list across the timer reset and re-checks each
+  branch against the new tree (still fully settled, open, unpinned); the
+  surviving set re-fades on a fresh timer and still commits the fold.
+- S2 (should-fix): `renderCard` used `branchHasKids(node)` (attempt count)
+  for `.has-kids`. Fix: `nodeHasKids(tree, node)` (recorded child/review
+  edges), so the failed retry predecessor `task-a#1` loses its connector
+  dot while the branch owner keeps it.
+- S3 (operator): `renderTree` with no objective returns only
+  `<section class="rt" data-rt-root aria-label="Run Tree"></section>` —
+  the "No objective recorded / follows the recorded plans" box and the
+  printed `tree.warnings` (incl. "No recorded objective found") are gone
+  from the view; `tree.warnings` stays in the model. With an objective and
+  0 attempts the objective card and summary strip render with empty
+  `.rt-cols` — the "No tasks recorded" box is gone. "Run Tree failed to
+  render" and the app-level "Run Tree unavailable" error states (the only
+  remaining `.rt-empty` users) are untouched, so no CSS change.
+- Plural: `foldLabel` reads "Show/Hide 1 sub-agent of …" for one,
+  "sub-agents" otherwise.
+- N1: no change — full `renderArchitecture()` repaints still drop focus
+  to BODY before `remount()` (existing RT1/RT2 behaviour).
+
+Verification:
+
+- New tests (`test/run-tree-view.test.mjs`, 7): B1 fresh-mount Tab order
+  (Needs you → Failed → fold-all → first card in the real markup, one
+  `tabindex="0"` on the first tree node, header buttons carry no roving
+  tabindex, ArrowDown moves within cards through a DOM-faithful stub);
+  S1 live-tick-mid-fade through the app wiring (`runtreeAfterPaint()` at
+  100 ms, branch still ends folded); S2 leaf-retry dot (pure
+  `nodeHasKids` + rendered `has-kids` on `task-a#2` only); S3 bare-root
+  empty states (null/undefined/warnings-only, model keeps its warning),
+  objective-with-0-attempts (card + summary, no placeholder), and
+  mount-empty-then-fill; singular/plural `foldLabel`. All 7 fail on the
+  pre-fix head (11 failures with the 4 updated assertions below), all
+  pass after.
+- Changed assertions (fix-3 only): the two `Show 1 sub-agents of agy`
+  strings → `Show 1 sub-agent of agy`, B2 count regex → `sub-agents?`,
+  and both `querySelectorAll` stubs rewritten selector-aware (roving
+  selector answers cards/toggles only; header buttons answer their own
+  selectors and are asserted never stamped with a roving tabindex).
+- Targeted: `node --test test/run-tree-view.test.mjs` — 41/41 pass;
+  `node --test test/run-tree-model.test.mjs
+  test/architecture-view.test.mjs` — 81/81 pass.
+- Full: `bash -lc 'npm test'` — 2887/2887 pass, 0 failures (fix 3 adds
+  7 tests).
+
 ## Left for the reviewer (not run here)
 
 Real-Chromium check at 1200, 640 and 390px, scale 1 and 0.63, with the RT3 fixture
