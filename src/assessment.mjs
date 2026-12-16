@@ -69,9 +69,11 @@ const UNSURE_POLICY_DEFAULTS = Object.freeze({
 const STATUS_ERROR_LIMIT = 5;
 const ORPHAN_GRACE_MS = 2 * 60 * 1000;
 const ORPHAN_CONFIRM_MS = 60 * 1000;
+const AVAILABILITY_REASSESSMENT = 'model availability or capabilities changed';
 
 export const ASSESSMENT_DEFAULTS = Object.freeze({
   assessmentTtlMs: 6 * 60 * 60 * 1000,  // a qualified assessment is re-run after this
+  reassessCooldownMs: 5 * 60 * 1000,   // minimum interval for non-urgent availability changes
   policyTtlMs: 24 * 60 * 60 * 1000,     // JEV-reviewed routine policy lifetime
   leaseMs: 5 * 60 * 1000,               // a running job is resumable after this
   maxCandidates: 3,                     // external lookups are made for this many lanes
@@ -105,6 +107,20 @@ const sha = (value, n = 16) => createHash('sha256').update(typeof value === 'str
 const list = (v) => (Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : v == null || v === '' ? [] : [String(v)]);
 const slug = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'task';
 const iso = (ms) => new Date(ms).toISOString();
+function waitReportKey({ state, requires = [], summary, steps }) {
+  const wait = [state, [...requires].sort()];
+  if (state === 'qualified' && requires.includes('dispatch-authorization')) return JSON.stringify(wait);
+  if (['blocked', 'awaiting-orchestrator', 'needs-clarification', 'dispatch-unknown'].includes(state)) {
+    const { agent, model } = steps?.local?.proposed ?? {};
+    const { outcome, jevOutcome, jevClass, level, error, probability, confidence, inScope } = steps?.jev ?? {};
+    return JSON.stringify([...wait, agent, model, sha([
+      summary, outcome, jevOutcome, jevClass, level, error, probability, confidence, inScope
+    ])]);
+  }
+  return null;
+}
+const sameAssessmentRecord = (current, expected) => current?.id === expected.id &&
+  current.run === expected.run && current.updatedAt === expected.updatedAt && current.state === expected.state;
 const pendingGateReviewOf = (job) => job?.task?.reviewOf && PENDING_GATE_REVIEW_STATES.has(job.state)
   && job.steps?.dispatch == null ? job.task.reviewOf : null;
 const verifyingReviewAttempt = (parent, reviewOf, job) => parent?.state === 'verifying' && parent.run === reviewOf.run
@@ -587,7 +603,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     // Atomic submit: an identical task revision is never queued twice.
-    submit(inputTask, { now = Date.now(), reassess = false, carry = null, sourceEventId = null, gateReplacement = null } = {}) {
+    submit(inputTask, { now = Date.now(), reassess = false, carry = null, sourceEventId = null, gateReplacement = null, expected = null } = {}) {
       const task = structuredClone(inputTask);
       const submittedCarry = carry == null ? carry : structuredClone(carry);
       return withStoreLock('submit', () => {
@@ -609,6 +625,11 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const revision = taskRevision(task);
         const id = `asm-${slug(task.id)}-${revision}`;
         const existing = all.get(id);
+        // A tick may race another supervisor or an operator decision.
+        if (expected && (!sameAssessmentRecord(all.get(expected.id), expected)
+          || (existing && existing.id !== expected.id))) {
+          return { job: structuredClone(existing ?? null), duplicate: true };
+        }
         let parent, gate, failed, slot;
         if (gateReplacement) {
           parent = all.get(task.reviewOf.assessmentId);
@@ -651,7 +672,14 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
           const outcomes = [...latestCreditOutcomes([existing]).values()];
           if (outcomes.length) job.previousCreditOutcomes = outcomes;
         }
-        if (reassess && existing) job.reassessReason = reassess === true ? 'reassessment requested' : String(reassess);
+        const previous = existing ?? expected;
+        if (previous?.lastAvailabilityReassessedAt) job.lastAvailabilityReassessedAt = previous.lastAvailabilityReassessedAt;
+        if (reassess && previous) {
+          job.reassessReason = reassess === true ? 'reassessment requested' : String(reassess);
+          if (expected && reassess === AVAILABILITY_REASSESSMENT) job.lastAvailabilityReassessedAt = iso(now);
+          const previousWait = previous.reportedAt && waitReportKey(previous);
+          if (previousWait) job.previousWait = previousWait;
+        }
         if (submittedCarry) job.pendingOverride = submittedCarry;
         writeDelivery(task, sourceEventId, job, now);
         // An older open revision of the same task is superseded, not deleted.
@@ -881,6 +909,20 @@ export function capabilitiesHash(caps) {
     (a.models || []).filter((m) => m.available !== false).map((m) => [m.id, m.available ?? null]).sort()]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
 }
 
+function snapshotReadyModels(caps) {
+  const ready = new Map();
+  for (const agent of caps?.agents || []) {
+    if (!agent.enabled || !agent.ready || !agent.dispatchable) continue;
+    const models = new Set(agent.runnable);
+    for (const row of agent.models || []) {
+      if (row.available === true) models.add(row.id);
+      else models.delete(row.id);
+    }
+    ready.set(agent.id, models);
+  }
+  return ready;
+}
+
 /* ---------- 1. local eligibility ------------------------------------------------------------ */
 
 const prefix = (s) => s.replace(/\*+$/, '');
@@ -925,6 +967,22 @@ function pinAuthorizedLane(local, override) {
     local.queued.push(`authorized agent ${namedAgent} is busy`);
   }
   return null;
+}
+
+function rankLocalShortlist(local, rankings, override) {
+  if (local.shortlist.length) {
+    local.shortlist = orderEvidenceShortlist(local.shortlist, rankings);
+    local.proposed = local.shortlist[0];
+  }
+  return pinAuthorizedLane(local, override);
+}
+
+function assignmentInputs(local) {
+  const identity = ({ agent, model }) => JSON.stringify([agent, model]);
+  return {
+    proposed: local.proposed ? identity(local.proposed) : null,
+    eligible: new Set((local.shortlist || []).map(identity))
+  };
 }
 
 const exhaustedLanes = (ineligible) => ineligible
@@ -1253,6 +1311,7 @@ export function createAssessor(overrides = {}) {
   };
   const { store } = deps;
   const orphanSuspects = new Map();
+  let availabilityChecks = new Map();
   const advisoryWork = new Set();
   const advisoryQueue = Symbol('advisory assessment queue');
   let previousPlanIntakeError;
@@ -1392,13 +1451,14 @@ export function createAssessor(overrides = {}) {
     } catch { /* a configuration read must not prevent reporting or deciding a hold */ }
     return resolveOwner({}, {});
   };
-  const emitReport = (job, state, summary, requires, data, blockedDetail) => {
+  const emitReport = (job, state, summary, requires, data, blockedDetail, repeatWait = false) => {
     const owner = projectOwner(job);
     const to = owner.agent;
     data = { ...data, ownerProfile: owner.profile };
     if (blockedDetail !== undefined) {
       emit(job, 'assessment.blocked', { to, status: state, detail: blockedDetail.slice(0, 1000), requires, data });
     }
+    if (repeatWait) return;
     const rec = emit(job, 'supervision.report', {
       to, status: state,
       severity: ['blocked', 'awaiting-orchestrator', 'dispatch-unknown', 'needs-clarification'].includes(state) ? 'high' : 'info',
@@ -1430,10 +1490,17 @@ export function createAssessor(overrides = {}) {
       return next;
     };
     const report = (job, state, summary, { requires = [], data, patch, blockedDetail, ifCurrent } = {}) => {
-      const persistReport = () => persist(job, { state, summary, reportedAt: iso(deps.now()), requires, lease: null, ...patch }, { ifCurrent });
+      const wait = waitReportKey({ state, summary, requires, steps: job.steps });
+      const repeatWait = wait !== null && wait === job.previousWait;
+      const persistReport = () => {
+        const { previousWait, ...current } = job;
+        return persist(current, { state, summary, reportedAt: iso(deps.now()), requires, lease: null, ...patch }, { ifCurrent });
+      };
       const saved = duringRun ? persistReport() : null;
       if (duringRun && !saved) return null;
-      emitReport(saved || job, state, summary, requires, data, blockedDetail);
+      if (!repeatWait || blockedDetail !== undefined) {
+        emitReport(saved || job, state, summary, requires, data, blockedDetail, repeatWait);
+      }
       return saved ?? persistReport();
     };
     const block = (job, detail, requires = ['orchestrator-decision'], state = 'blocked', data = {}) =>
@@ -1723,9 +1790,7 @@ export function createAssessor(overrides = {}) {
         job = stage(job, 'evidence', evidence);
       }
 
-      local.shortlist = orderEvidenceShortlist(local.shortlist, evidence.rankings);
-      local.proposed = local.shortlist[0];
-      pinAuthorizedLane(local, override);
+      rankLocalShortlist(local, evidence.rankings, override);
       job = stage(job, 'local', local);
 
       // interpretation + JEV ------------------------------------------------------------------
@@ -2855,6 +2920,9 @@ export function createAssessor(overrides = {}) {
         }
       } catch { /* the log may be unreadable for this account */ }
       // 2. Drop stale gate reviews before reconsidering qualified jobs.
+      const previousChecks = availabilityChecks;
+      availabilityChecks = new Map();
+      let readyModels;
       for (const job of store.view()) {
         if (advisoryReviewPending(job)) {
           const parent = store.get(job.task.reviewOf.assessmentId);
@@ -2873,16 +2941,55 @@ export function createAssessor(overrides = {}) {
         const local = job.steps.local || {};
         const fleet = deps.readFleet(job.task.projectRoot);
         const override = orchestratorOverride(job);
+        const memo = previousChecks.get(job.id);
+        const checks = memo && sameAssessmentRecord(job, memo.job) ? memo.checks : null;
+        if (checks) availabilityChecks.set(job.id, memo);
         let reason = null;
         if (fleet.ok && local.fleetHash && fleet.hash !== local.fleetHash) reason = 'fleet assignment changed';
-        else if (capsHash && local.capsHash && capsHash !== local.capsHash) reason = 'model availability or capabilities changed';
         else if (registryVersion && local.registryVersion && registryVersion !== local.registryVersion) reason = `capability evidence changed (snapshot ${local.registryVersion} -> ${registryVersion})`;
         else if (job.reportedAt && now - Date.parse(job.reportedAt) > deps.config.assessmentTtlMs) reason = 'assessment expired';
-        else if ((job.requires || []).includes('capacity')) {
-          const current = checkLocalEligibility(job.task, caps, fleet);
-          reason = pinAuthorizedLane(current, override) || (current.status === 'eligible' ? 'capacity freed' : null);
+        else if (caps) {
+          const waitingForCapacity = job.requires?.includes('capacity');
+          const last = job.lastAvailabilityReassessedAt ? Date.parse(job.lastAvailabilityReassessedAt) : -Infinity;
+          const coolingDown = now - last < deps.config.reassessCooldownMs;
+          const capsChanged = local.capsHash && capsHash !== local.capsHash;
+          const proposal = local.proposed ?? local.shortlist?.[0];
+          // A verified pin can still be usable without an advertised model. Let
+          // the full check confirm loss before bypassing a cooldown.
+          if (proposal) readyModels ??= snapshotReadyModels(caps);
+          const suspectedLoss = !!proposal && !readyModels.get(proposal.agent)?.has(proposal.model);
+          const checkAvailability = suspectedLoss || (capsChanged && !coolingDown);
+          // A hidden runnable model can disappear without changing the hash.
+          const availabilityKey = suspectedLoss ? `${capsHash}:proposal-unconfirmed` : capsHash;
+          // Capacity can also change without a new hash, so poll its waiters live.
+          let comparison = !waitingForCapacity && checks?.get(availabilityKey);
+          if (waitingForCapacity || (checkAvailability && !comparison)) {
+            const current = checkLocalEligibility(job.task, caps, fleet);
+            const authorizationHold = rankLocalShortlist(current, job.steps.evidence?.rankings, override);
+            if (waitingForCapacity) {
+              reason = authorizationHold;
+              if (!reason && current.status === 'eligible') reason = 'capacity freed';
+              if (!reason && current.status === 'blocked') reason = AVAILABILITY_REASSESSMENT;
+            }
+            if (!reason && checkAvailability) {
+              comparison = {
+                changed: !isDeepStrictEqual(assignmentInputs(local), assignmentInputs(current)),
+                lostLane: !current.shortlist.length || (proposal && !current.shortlist.some(({ agent, model }) =>
+                  agent === proposal.agent && model === proposal.model))
+              };
+              if (!waitingForCapacity) {
+                if (checks) checks.set(availabilityKey, comparison);
+                else availabilityChecks.set(job.id, { job, checks: new Map([[availabilityKey, comparison]]) });
+              }
+            }
+          }
+          if (!reason && checkAvailability && comparison?.changed
+            && (comparison.lostLane || (capsChanged && !coolingDown))) {
+            reason = AVAILABILITY_REASSESSMENT;
+          }
         }
         if (reason) {
+          availabilityChecks.delete(job.id);
           // Same rule as api.submit for untrusted channels (T17b round-3 N2, T17d): re-check the stored
           // paths before a reassessment resubmits them; a job whose paths no longer pass is held.
           if (isUntrusted(job.task.channel)) {
@@ -2894,7 +3001,7 @@ export function createAssessor(overrides = {}) {
             }
           }
           const availability = reason === 'capacity freed'
-            || reason === 'model availability or capabilities changed'
+            || reason === AVAILABILITY_REASSESSMENT
             || reason === 'assessment expired'
             || String(reason).startsWith('capability evidence changed');
           // A named override still pins the proposal after a fleet change. Its verdict
@@ -2909,7 +3016,7 @@ export function createAssessor(overrides = {}) {
             namedAgent: override.namedAgent ?? job.steps.local?.proposed?.agent ?? null,
             namedModel: override.namedModel ?? job.steps.local?.proposed?.model ?? null
           } : null;
-          const r = store.submit(job.task, { now, reassess: reason, ...(carry ? { carry } : {}) });
+          const r = store.submit(job.task, { now, reassess: reason, expected: job, ...(carry ? { carry } : {}) });
           if (!r.duplicate) triggered.push({ id: r.job.id, reason });
         }
       }
