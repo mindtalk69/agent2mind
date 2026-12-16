@@ -32,6 +32,7 @@ import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
 import { createRegistryStore, createRegistryScheduler, catalogChecks, adviseWorkers, validateAssignment, jevEvidence } from './capability-registry.mjs';
 import { checkDecision } from './jev.mjs';
+import { profileJevOptions } from './assessor.mjs';
 import { codexRateLimits, withProcessSnapshotAsync } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
@@ -740,7 +741,7 @@ const server = http.createServer(async (req, res) => {
           candidates: [`${agent}/${out.model || ''}`],
           evidence: { ...ev, candidates: [{ worker: agent, proposed: true, model: out.model, catalogModel: out.catalogModel, checks: r0.checks, blockers: r0.blockers }] },
           coordination: { project: projects[0], actor: 'dashboard', capabilitySnapshot: snap && snap.version }
-        });
+        }, profileJevOptions(RC.loadRoles()));
       }
       return json(res, 200, { ok: true, ...out });
     }
@@ -1731,7 +1732,7 @@ const server = http.createServer(async (req, res) => {
           const compatible = rows.filter((r) => r.supported);
           const result = await checkDecision({ task: `Assess provider configuration suitability for ${provider.id}`,
             decision: `Bind ${provider.kind} using the local adapters for: ${compatible.map((r) => r.agent).join(', ')}`,
-            candidates: compatible.map((r) => r.agent), evidence: { candidates: compatible } });
+            candidates: compatible.map((r) => r.agent), evidence: { candidates: compatible } }, profileJevOptions(RC.loadRoles()));
           jev = { outcome: result.ok ? result.verdict : 'unavailable',
             detail: result.reasons?.join('; ') || result.hint || result.error || 'No suitability verdict', via: 'jev' };
         } catch (e) { jev = { outcome: 'unavailable', detail: String(e?.message || e), via: 'jev' }; }

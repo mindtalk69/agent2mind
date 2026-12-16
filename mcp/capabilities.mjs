@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { recommendFromCapabilities } from '../src/capabilities.mjs';
 import { evaluateAssignment } from '../src/delegation.mjs';
-import { checkDecision } from '../src/jev.mjs';
+import { checkDecision, redactKey } from '../src/jev.mjs';
+import { profileJevOptions } from '../src/assessor.mjs';
+import { loadRoles } from '../src/role-config.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from '../src/coordination.mjs';
 import { modelgrepLookup, createEvidenceCache } from '../src/model-evidence.mjs';
 import { createAssessor } from '../src/assessment.mjs';
@@ -420,7 +422,7 @@ async function callTool(name, args) {
         actor: args.actor || 'hermes',
         capabilitySnapshot: args.capabilitySnapshot || null
       }
-    });
+    }, profileJevOptions(loadRoles()));
     return textResult({ ...res, context: baseContext(null) });
   }
   if (name === 'report_capability') {
@@ -436,6 +438,7 @@ async function callTool(name, args) {
     const decision = args.decision
       ? String(args.decision)
       : `Use ${agent}${model ? '/' + model : ''} for ${taskType || 'the task'}: ${claim} (source ${source})`;
+    const options = profileJevOptions(loadRoles());
     const jev = await checkDecision({
       task: `Capability evidence: ${claim}`,
       decision,
@@ -446,10 +449,10 @@ async function callTool(name, args) {
         agent,
         detail: `capability evidence check for ${agent}${model ? '/' + model : ''}`
       }
-    });
+    }, options);
     const valid = !!(jev.ok && jev.verdict === 'accept');
     const status = jev.error === 'no_api_key' ? 'unverified_no_key' : valid ? 'validated' : 'unverified';
-    return textResult({
+    return textResult(redactKey({
       ok: true,
       agent, model: model || null, taskType: taskType || null,
       claim, source, fetchedAt, decision, status,
@@ -460,7 +463,7 @@ async function callTool(name, args) {
       },
       handoff: `Capability: ${agent}${model ? '/' + model : ''}${taskType ? ' for ' + taskType : ''} — ${claim} (source ${source}, fetched ${fetchedAt}); JEV: ${jev.verdict || jev.error || 'unavailable'}.`,
       context: baseContext(null)
-    });
+    }, options?.key));
   }
   const caps = readSnapshot();
   if (!caps) return textResult({ error: 'capability snapshot missing', hint: 'Open the agent2mind dashboard or run Apply once so data/capabilities.json is generated.', context: baseContext(null) }, true);

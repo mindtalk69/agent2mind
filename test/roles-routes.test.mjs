@@ -52,12 +52,16 @@ fs.writeFileSync(path.join(dir, 'agents.json'), JSON.stringify({ agents: [
 // listed: object model rows (one with a deployment); free: empty array; legacy: no models key.
 const listedModels = [{ id: 'listed-model-a', deployment: 'dep-a' }, { id: 'listed-model-b' }];
 const opusModels = ['claude-opus-5-5', 'claude-opus-4-6'];
+const vaultKey = 'route-fixture-sumopod-key';
+const jevRequests = [];
 const heldDecisions = new Map();
 const providerServer = http.createServer(async (req, res) => {
-  if (req.url === '/jev') {
+  if (req.url === '/jev' || req.url === '/sumopod/v1/systemone') {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    await heldDecisions.get(JSON.parse(Buffer.concat(chunks)).state.task);
+    const { state, model } = JSON.parse(Buffer.concat(chunks));
+    jevRequests.push({ path: req.url, model, vaultAuth: req.headers.authorization === `Bearer ${vaultKey}` });
+    await heldDecisions.get(state.task);
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ answers: { best: { probabilities: { best: 0.95 }, confidence: 0.9 }, safe: { noul: 0.8 } } }));
     return;
@@ -86,12 +90,14 @@ before(async () => {
     const fetch = globalThis.fetch;
     const routes = {
       'https://api.typesafe.ai/v1/systemone': '${providerBase}/jev',
+      'https://sumopod.invalid/v1/systemone': '${providerBase}/sumopod/v1/systemone',
       'https://api.anthropic.com/v1/models': '${providerBase}/anthropic/v1/models'
     };
     globalThis.fetch = (url, options) => {
       if (url === 'https://api.typesafe.ai/v1/systemone') {
         console.log(JSON.parse(options.body).state.task);
       }
+      if (String(url).endsWith('/systemone') && !routes[url]) throw new Error('Unexpected JEV endpoint');
       return fetch(routes[url] || url, options);
     };
     // Mark when an Apply body has been read and its handler has had a turn.
@@ -106,17 +112,20 @@ before(async () => {
     { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', endpoint: 'https://anthropic.invalid/v1', models: [...opusModels, 'claude-sonnet-5-5'].map((id) => ({ id })), auth: { mode: 'api-key' } },
     { id: 'listed', label: 'Listed', kind: 'custom-openai', endpoint: `${providerBase}/listed/v1`, models: listedModels, auth: { mode: 'api-key' } },
     { id: 'free', label: 'Free', kind: 'custom-openai', endpoint: `${providerBase}/free/v1`, models: [], auth: { mode: 'api-key' } },
+    { id: 'sumopod', label: 'SumoPod', kind: 'sumopod', endpoint: 'https://sumopod.invalid/v1', auth: { mode: 'api-key' } },
     { id: 'legacy', label: 'Legacy', kind: 'custom-openai', endpoint: 'https://legacy.invalid/v1', auth: { mode: 'api-key' } }
   ] }));
   fs.mkdirSync(path.join(dir, 'providers'));
   for (const provider of ['anthropic', 'listed', 'free']) {
     fs.writeFileSync(path.join(dir, 'providers', `${provider}.key`), 'local-fixture-key', { mode: 0o600 });
   }
+  fs.writeFileSync(path.join(dir, 'providers', 'sumopod.key'), vaultKey, { mode: 0o600 });
   server = await startServer({
     args: ['--import', preload],
     env: { A2M_TOKEN: 'rr-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
       AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: home,
       AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry,
+      AGENT2MIND_ROLES: rolesFile, AGENT2MIND_SHARED_COORDINATION_LOG: path.join(dir, 'shared.jsonl'),
       AGENT2MIND_DISPATCH: path.join(dir, 'no-agent-dispatch'), CODEBUDDY_FLAGS: '',
       JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '' },
   });
@@ -597,6 +606,59 @@ for (const [name, { disconnect, otherRole, writerError }] of [
     }
   });
 }
+
+test('dashboard JEV checks reload the default profile for each request', async (t) => {
+  const before = fs.existsSync(rolesFile) ? fs.readFileSync(rolesFile) : null;
+  t.after(() => {
+    if (before) fs.writeFileSync(rolesFile, before);
+    else fs.rmSync(rolesFile, { force: true });
+  });
+  function selectProvider(provider) {
+    fs.writeFileSync(rolesFile, JSON.stringify({ ...JSON.parse(before ?? '{}'), defaultDecisionProfile: 'routing',
+      decisionProfiles: { routing: { provider: 'jev', options: { provider, model: 'jev-1.14.0' } } } }));
+    jevRequests.length = 0;
+  }
+  const lane = () => get('/api/capabilities/validate-assignment?agent=codex&projects=route-project&jev=1');
+  const bind = () => post('/api/providers/free/compatible-agents', { jev: true });
+  const expected = [{ path: '/sumopod/v1/systemone', model: 'jev-1.14.0', vaultAuth: true }];
+  for (const [name, request, accepted, unavailable] of [
+    ['lane assignment', lane, (jev) => jev.verdict === 'accept', (jev) => !jev.ok && jev.error === 'provider_not_found'],
+    ['provider bind', bind, (jev) => jev.outcome === 'accept', (jev) => jev.outcome === 'unavailable' && jev.via === 'jev']
+  ]) {
+    await t.test(`${name} uses the configured JEV provider`, async () => {
+      selectProvider('sumopod');
+      const response = await request();
+      assert.equal(response.status, 200);
+      const body = await response.text();
+      assert.ok(!body.includes(vaultKey));
+      assert.deepEqual(jevRequests, expected);
+      assert.ok(accepted(JSON.parse(body).jev));
+
+      selectProvider('unknown');
+      const blocked = await request();
+      assert.equal(blocked.status, 200);
+      assert.ok(unavailable((await blocked.json()).jev));
+      assert.deepEqual(jevRequests, []);
+    });
+  }
+  await t.test('role Apply uses the configured JEV provider', async () => {
+    const role = { roleId: 'reviewer', provider: 'free', model: 'anything-1' };
+    await testRole(role);
+    selectProvider('unknown');
+    const blocked = await post(applyRoute, role);
+    assert.equal(blocked.status, 400);
+    assert.equal((await blocked.json()).checks.jev, false);
+    assert.deepEqual(jevRequests, []);
+
+    selectProvider('sumopod');
+    const response = await post(applyRoute, role);
+    assert.deepEqual(jevRequests, expected);
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    assert.ok(!body.includes(vaultKey));
+    assert.equal(JSON.parse(body).checks.jev, true);
+  });
+});
 
 test('role Apply queue orders waiting callbacks by role and returns their values', { timeout: 5000 }, async () => {
   const queue = createRoleApplyQueue();
