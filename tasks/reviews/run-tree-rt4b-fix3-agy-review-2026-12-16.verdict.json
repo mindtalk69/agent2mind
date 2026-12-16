@@ -1,0 +1,47 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "RT4b-fix3",
+  "base": "826cc3e749a43676a831fab1c2dfed01e0df89d6",
+  "head": "9b64aad09c624e9659a424b4b060f73ecc0b7390",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/run-tree-view.js",
+      "line": 1383,
+      "summary": "Intermediate live ticks reset the full 450 ms settle timer instead of preserving the original deadline, delaying collapse under rapid ticks.",
+      "details": "In update(), each intermediate call invokes clearSettleTimer() and schedules a fresh full settleMs (450 ms) timeout while re-painting .is-settling (restarting @keyframes rtSettle from opacity 1). Real-Chromium probes confirmed that single and repeated runtreeAfterPaint() and renderArchitecture() calls at 100, 200, and 400 ms still end folded (collapsed, toggle \"+1 >\", 0 leaked timers, no double-toggle), and reduced-motion folds immediately. However, if execPaint fires runtreeAfterPaint() continuously faster than every 450 ms (for example during streaming output in an open sibling branch), the settled branch stays fading until ticks pause for 450 ms. Track per-branch settle deadlines rather than restarting the full 450 ms timer on every intermediate update."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/run-tree-view.js",
+      "line": 554,
+      "summary": "Agents and Cost rt-tile buttons jump to and inspect matching cards, while Running with 0 running (and goto tiles with 0 attempts) is an inert tab stop.",
+      "details": "Real Tab key traversal from before #arch-runtree reaches: Agents (data-rt-goto=\"agents\"), Running (data-rt-goto=\"running\"), Needs you (data-rt-dialog=\"decisions\"), Failed (data-rt-dialog=\"failed\"), Cost (data-rt-goto=\"cost\"), fold-all (data-rt-toggle-all=\"1\"), then the first card (task-a#1, the sole tabindex=\"0\" stop in role=\"tree\"), and Tab from inside the tree exits directly to the Activity timeline summary. Pressing Enter on Agents selects and focuses task-a#1 (opening the inspector), and Cost selects and focuses task-b#1 (first uncosted card). When running === 0 (or when an objective has 0 attempts), firstMatch(tree, kind) returns null, so pressing Enter on Running (or Agents/Cost when empty) is a no-op while remaining an enabled <button type=\"button\">. Consider disabling or rendering inert goto tiles as non-interactive elements when their target count is empty."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/run-tree-view.test.mjs",
+      "line": 678,
+      "summary": "All 7 new fix3 tests fail on the prior fix2 head (7d07f91), and all 5 updated assertions in 7d07f91..9b64aad align with fix3 without weakening coverage.",
+      "details": "Changed assertions reviewed across 7d07f91..9b64aad in test/run-tree-view.test.mjs:\n- L153 (collapsing test) and L1437 (fix2 fold membership test): \"Show 1 sub-agents of agy\" -> \"Show 1 sub-agent of agy\" (matches singular requirement).\n- L420 (B2 collapsed count): /Show (\\d+) sub-agents of/ -> /Show (\\d+) sub-agents? of/ (allows singular and plural).\n- L678-729 and L862-928 (S2 roving tests): querySelectorAll stubs rewritten selector-aware with real [data-rt-dialog] and [data-rt-toggle-all] stubs, plus new assertions that header buttons are never stamped with roving tabindex and ignore ArrowDown (closes the fix2 stub blind spot).\nRunning test/run-tree-view.test.mjs against 7d07f91:public/run-tree-view.js fails 11/41 tests (all 7 new fix3 tests plus the 4 updated tests)."
+    }
+  ],
+  "checks": [
+    "node --check public/run-tree-view.js && node --check public/app.js && node --check public/run-tree-model.js -> exit 0",
+    "node --test test/run-tree-view.test.mjs test/run-tree-model.test.mjs test/architecture-view.test.mjs -> passed (122/122 tests, 0 failures)",
+    "npm test -> passed (2887/2887 tests, 0 failures, 0 skipped)",
+    "test/run-tree-view.test.mjs run against 7d07f91:public/run-tree-view.js (fix2) -> 11/41 failed as expected (7/7 new fix3 tests and 4 updated tests)",
+    "Real Chromium (chromium_headless_shell-1255, playwright-core): verified B1 real Tab order (Agents -> Running -> Needs you -> Failed -> Cost -> fold-all -> task-a#1 -> exits tree), single tabindex=\"0\" in role=\"tree\", arrows restricted to cards/toggles and ignored on header tiles, and Enter actions on Agents/Running/Cost tiles",
+    "Real Chromium (chromium_headless_shell-1255, playwright-core): verified S1 settle across runtreeAfterPaint() and renderArchitecture() at 100 ms, 200 ms, 400 ms, and 100+200+400 ms with reducedMotion no-preference and reduce -> all 16 runs ended folded (+1 >, task-c#1 hidden, task-a#2 and task-r#1 visible), 0 double-toggles, 0 leaked timers",
+    "Real Chromium (chromium_headless_shell-1255, playwright-core): verified S2 (task-a#1 has no .has-kids and ::after content none; task-a#2 keeps .has-kids and 7px ::after dot), S3 (bare root on no objective, card+summary on 0-attempt objective, none of the 3 forbidden strings, same mounted root fills on later render, error state reads \"Run Tree failed to render\", singular \"Show 1 sub-agent of agy\"), and regressions (reviewer-of-folded-child stays visible and excluded from +1 >, failed/needs-you branches do not auto-fold, 0 connector crossings at scales 1/0.63/0.45, 640 px side-by-side and 390 px stacked with 0 horizontal overflow, read-only dialogs with Esc focus return and Show in inspector, 0 console errors, 0 page errors)"
+  ],
+  "unverified": [
+    "Live SSE /api/stream feed from a running orchestrator/Hermes daemon (synthetic /api/state + LIVE.applySnapshot used)",
+    "Sustained rapid live ticks (<450 ms apart) beyond 400 ms where clearSettleTimer() keeps resetting the 450 ms window"
+  ],
+  "notes": "Range 826cc3e..9b64aad (and specifically fix2->fix3 delta 7d07f91..9b64aad in public/run-tree-view.js and test/run-tree-view.test.mjs) resolves B1, S1, S2, and the S3 empty-state and singular-label requirements. Real-Chromium checks confirm keyboard Tab/arrow behavior, settle resilience at 100/200/400 ms under both motion modes, leaf retry dot removal, bare empty states, and all layout/connector/reviewer regressions with 0 console/page errors and 2887/2887 tests passing."
+}
