@@ -1,0 +1,62 @@
+{
+  "verdict": "reject",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "RT4b",
+  "base": "3c1ae6eadfaf2f0d763d702377bca1ff5afc3d3f",
+  "head": "6d486a04fbb1ed8a38695adc8d0190da15ff2d36",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "public/run-tree-view.js",
+      "line": 997,
+      "summary": "Adding [data-rt-dialog] and [data-rt-toggle-all] to FOCUS_SEL without handling them in onKey traps keyboard users out of the tree, Failed dialog, and fold-all control.",
+      "details": "In real Chromium on initial mount (no selection, state.tabItem === null), syncRovingItem() picks visible[0] from FOCUS_SEL, which is [data-rt-dialog=\"decisions\"] (\"Needs you\" in the header strip outside role=\"tree\"). It sets tabindex=\"0\" on that button and tabindex=\"-1\" on [data-rt-dialog=\"failed\"], [data-rt-toggle-all], and every [data-rt-node] and [data-rt-toggle] inside the tree.\nBecause onKey() (line 1173) still only matches t.closest('[data-rt-node],[data-rt-toggle]'), pressing ArrowDown/ArrowUp/Home/End on \"Needs you\" does nothing, and pressing Tab jumps straight to the Cost tile — skipping Failed, toggleAll, and all worker/reviewer cards.\nThis was masked in test/run-tree-view.test.mjs (lines 676 and 750) because the fake querySelectorAll stubs were updated to match the new FOCUS_SEL string while still returning only card/toggle mocks. Keep [data-rt-dialog] and [data-rt-toggle-all] as normal tabbable buttons outside the tree's roving tab stop (or handle them in onKey while keeping the default roving tab stop on the first tree node)."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/run-tree-view.js",
+      "line": 1369,
+      "summary": "An incoming live update during the 450 ms settle fade cancels state.settleTimer and aborts the auto-fold without collapsing the settled branch.",
+      "details": "When a branch transitions to accepted/done, update() sets state.settling and schedules state.settleTimer for 450 ms. If runtreeAfterPaint() (called by execPaint on live ticks) or renderArchitecture() calls update() while that timer is pending, clearSettleTimer() cancels the fold callback, state.tree is already settled so settleCandidates(prevTree, state.tree) returns [], and state.settling is reset to [].\nVerified in real Chromium: triggering runtreeAfterPaint() 100 ms after settle started caused task-a to snap back to opacity 1 with toggle \"1 v\" and child task-c#1 still visible. Preserve still-settled in-flight branches across intermediate updates or commit their onToggle before painting."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "public/run-tree-view.js",
+      "line": 464,
+      "summary": "renderCard applies the .has-kids connector dot via branchHasKids(node) instead of nodeHasKids(tree, node), marking retry-predecessor leaf cards as having children.",
+      "details": "For task-a#1 (failed retry predecessor with no child tasks and only a sibling retry edge to task-a#2), nodeHasKids(tree, node) is false so the footer correctly omits \"branch\", yet branchHasKids(node) is true (attemptsTotal === 4 > 1), so renderCard still adds .has-kids and renders the bottom-center child-connector dot."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 3857,
+      "summary": "Quoted attempt IDs keep focus across RUNTREE_CTRL.update() and runtreeAfterPaint(), while full renderArchitecture() repaints still drop activeElement to BODY before remount().",
+      "details": "In real Chromium, task-a\"quoted#2 retained focus across RUNTREE_CTRL.update(), runtreeAfterPaint() (the live-tick path), and RUNTREE_CTRL.goto('agents'). Calling renderArchitecture() replaces #arch-world innerHTML in renderArchMap() before runtreeAfterRender() runs, detaching the button and resetting document.activeElement to BODY prior to captureFocus() (pre-existing RT1/RT2 behavior)."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/run-tree-view.test.mjs",
+      "line": 676,
+      "summary": "Existing assertion changes in model/view tests align with RT4b and fix2 requirements without weakening coverage, except the S2 querySelectorAll stubs masked B1.",
+      "details": "Changed existing assertions reviewed across 3c1ae6e..6d486a0:\n- test/run-tree-model.test.mjs: added gateQuestion, failReason, branchCost to the 5 expected fixture nodes (strict deepEqual maintained).\n- test/run-tree-view.test.mjs: added nodeHasKids export check (L98); updated fold label to \"Show 1 sub-agents of agy\", \"+1 >\", \"1 v\" (L153-155, stricter owner check); updated footer to \"cost <b>not recorded</b>\" (L219); moved narrow media query check 640px -> 559px (L248); updated B2 hiddenCountFor 2 -> 1 and asserted reviewer outside hidden block (L414-430); updated S2 roving test for visible reviewer task-r#1 and third ArrowDown (L749-798).\nNone of those functional assertions were weakened; however, updating the two S2 fake querySelectorAll stubs (L676, L750) to match FOCUS_SEL while still returning only [data-rt-node]/[data-rt-toggle] mocks hid B1."
+    }
+  ],
+  "checks": [
+    "node --check public/run-tree-view.js && node --check public/app.js && node --check public/run-tree-model.js -> exit 0",
+    "node --test test/run-tree-view.test.mjs test/run-tree-model.test.mjs test/architecture-view.test.mjs -> passed (0 failures)",
+    "npm test -> passed (2880/2880 tests, 0 failures, 0 skipped)",
+    "New and updated branch tests run against 3c1ae6e sources -> 27/60 tests failed as expected (4/4 new RT4b model tests, 11/11 new RT4b/fix/fix2 view tests, 12 updated/extended tests)",
+    "Real Chromium (chromium_headless_shell-1255, playwright-core) at 1200 px (scales 1, 0.63, 0.45), 640 px, and 390 px: 0 console errors, 0 page errors; verified header strip, read-only Needs-you/Failed dialogs (Esc, focus return, Show in inspector, no action buttons), branchCost roll-ups and leaf cost wording, orchestration panels (recorded and Not observed, single Decision step label, no overlap), settle fade (~0.45s), reduced motion immediate fold, failed/needs-you non-fold guards, manual reopen pin, operator rule (reviewer task-r#1 and review-of-folded-child visible, focusable, roving-reachable, excluded from +1 >), connector clearance at scales 1/0.63/0.45, hostile markup escaping, 5-view switcher, and 0 horizontal overflow at 390 px",
+    "Real Chromium (verify_focus_and_keys.mjs, verify_settle_race.mjs): verified selection survival across live update, quoted ID focus across update/runtreeAfterPaint/gotoKind, and reproduced B1 and S1"
+  ],
+  "unverified": [
+    "Visual inspection of rendered light theme and screenshots against tasks/reference/*.png pixel-by-pixel (verified layout geometry, CSS rules, overlapping boxes, opacity, and connector clearance programmatically)",
+    "Real live SSE /api/stream feed from a running orchestrator/Hermes daemon (synthetic /api/state + LIVE.applySnapshot used)"
+  ],
+  "notes": "Range 3c1ae6e..6d486a0 implements the Agent Tree restyle, branchCost roll-up, read-only header dialogs, settle animation, permanent orchestration panels, and fix2 reviewer visibility rule cleanly across layout, cost, and motion checks, with 0 console/page errors and 2880/2880 tests passing. Rejected due to one blocking keyboard-accessibility regression (B1) where adding header dialog and fold-all buttons to FOCUS_SEL without updating onKey steals the initial tabindex=\"0\" stop and prevents keyboard-only users from reaching the tree, Failed dialog, or fold-all control."
+}
