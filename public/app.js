@@ -34,14 +34,15 @@ const ARCH_UI = {
   expanded: { orch: false, hermes: false, jev: false, reviewer: false },
   activeOnly: false,
   hideInactiveEdges: false,
-  fleetView: 'cards', // 'cards' | 'characters' | 'atomic' | 'neural' — Cards/Characters preserved, Atomic/Neural added
+  fleetView: 'cards', // 'cards' | 'characters' | 'atomic' | 'neural' | 'runtree' — Cards/Characters preserved, Atomic/Neural/RunTree added
   atomicSpeed: 1,
   atomicExpanded: false, // ATOMIC summary strip → full coordination panel
-  neuralSpeed: 0.75
+  neuralSpeed: 0.75,
+  runtree: { collapsed: {} } // Run Tree collapsed branches by task id; selection rides ARCH_UI.selection
 };
 try {
   const savedView = localStorage.getItem('a2m-fleet-view');
-  if (savedView === 'cards' || savedView === 'characters' || savedView === 'atomic' || savedView === 'neural') ARCH_UI.fleetView = savedView;
+  if (savedView === 'cards' || savedView === 'characters' || savedView === 'atomic' || savedView === 'neural' || savedView === 'runtree') ARCH_UI.fleetView = savedView;
   const savedAtomicSpeed = Number(localStorage.getItem('a2m-atomic-speed'));
   if (Number.isFinite(savedAtomicSpeed) && savedAtomicSpeed > 0) ARCH_UI.atomicSpeed = savedAtomicSpeed;
 } catch {}
@@ -70,7 +71,8 @@ function archSaveView(key) {
     viewMode: ARCH_UI.viewMode,
     selection: { ...(ARCH_UI.selection || { kind: null, id: null }) },
     selectionExplicit: !!ARCH_UI.selectionExplicit,
-    expanded: { ...ARCH_UI.expanded }
+    expanded: { ...ARCH_UI.expanded },
+    runtree: { collapsed: { ...((ARCH_UI.runtree && ARCH_UI.runtree.collapsed) || {}) } }
   });
 }
 function archRestoreView(key) {
@@ -81,6 +83,7 @@ function archRestoreView(key) {
     ARCH_UI.selection = { ...saved.selection };
     ARCH_UI.selectionExplicit = !!saved.selectionExplicit;
     ARCH_UI.expanded = { ...archExpansionDefaults(), ...(saved.expanded || {}) };
+    ARCH_UI.runtree = { collapsed: { ...((saved.runtree && saved.runtree.collapsed) || {}) } };
     return true;
   }
   ARCH_UI.view = { scale: 1, x: 0, y: 0, manual: false };
@@ -3864,6 +3867,7 @@ function renderArchMap(model) {
   execPaintJevLatest();
   atomicAfterRender();
   neuralAfterRender();
+  runtreeAfterRender();
 }
 
 function archEdgesSvg() {
@@ -4486,6 +4490,15 @@ function renderArchInspector() {
     }
     head = archInspectorHead('Execution task', task.label || task.id, `${execTaskLabel(task)} · attempt ${task.attempt || 1}`);
     body = execInspectorTask(task);
+  } else if (selection.kind === 'run-attempt') {
+    const rtBody = runtreeInspectorHtml();
+    if (!rtBody) {
+      ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+      return renderArchInspector();
+    }
+    const rtNode = runtreeSelectedNode();
+    head = archInspectorHead('Run attempt', rtNode.title || rtNode.id, `${rtNode.agent || 'unassigned'} · ${rtNode.model || 'no model recorded'} · attempt ${rtNode.attempt}`);
+    body = rtBody;
   } else if (selection.kind === 'failures') {
     head = archInspectorHead('Execution', 'Failed tasks', `${EXEC_SOURCES[EXEC.source]} · current snapshot`);
     body = execFailuresInspector();
@@ -4625,6 +4638,7 @@ function selectArchNode(selection) {
   renderArchInspector();
   atomicSyncSelection();
   try { neuralSyncSelection(); } catch {}
+  try { runtreeSyncSelection(); } catch {}
   archSyncFocus();
   archSaveView(ARCH_UI.viewKey);
   // Selecting never moves the viewport; closing the drawer returns keyboard
@@ -5215,7 +5229,7 @@ function atomicSyncSelection() {
 }
 
 function setFleetView(view) {
-  const next = view === 'neural' ? 'neural' : view === 'atomic' ? 'atomic' : view === 'characters' ? 'characters' : 'cards';
+  const next = view === 'runtree' ? 'runtree' : view === 'neural' ? 'neural' : view === 'atomic' ? 'atomic' : view === 'characters' ? 'characters' : 'cards';
   ARCH_UI.fleetView = next;
   if (next === 'atomic') ARCH_UI.atomicExpanded = false; // condensed strip on entry
   try { localStorage.setItem('a2m-fleet-view', next); } catch {}
@@ -5437,6 +5451,171 @@ function neuralSyncSelection() {
     : (sel.kind === 'hermes' || sel.kind === 'jev' || sel.kind === 'reviewer') ? sel.kind
     : sel.kind === 'orchestrator' ? 'orchestrator' : null;
   try { NEURAL_CTRL.setSelected(id); } catch {}
+}
+
+/* Run Tree: read-only attempt tree over the recorded run model.
+ * Data in: buildRunTree({ tasks, coordination, gates, plans }) from the same
+ * live store the other views take; no poller, no second source. Selection
+ * rides ARCH_UI.selection ({kind:'run-attempt'}); collapsed branches ride
+ * ARCH_UI.runtree.collapsed. Both are re-applied on every refresh. Cards
+ * open the existing inspector; Hermes owns dispatch, so there are no
+ * actions here. */
+let RUNTREE_CTRL = null;
+const RUNTREE = { tree: null, error: '' };
+
+function runtreeMod() {
+  return (typeof window !== 'undefined' && window.RUN_TREE_VIEW) || null;
+}
+
+function runtreeModelMod() {
+  return (typeof window !== 'undefined' && window.RUN_TREE_MODEL) || null;
+}
+
+function runtreeActive() {
+  return ARCH_UI.fleetView === 'runtree' && !!runtreeMod();
+}
+
+function runtreeBuild() {
+  const mod = runtreeModelMod();
+  if (!mod) {
+    RUNTREE.tree = null;
+    RUNTREE.error = 'public/run-tree-model.js did not load.';
+    return null;
+  }
+  const store = execStore();
+  const scope = execCurrentScope();
+  let tasks = [];
+  try { tasks = (typeof LIVE !== 'undefined' && LIVE && store) ? LIVE.scopeTasks(store, scope) : []; } catch { tasks = []; }
+  let coordination = null;
+  try { coordination = execCoordinationSummary(ARCH_PROJECT || null); } catch { coordination = null; }
+  let gates = [];
+  try {
+    const review = (typeof LIVE !== 'undefined' && LIVE && store) ? LIVE.reviewGate(store, scope) : null;
+    gates = (review && review.gates) || [];
+  } catch { gates = []; }
+  try {
+    const tree = mod.buildRunTree({ tasks, coordination, gates, plans: [] }, { now: Date.now() });
+    RUNTREE.tree = tree;
+    RUNTREE.error = '';
+    return tree;
+  } catch (err) {
+    RUNTREE.tree = null;
+    RUNTREE.error = String((err && err.message) || err);
+    return null;
+  }
+}
+
+function runtreeSelectedNode() {
+  const sel = ARCH_UI.selection || {};
+  if (sel.kind !== 'run-attempt' || !RUNTREE.tree) return null;
+  return ((RUNTREE.tree.nodes || []).find((n) => n && n.id === sel.id)) || null;
+}
+
+function runtreeSelectNode(node, opener) {
+  if (!node) return;
+  selectArchNode({ kind: 'run-attempt', id: node.id });
+  archOpenDrawer(opener || null);
+}
+
+function runtreeToggle(taskId) {
+  if (!taskId) return;
+  if (!ARCH_UI.runtree) ARCH_UI.runtree = { collapsed: {} };
+  const collapsed = ARCH_UI.runtree.collapsed || (ARCH_UI.runtree.collapsed = {});
+  if (collapsed[taskId]) delete collapsed[taskId];
+  else collapsed[taskId] = true;
+  archSaveView(ARCH_UI.viewKey);
+  if (RUNTREE_CTRL) { try { RUNTREE_CTRL.update(); } catch {} }
+}
+
+function runtreeGetCollapsed() {
+  return (ARCH_UI.runtree && ARCH_UI.runtree.collapsed) || {};
+}
+
+function runtreeGetSelected() {
+  const sel = ARCH_UI.selection || {};
+  return sel.kind === 'run-attempt' ? sel.id : null;
+}
+
+function runtreeAfterRender() {
+  const world = document.querySelector('#arch-world');
+  const root = document.querySelector('#arch-root');
+  const mod = runtreeMod();
+  if (root) root.classList.toggle('runtree-view', ARCH_UI.fleetView === 'runtree');
+  if (!world) return;
+  if (ARCH_UI.fleetView === 'runtree') world.dataset.fleetView = 'runtree';
+  if (ARCH_UI.fleetView !== 'runtree' || !mod) {
+    if (RUNTREE_CTRL) { try { RUNTREE_CTRL.destroy(); } catch {} RUNTREE_CTRL = null; }
+    const old = world.querySelector('#arch-runtree');
+    if (old) old.remove();
+    return;
+  }
+  const tree = runtreeBuild();
+  // A selected attempt that left the recorded tree falls back to the
+  // orchestrator instead of pointing at a stale card.
+  if (ARCH_UI.selection && ARCH_UI.selection.kind === 'run-attempt' && !runtreeSelectedNode()) {
+    ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+  }
+  let mount = world.querySelector('#arch-runtree');
+  if (!mount) {
+    mount = document.createElement('div');
+    mount.id = 'arch-runtree';
+    mount.setAttribute('aria-label', 'Run Tree view');
+    world.appendChild(mount);
+  }
+  if (RUNTREE_CTRL && !(RUNTREE_CTRL.state && RUNTREE_CTRL.state.root && RUNTREE_CTRL.state.root.isConnected)) {
+    try { RUNTREE_CTRL.destroy(); } catch {}
+    RUNTREE_CTRL = null;
+  }
+  if (!RUNTREE_CTRL) {
+    try {
+      RUNTREE_CTRL = mod.createController({
+        getTree: () => RUNTREE.tree,
+        onSelect: (node, opener) => runtreeSelectNode(node, opener),
+        getSelected: runtreeGetSelected,
+        getCollapsed: runtreeGetCollapsed,
+        onToggle: (taskId) => runtreeToggle(taskId)
+      });
+      RUNTREE_CTRL.mount(mount);
+    } catch (err) {
+      if (typeof console !== 'undefined') console.warn('Run Tree view unavailable.', err);
+      ARCH_UI.fleetView = 'cards';
+      world.dataset.fleetView = 'cards';
+      return;
+    }
+  }
+  try {
+    RUNTREE_CTRL.update(tree);
+    runtreeSyncSelection();
+  } catch (err) {
+    if (typeof console !== 'undefined') console.warn('Run Tree sync failed.', err);
+  }
+  if (!tree && RUNTREE.error) {
+    try {
+      mount.innerHTML = `<section class="rt" data-rt-root aria-label="Run Tree"><div class="rt-empty"><b>Run Tree unavailable</b><span>${esc(RUNTREE.error)}</span></div></section>`;
+    } catch {}
+  }
+}
+
+function runtreeAfterPaint() {
+  if (!runtreeActive() || !RUNTREE_CTRL) return;
+  try {
+    const tree = runtreeBuild();
+    RUNTREE_CTRL.update(tree);
+    runtreeSyncSelection();
+    if (ARCH_UI.selection && ARCH_UI.selection.kind === 'run-attempt') execRerenderInspector();
+  } catch {}
+}
+
+function runtreeSyncSelection() {
+  if (!RUNTREE_CTRL) return;
+  try { RUNTREE_CTRL.setSelected(); } catch {}
+}
+
+function runtreeInspectorHtml() {
+  const mod = runtreeMod();
+  const node = runtreeSelectedNode();
+  if (!mod || !node) return null;
+  return mod.attemptInspector(node, RUNTREE.tree);
 }
 
 const EXEC_SOURCES = { dispatch: 'agent-dispatch', orca: 'Orca runs' };
@@ -6720,7 +6899,7 @@ function execPaint(effects) {
   // A selected execution task follows every structural change in place; its
   // scroll position is preserved by execRerenderInspector. Output-only bursts
   // do not rebuild the panel.
-  if (ARCH_UI.selection.kind === 'exec-task' && effects.some((fx) => fx.kind !== 'output')) execRerenderInspector();
+  if ((ARCH_UI.selection.kind === 'exec-task' || ARCH_UI.selection.kind === 'run-attempt') && effects.some((fx) => fx.kind !== 'output')) execRerenderInspector();
   if (EXEC.coordinationDirty) {
     EXEC.coordinationDirty = false;
     if (['orchestrator', 'hermes', 'jev'].includes(ARCH_UI.selection.kind)) execRerenderInspector();
@@ -6730,6 +6909,7 @@ function execPaint(effects) {
   execAnimate(effects);
   atomicAfterPaint(effects);
   try { neuralAfterPaint(effects); } catch {}
+  try { runtreeAfterPaint(); } catch {}
   archShowProcessCaption(effects);
 }
 
@@ -9269,6 +9449,18 @@ function initArchitecture() {
     if (target.closest('[data-select-gate]')) { selectArchNode({ kind: 'gate', id: 'gate' }); return; }
     const task = target.closest('[data-arch-task]');
     if (task) { selectArchNode({ kind: 'task', id: task.dataset.archTask }); return; }
+    // RUN TREE: branch toggles collapse in place; cards open the existing
+    // inspector via the run-attempt selection; summary tiles focus matches.
+    // Read-only: no dispatch, no record edits — Hermes owns dispatch.
+    const rtToggle = target.closest('[data-rt-toggle]');
+    if (rtToggle) { runtreeToggle(rtToggle.dataset.rtToggle); return; }
+    const rtGoto = target.closest('[data-rt-goto]');
+    if (rtGoto) { if (RUNTREE_CTRL) { try { RUNTREE_CTRL.goto(rtGoto.dataset.rtGoto); } catch {} } return; }
+    const rtNode = target.closest('[data-rt-node]');
+    if (rtNode) {
+      const node = RUNTREE.tree && (RUNTREE.tree.nodes || []).find((n) => n && n.id === rtNode.dataset.rtNode);
+      if (node) { runtreeSelectNode(node, rtNode); return; }
+    }
     // ATOMIC summary strip: one expand control reveals the full panel; the
     // current-task link follows fleet status → active agent → task details.
     if (target.closest('[data-atomic-expand]')) {
