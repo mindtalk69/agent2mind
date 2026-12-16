@@ -1160,3 +1160,205 @@ test('B6: multiple rows sharing the same taskId preserve the union of attempts, 
   });
   assert.ok(cFwd.warnings.some((w) => w.includes('job#2') && /conflicting/i.test(w)));
 });
+
+test('B3: unscoped consumer rejects plain-plus-multi-Orca and plain-plus-single-Orca bare dependency ambiguity', () => {
+  const plainPrep = {
+    id: 'prep',
+    objectiveId: 'obj-b3-ambig',
+    label: 'Plain prep',
+    agent: 'codex',
+    lifecycle: 'completed',
+    accepted: true,
+    dependsOn: []
+  };
+  const runAPrep = normalizeOrcaTask(
+    { id: 'prep', title: 'Run A prep', status: 'completed', deps: [], updatedAt: '2026-12-15T10:01:00.000Z' },
+    { runId: 'run-a', worker: { dispatch: 'd1', agent: 'codex', startedAt: '2026-12-15T10:00:00.000Z' } }
+  );
+  const runBPrep = normalizeOrcaTask(
+    { id: 'prep', title: 'Run B prep', status: 'completed', deps: [], updatedAt: '2026-12-15T10:01:00.000Z' },
+    { runId: 'run-b', worker: { dispatch: 'd2', agent: 'codex', startedAt: '2026-12-15T10:00:00.000Z' } }
+  );
+  const plainConsumer = {
+    id: 'consumer',
+    objectiveId: 'obj-b3-ambig',
+    label: 'Plain consumer',
+    agent: 'agy',
+    lifecycle: 'queued',
+    dependsOn: ['prep']
+  };
+
+  // Probe: plain prep + orca:run-a:prep + orca:run-b:prep + plain consumer (no recorded run).
+  const multiTree = buildRunTree({
+    tasks: [
+      plainPrep,
+      { ...runAPrep, objectiveId: 'obj-b3-ambig' },
+      { ...runBPrep, objectiveId: 'obj-b3-ambig' },
+      plainConsumer
+    ],
+    coordination: {
+      handoffs: [{ id: 'h-b3-m', objectiveId: 'obj-b3-ambig', objective: 'Plain + multi Orca', lastAt: '2026-12-15T10:02:00.000Z' }],
+      recent: []
+    },
+    gates: []
+  }, { objectiveId: 'obj-b3-ambig', now: FIXTURE_NOW });
+
+  const multiConsumer = multiTree.nodes.find((n) => n.taskId === 'consumer');
+  assert.equal(multiConsumer.parentId, 'obj-b3-ambig');
+  assert.deepEqual(multiTree.edges.filter((e) => e.to === multiConsumer.id), []);
+  assert.ok(multiTree.warnings.some((w) => w.includes('consumer') && w.includes('multiple Orca runs (run-a, run-b)')));
+
+  // Plain prep + single Orca run + plain consumer also counts as ambiguous.
+  const singleTree = buildRunTree({
+    tasks: [
+      plainPrep,
+      { ...runAPrep, objectiveId: 'obj-b3-ambig' },
+      plainConsumer
+    ],
+    coordination: {
+      handoffs: [{ id: 'h-b3-s', objectiveId: 'obj-b3-ambig', objective: 'Plain + single Orca', lastAt: '2026-12-15T10:02:00.000Z' }],
+      recent: []
+    },
+    gates: []
+  }, { objectiveId: 'obj-b3-ambig', now: FIXTURE_NOW });
+
+  const singleConsumer = singleTree.nodes.find((n) => n.taskId === 'consumer');
+  assert.equal(singleConsumer.parentId, 'obj-b3-ambig');
+  assert.deepEqual(singleTree.edges.filter((e) => e.to === singleConsumer.id), []);
+  assert.ok(singleTree.warnings.some((w) => w.includes('consumer') && w.includes('multiple tasks') && w.includes('prep') && w.includes('orca:run-a:prep')));
+
+  // Without plain prep, existing multi-Orca warning behaviour stays identical.
+  const noPlainTree = buildRunTree({
+    tasks: [
+      { ...runAPrep, objectiveId: 'obj-b3-ambig' },
+      { ...runBPrep, objectiveId: 'obj-b3-ambig' },
+      plainConsumer
+    ],
+    coordination: {
+      handoffs: [{ id: 'h-b3-np', objectiveId: 'obj-b3-ambig', objective: 'No plain prep', lastAt: '2026-12-15T10:02:00.000Z' }],
+      recent: []
+    },
+    gates: []
+  }, { objectiveId: 'obj-b3-ambig', now: FIXTURE_NOW });
+
+  const noPlainConsumer = noPlainTree.nodes.find((n) => n.taskId === 'consumer');
+  assert.equal(noPlainConsumer.parentId, 'obj-b3-ambig');
+  assert.deepEqual(noPlainTree.edges.filter((e) => e.to === noPlainConsumer.id), []);
+  assert.ok(noPlainTree.warnings.some((w) => w.includes('consumer') && w.includes('multiple Orca runs (run-a, run-b)')));
+});
+
+test('B6: tied snapshots of the same attempt produce identical output across all six permutations', () => {
+  const parentA = {
+    id: 'parent-a',
+    objectiveId: 'obj-b6-tied',
+    label: 'Parent A',
+    agent: 'codex',
+    lifecycle: 'completed',
+    accepted: true,
+    dependsOn: []
+  };
+  const parentB = {
+    id: 'parent-b',
+    objectiveId: 'obj-b6-tied',
+    label: 'Parent B',
+    agent: 'codex',
+    lifecycle: 'completed',
+    accepted: true,
+    dependsOn: []
+  };
+  const jobAttempt1 = {
+    id: 'job',
+    objectiveId: 'obj-b6-tied',
+    label: 'Run job',
+    agent: 'codex',
+    model: 'gpt-5.4',
+    lifecycle: 'failed',
+    attempt: 1,
+    attemptId: 'job#1',
+    costUsd: 0.18,
+    startedAt: '2026-12-15T10:00:00.000Z',
+    endedAt: '2026-12-15T10:01:00.000Z'
+  };
+  const jobAttempt2A = {
+    id: 'job',
+    objectiveId: 'obj-b6-tied',
+    label: 'Run job',
+    agent: 'agy',
+    model: 'gemini-4',
+    lifecycle: 'blocked',
+    attempt: 2,
+    attemptId: 'job#2',
+    dependsOn: ['parent-a'],
+    review: { state: 'awaiting-human' },
+    costUsd: 0.42,
+    startedAt: '2026-12-15T10:02:00.000Z',
+    updatedAt: '2026-12-15T10:03:00.000Z'
+  };
+  const jobAttempt2B = {
+    id: 'job',
+    objectiveId: 'obj-b6-tied',
+    label: 'Run job',
+    agent: 'agy',
+    model: 'gemini-4',
+    lifecycle: 'blocked',
+    attempt: 2,
+    attemptId: 'job#2',
+    dependsOn: ['parent-b'],
+    review: { state: 'awaiting-orchestrator' },
+    costUsd: 0.55,
+    startedAt: '2026-12-15T10:02:00.000Z',
+    updatedAt: '2026-12-15T10:03:00.000Z'
+  };
+
+  const coord = {
+    handoffs: [{ id: 'h-b6-tied', objectiveId: 'obj-b6-tied', objective: 'Tied snapshots', lastAt: '2026-12-15T10:03:00.000Z' }],
+    recent: []
+  };
+
+  const jobRows = [jobAttempt1, jobAttempt2A, jobAttempt2B];
+  const permutations = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0]
+  ];
+
+  const trees = permutations.map((perm) => buildRunTree({
+    tasks: [parentA, parentB, ...perm.map((idx) => jobRows[idx])],
+    coordination: coord,
+    gates: []
+  }, { objectiveId: 'obj-b6-tied', now: FIXTURE_NOW }));
+
+  const baseline = trees[0];
+  for (let i = 1; i < trees.length; i++) {
+    assert.deepEqual(trees[i], baseline, `permutation ${i} (${permutations[i].join(',')}) must match baseline`);
+  }
+
+  const job1 = baseline.nodes.find((n) => n.id === 'job#1');
+  const job2 = baseline.nodes.find((n) => n.id === 'job#2');
+  assert.equal(job1.status, 'failed');
+  assert.equal(job1.cost, 0.18);
+  assert.equal(job2.cost, null);
+  assert.equal(job2.retryOf, 'job#1');
+  assert.equal(job2.parentId, 'parent-a#1');
+  assert.equal(job2.status, 'needs-you');
+  assert.equal(job2.statusLabel, 'Needs you');
+  assert.equal(job2.needsOperator, true);
+  assert.ok(baseline.edges.some((e) => e.from === 'job#1' && e.to === 'job#2' && e.kind === 'retry'));
+  assert.ok(baseline.edges.some((e) => e.from === 'parent-a#1' && e.to === 'job#1' && e.kind === 'parent'));
+  assert.ok(baseline.edges.some((e) => e.from === 'parent-b#1' && e.to === 'job#1' && e.kind === 'parent'));
+  assert.deepEqual(baseline.summary, {
+    running: 0,
+    openDecisions: 1,
+    failed: 1,
+    cost: {
+      recordedUsd: 0.18,
+      attemptsWithCost: 1,
+      attemptsTotal: 4,
+      partial: true
+    }
+  });
+  assert.ok(baseline.warnings.some((w) => w.includes('job#2') && /conflicting/i.test(w)));
+});

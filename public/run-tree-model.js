@@ -18,6 +18,42 @@
 
   const oneLine = (value) => String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
 
+  function compareStrings(a, b) {
+    const sa = String(a == null ? '' : a);
+    const sb = String(b == null ? '' : b);
+    return sa < sb ? -1 : sa > sb ? 1 : 0;
+  }
+
+  function canonicalStringify(value, seen = new WeakSet()) {
+    if (value === null) return 'null';
+    const t = typeof value;
+    if (t === 'undefined') return 'undefined';
+    if (t === 'boolean') return value ? 'true' : 'false';
+    if (t === 'number') return Number.isFinite(value) ? JSON.stringify(value) : String(value);
+    if (t === 'string') return JSON.stringify(value);
+    if (t === 'bigint') return JSON.stringify(String(value));
+    if (t !== 'object') return JSON.stringify(String(value));
+    if (value instanceof Date) {
+      const ms = value.getTime();
+      return Number.isFinite(ms) ? JSON.stringify(value.toISOString()) : '"Invalid Date"';
+    }
+    if (seen.has(value)) return '"[Circular]"';
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) {
+        const items = value.map((item) => (item === undefined ? 'null' : canonicalStringify(item, seen)));
+        return `[${items.join(',')}]`;
+      }
+      const keys = Object.keys(value)
+        .filter((k) => value[k] !== undefined)
+        .sort(compareStrings);
+      const parts = keys.map((k) => `${JSON.stringify(k)}:${canonicalStringify(value[k], seen)}`);
+      return `{${parts.join(',')}}`;
+    } finally {
+      seen.delete(value);
+    }
+  }
+
   function toMs(value) {
     if (value == null || value === '') return null;
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -508,11 +544,12 @@
     const rb = attemptStatusRank(b);
     if (rb !== ra) return rb - ra;
     if (a.fromTopLevel !== b.fromTopLevel) return a.fromTopLevel ? -1 : 1;
-    return String(a.lifecycle || '').localeCompare(String(b.lifecycle || ''))
-      || String(a.rawState || '').localeCompare(String(b.rawState || ''))
-      || String(a.agent || '').localeCompare(String(b.agent || ''))
-      || String(a.model || '').localeCompare(String(b.model || ''))
-      || String(a.title || '').localeCompare(String(b.title || ''));
+    return compareStrings(a.lifecycle || '', b.lifecycle || '')
+      || compareStrings(a.rawState || '', b.rawState || '')
+      || compareStrings(a.agent || '', b.agent || '')
+      || compareStrings(a.model || '', b.model || '')
+      || compareStrings(a.title || '', b.title || '')
+      || compareStrings(a.snapshotCanonical || canonicalStringify(a), b.snapshotCanonical || canonicalStringify(b));
   }
 
   function compareTaskRows(a, b) {
@@ -532,8 +569,9 @@
     const ha = Array.isArray(a.attempts) ? a.attempts.length : 0;
     const hb = Array.isArray(b.attempts) ? b.attempts.length : 0;
     if (hb !== ha) return hb - ha;
-    return String(a.attemptId || '').localeCompare(String(b.attemptId || ''))
-      || String(a.label || a.title || '').localeCompare(String(b.label || b.title || ''));
+    return compareStrings(a.attemptId || '', b.attemptId || '')
+      || compareStrings(a.label || a.title || '', b.label || b.title || '')
+      || compareStrings(canonicalStringify(a), canonicalStringify(b));
   }
 
   function earliestIso(values) {
@@ -575,7 +613,8 @@
           endedAt: a.endedAt || null,
           updatedAt: a.updatedAt || a.endedAt || a.startedAt || null,
           cost: extractCost(a),
-          fromTopLevel: false
+          fromTopLevel: false,
+          snapshotCanonical: canonicalStringify(a)
         });
       }
 
@@ -599,7 +638,8 @@
         endedAt: task.endedAt || null,
         updatedAt: task.updatedAt || task.endedAt || task.startedAt || task.assignedAt || null,
         cost: extractCost(task),
-        fromTopLevel: true
+        fromTopLevel: true,
+        snapshotCanonical: canonicalStringify(task)
       });
     }
 
@@ -877,7 +917,7 @@
     const orcaRunByTaskId = new Map();
     const bareOrcaTasks = new Map();
     for (const tid of orderedTaskIds) {
-      const rows = liveTaskRowsById.get(tid) || [];
+      const rows = (liveTaskRowsById.get(tid) || []).slice().sort(compareTaskRows);
       const parsed = parseOrcaTaskId(tid);
       const orcaRow = rows.find((r) => r && r.sourceKind === 'orca' && r.runId);
       const runId = parsed ? parsed.runId : (orcaRow ? String(orcaRow.runId) : null);
@@ -1232,38 +1272,57 @@
       if (scopedRunId && !isQualified) {
         const qualified = `orca:${scopedRunId}:${refId}`;
         if (attemptsByTaskId.has(qualified)) {
-          return { nodes: attemptsByTaskId.get(qualified), ambiguousRuns: null };
+          return { nodes: attemptsByTaskId.get(qualified), ambiguousRuns: null, ambiguousTargets: null };
         }
         if (planTaskToLiveIds.has(qualified)) {
           const targets = planTaskToLiveIds.get(qualified);
           const targetId = targets[targets.length - 1];
           if (attemptsByTaskId.has(targetId)) {
-            return { nodes: attemptsByTaskId.get(targetId), ambiguousRuns: null };
+            return { nodes: attemptsByTaskId.get(targetId), ambiguousRuns: null, ambiguousTargets: null };
           }
         }
       }
+      if (!scopedRunId && !isQualified) {
+        const candidates = new Map();
+        if (attemptsByTaskId.has(refId)) {
+          candidates.set(refId, { taskId: refId, runId: orcaRunByTaskId.get(refId) || null });
+        } else if (planTaskToLiveIds.has(refId)) {
+          const targets = planTaskToLiveIds.get(refId);
+          const targetId = targets[targets.length - 1];
+          if (attemptsByTaskId.has(targetId)) {
+            candidates.set(targetId, { taskId: targetId, runId: orcaRunByTaskId.get(targetId) || null });
+          }
+        }
+        for (const m of (bareOrcaTasks.get(refId) || [])) {
+          if (attemptsByTaskId.has(m.taskId)) {
+            candidates.set(m.taskId, { taskId: m.taskId, runId: m.runId });
+          }
+        }
+        const candidateList = [...candidates.values()];
+        const distinctRuns = [...new Set(candidateList.map((c) => c.runId).filter(Boolean))].sort(compareStrings);
+        if (distinctRuns.length > 1) {
+          return { nodes: null, ambiguousRuns: distinctRuns, ambiguousTargets: null };
+        }
+        if (candidateList.length > 1) {
+          const matchLabels = candidateList.map((c) => c.taskId).sort(compareStrings);
+          return { nodes: null, ambiguousRuns: null, ambiguousTargets: matchLabels };
+        }
+        if (candidateList.length === 1) {
+          return { nodes: attemptsByTaskId.get(candidateList[0].taskId), ambiguousRuns: null, ambiguousTargets: null };
+        }
+        return { nodes: null, ambiguousRuns: null, ambiguousTargets: null };
+      }
       if (attemptsByTaskId.has(refId)) {
-        return { nodes: attemptsByTaskId.get(refId), ambiguousRuns: null };
+        return { nodes: attemptsByTaskId.get(refId), ambiguousRuns: null, ambiguousTargets: null };
       }
       if (planTaskToLiveIds.has(refId)) {
         const targets = planTaskToLiveIds.get(refId);
         const targetId = targets[targets.length - 1];
         if (attemptsByTaskId.has(targetId)) {
-          return { nodes: attemptsByTaskId.get(targetId), ambiguousRuns: null };
+          return { nodes: attemptsByTaskId.get(targetId), ambiguousRuns: null, ambiguousTargets: null };
         }
       }
-      if (scopedRunId) {
-        return { nodes: null, ambiguousRuns: null };
-      }
-      const orcaMatches = bareOrcaTasks.get(refId) || [];
-      const distinctRuns = [...new Set(orcaMatches.map((m) => m.runId))].sort();
-      if (orcaMatches.length === 1 && attemptsByTaskId.has(orcaMatches[0].taskId)) {
-        return { nodes: attemptsByTaskId.get(orcaMatches[0].taskId), ambiguousRuns: null };
-      }
-      if (distinctRuns.length > 1) {
-        return { nodes: null, ambiguousRuns: distinctRuns };
-      }
-      return { nodes: null, ambiguousRuns: null };
+      return { nodes: null, ambiguousRuns: null, ambiguousTargets: null };
     };
 
     // 2. Parent edges from recorded `dependsOn` + Review edges from recorded `reviewOf`.
@@ -1287,6 +1346,8 @@
               reviewTargetNode = resolved.nodes[resolved.nodes.length - 1];
             } else if (resolved.ambiguousRuns) {
               warnings.push(`Task ${taskId}: reviewOf target "${targetRef}" matches multiple Orca runs (${resolved.ambiguousRuns.join(', ')})`);
+            } else if (resolved.ambiguousTargets) {
+              warnings.push(`Task ${taskId}: reviewOf target "${targetRef}" matches multiple tasks (${resolved.ambiguousTargets.join(', ')})`);
             }
           }
           if (reviewTargetNode) {
@@ -1306,6 +1367,8 @@
           resolvedParents.push(resolved.nodes[resolved.nodes.length - 1]);
         } else if (resolved.ambiguousRuns) {
           warnings.push(`Task ${taskId}: parent "${depTaskId}" matches multiple Orca runs (${resolved.ambiguousRuns.join(', ')}); cannot resolve`);
+        } else if (resolved.ambiguousTargets) {
+          warnings.push(`Task ${taskId}: parent "${depTaskId}" matches multiple tasks (${resolved.ambiguousTargets.join(', ')}); cannot resolve`);
         } else {
           warnings.push(`Task ${taskId}: parent "${depTaskId}" not recorded in objective tasks`);
         }
