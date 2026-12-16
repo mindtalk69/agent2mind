@@ -16,3 +16,6 @@ The original assertion existed to catch exactly that leak. Keep it.
 a) `node --test test/assessment-strategy.test.mjs` passes 5/5 with the committed data/roles.json AND with the operator's live one (copy /home/orca/projects/agent2mind/data/roles.json and data/strategies/index.json into your worktree's data/ for this run, then `git checkout -- data`).
 b) Mutation 1: the leak above in readRolesForProject: the test must FAIL. c) Mutation 2: make `resolveDecisionProfile` return `implicit: false` for empty roles: the test must FAIL. Restore src after each.
 d) `bash -lc 'npm test'` 0 failures. Write the three results in a short report tasks/reports/test-assessment-strategy-roles-isolation.md.
+
+## How to verify
+`node --check test/assessment-strategy.test.mjs && node --test test/assessment-strategy.test.mjs && bash -lc 'npm test'`
