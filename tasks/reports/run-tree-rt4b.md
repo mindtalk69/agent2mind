@@ -271,3 +271,8 @@ Verification:
 Real-Chromium check at 1200, 640 and 390px, scale 1 and 0.63, with the RT3 fixture
 (`tasks/reports/run-tree-rt3/`), plus a settle run (running → done). The 0.63
 camera-scale connector tests stay green in `node:test`.
+
+## Known limits accepted at merge (orchestrator, 2026-12-16, agy fix3 review: accept)
+- S1: intermediate live ticks restart the 450 ms settle timer instead of keeping the original deadline. Single or repeated ticks at 100, 200 and 400 ms still end folded (16 real-Chromium runs, with and without reduced motion), but ticks arriving faster than every 450 ms hold the settled branch fading until they pause. The dashboard's live poll is 1 s, so this is a corner case; a per-branch deadline would close it.
+- N1: the Agents, Running and Cost tiles are tab stops that jump to and inspect a matching card; with 0 running (or 0 attempts) Enter on them does nothing.
+- Not verified: the real SSE feed from a running orchestrator, and visual comparison in the light theme.
