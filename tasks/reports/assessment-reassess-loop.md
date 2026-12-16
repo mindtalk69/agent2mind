@@ -32,7 +32,9 @@ Shared agents had identical hashed `enabled` and `dispatchable` values. The evid
 
 The fleet-wide capability hash prompts a local check. The supervisor compares the proposed agent and model and the unordered set of eligible agent and model pairs. It reapplies the stored evidence ranking and any named override before the comparison. Matching decision inputs leave the existing run and verification intact without a journal append or JEV request. A changed eligible set can still warrant reassessment with the same proposed agent.
 
-A five-minute availability cooldown is stored with the job and carried into subsequent runs. The submit lock checks that the qualified record is still current, so concurrent ticks cannot both replace it. Fleet assignment, registry version, expiry and freed capacity still trigger reassessment independently. Reassessment retains the prior wait state and its requirements so a repeated authorization wait or hold does not emit another `supervision.report`.
+A five-minute cooldown for benign availability changes is stored with the job and carried into subsequent runs. A snapshot index checks the stored proposal in constant time per job. The full eligibility check confirms a lost proposal before bypassing the cooldown, including when the model may still be usable through a verified pin. A capacity waiter moves immediately to reassessment when a present snapshot yields a blocked result. Fleet assignment, registry version, expiry and freed capacity trigger reassessment independently.
+
+The submit lock compares the expected job ID, run, state and update timestamp. A journal reload can rebuild an equivalent record while a competing reassessment changes its run. Reporting deduplicates repeated dispatch-authorization waits by state and requirements. Hold and escalation notices also account for the proposed agent and model, summary and JEV verdict.
 
 JEV verdict semantics, decision-provider policy, recovery budgets, dispatch authorization and named override carry were left alone.
 
@@ -52,4 +54,35 @@ Five regression cases failed on `main`. Loss of the proposed lane already trigge
 - `node --test test/assessment-reassess-loop.test.mjs test/assessment-*.test.mjs` passed all 258 tests.
 - `bash -lc 'npm test'` passed all 2,867 tests.
 
-Independent review is pending through the orchestrator’s review gate.
+## Review findings
+
+| Finding | Change | Regression proof |
+| --- | --- | --- |
+| B1 | Bypass the availability cooldown for a confirmed lost proposal or a blocked capacity waiter. | Benign flaps leave the run alone. Losing the proposed model moves to the fallback within the cooldown, even when a hidden model disappears with the same hash. Removing the remaining agent blocks the job. Exhausting all credit blocks a capacity waiter. |
+| B2 | Key hold reports on state, requirements, agent, model and a hash of the summary and JEV verdict fields. | A changed verdict for the same proposal, a changed proposal and a changed blocking reason each reach the inbox. Repeating the same hold suppresses the supervision report and inbox delivery. |
+| S1 | Reapply evidence ranking to every non-empty shortlist, including a local queue. | A temporarily busy, evidence-ranked job keeps its dispatch-authorization requirement when an unrelated lane changes. |
+| S2 | Check the expected record version by value under the submit lock. | Two ticks use separate stores and race across a forced mtime reload. One replacement record is queued. |
+| N1 | Cache availability comparisons per qualified record and capability hash, with a separate entry when the snapshot cannot confirm the proposed model. A new record version discards the memo. Capacity waiters use live checks. | Two jobs each check a divergent hash once across repeated and alternating ticks. Reassessing one job makes only that job check the hash again. |
+
+### Per-tick cost
+
+Measured on Node v22.23.3 using the December 16, 2026 16:22:46 UTC capability snapshot with 20 agents, four assigned lanes, and temporary journals of qualified dispatch-authorization waiters. The divergent snapshot flips readiness for one unassigned agent. The timers cover the whole supervisor tick with no external calls and with initial journal parsing outside the measurement. The steady-state figures are medians of 31 ticks after eight warm-up ticks. The first divergent tick is listed separately as a single measurement.
+
+| Qualified jobs | Base matching median | Base divergent median | Fixed first divergent tick | Fixed steady divergent median |
+| ---: | ---: | ---: | ---: | ---: |
+| 10 | 1.26 ms | 18.07 ms | 28.16 ms | 1.32 ms |
+| 50 | 2.30 ms | 81.51 ms | 87.20 ms | 2.11 ms |
+| 200 | 5.79 ms | 320.47 ms | 340.89 ms | 5.72 ms |
+
+The base (`416cae8`) checked every job on every divergent tick. The fix checked each job on the first divergent tick and performed zero additional eligibility checks across the following 38 ticks at each job count.
+
+### Fix 1 verification
+
+All eight added regression tests failed against an archive of `416cae8` for the expected assertion. The six original tests passed there. All fourteen reassessment-loop tests pass with the fix.
+
+- `node --check src/assessment.mjs` passed.
+- `node --test test/assessment-reassess-loop.test.mjs test/assessment-*.test.mjs` passed all 266 tests.
+- `bash -lc 'npm test'` passed all 2,875 tests.
+- `git diff --check` passed.
+
+Independent re-review follows through the orchestrator’s review gate.
