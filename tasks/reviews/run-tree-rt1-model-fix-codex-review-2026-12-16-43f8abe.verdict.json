@@ -1,0 +1,41 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6",
+  "task": "run-tree-rt1-model-fix",
+  "base": "c1188b34566319dedf4a7bdd8dafb9a77ce25df6",
+  "head": "43f8abee3245abdadc3a683086868e2a80f2a90d",
+  "findings": [
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 966,
+      "summary": "A bare Orca dependency can attach to a task outside its recorded run.",
+      "details": "With a plain task named prep and normalized Orca tasks orca:run-a:prep and orca:run-a:deploy in one objective, deploy's recorded deps ['prep'] produced a parent edge from prep#1. The exact bare task lookup runs before the owner's Orca run lookup. A gate for prep from normalizeGates also marked the plain task Needs you at line 766. In a separate probe with prep in two Orca runs assigned to different objectives, the unscoped gate marked the selected objective's prep and emitted no ambiguity warning because the gate index only sees selected tasks. Resolve Orca references within the recorded run when available and reject ambiguous bare gate IDs across the supplied records."
+    },
+    {
+      "id": "B6",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 671,
+      "summary": "Reordering snapshots with the same task ID changes the cost total and can drop a failed retry node.",
+      "details": "Two rows share task ID job, current attempt job#2 and cost 0.42. One row additionally records failed job#1 at 0.18 in attempts[]. With the shorter row last, the result contains only job#2 and reports recordedUsd 0.42, attemptsTotal 1 and failed 0. Reversing the same rows retains both nodes and the retry edge, and reports recordedUsd 0.60, attemptsTotal 2 and failed 1. The last row for a task ID controls node construction, and the cost summary counts only attempt IDs that reach those nodes. Preserve the union of recorded attempts for each task ID and test both orders."
+    }
+  ],
+  "checks": [
+    "Scope and whitespace checks on c1188b3..43f8abe passed. The range adds exactly public/run-tree-model.js, test/run-tree-model.test.mjs and tasks/reports/run-tree-rt1.md. Source inspection found no DOM operations or network calls. The window reference attaches the model API. The review worktree matches the reviewed head for implementation and tests.",
+    "node --check public/run-tree-model.js and node --test test/run-tree-model.test.mjs passed. With --experimental-test-isolation=none, all 18 individual targeted tests passed.",
+    "bash -lc 'npm test' passed on rerun with localhost and temporary Git access. All 2793 tests passed, with 0 failures and 0 skips. The default sandbox run reported 56 failing test files.",
+    "B1 isolated mutation restored the Date.now() fallback. Only the B1 omitted-clock test (test/run-tree-model.test.mjs:653) failed at line 686. Advancing the mocked clock changed elapsedMs from 600000 to 660000.",
+    "B2 isolated mutation disabled branch-to-worktree resolution. Only the B2 dispatch acknowledgment test (test/run-tree-model.test.mjs:694) failed at line 734, with running 0 instead of 1. A separate probe with the branch as the sole dispatch link also changed running from 1 to 0.",
+    "B3 separate mutations reverted Orca dependency and gate lookups to literal IDs. Each broke only the B3 bare Orca ID test (test/run-tree-model.test.mjs:780). The dependency mutation returned the objective as parent at line 807. The gate mutation returned Orchestrator deciding instead of Needs you at line 809. The unmodified test passed the same-objective multi-run ambiguity case.",
+    "B4 isolated mutation counted failures from the displayed status alone. Only the B4 failed attempt with an open gate test (test/run-tree-model.test.mjs:850) failed at line 876, with failed 0 instead of 1.",
+    "B5 isolated mutation restored object cost extraction. Only the B5 object-valued cost test (test/run-tree-model.test.mjs:880) failed at line 896, with cost 2 instead of null.",
+    "B6 separate mutations restored first-row cost resolution and uncompensated summation in input order. Each broke only the B6 cost resolution test (test/run-tree-model.test.mjs:906). The resolution mutation lost the recorded 0.42 at line 919. The summation mutation produced 0.25 versus 0.250001 after reversal at line 941.",
+    "Running the updated tests on an untouched copy of the old 6444e1e model yielded exactly six failures, B1 through B6. All 12 existing tests passed on both models.",
+    "The shared fixture and rules 1, 2, 4, 5 and 7 verified that a retry retains its failed node and edge, an orphan attaches to its objective with a warning and no parent edge, awaiting-human or an open gate triggers Needs you, closed gates and awaiting-orchestrator do not, limits.costUsd is ignored, and collapse options leave totals unchanged. The duplicate-row exception to retry retention is recorded in B6."
+  ],
+  "unverified": [
+    "Live dashboard feeds and production dispatch and gate histories were not replayed. Producer-shaped probes used the repository normalizers with synthetic records."
+  ]
+}
