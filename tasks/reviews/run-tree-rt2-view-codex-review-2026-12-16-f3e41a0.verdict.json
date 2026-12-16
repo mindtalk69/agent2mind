@@ -1,0 +1,71 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6",
+  "task": "run-tree-rt2-view",
+  "base": "8add1aa57fd9057e8a4e459a9883ed58489908ec",
+  "head": "f3e41a08de05a0cf5afb327fb6f5833e7ecf7f61",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "public/app.js",
+      "line": 9456,
+      "summary": "A single branch-toggle activation flips the collapse state twice.",
+      "details": "The mount's click handler in public/run-tree-view.js:535 calls runtreeToggle, then the same event bubbles to the Architecture document handler and calls it again. In Chromium with both production handlers, clicking the task-a toggle or pressing Space left aria-expanded=true. Calling runtreeToggle once set aria-expanded=false. Use one owner for Run Tree clicks and verify a single native activation collapses the branch and the next expands it."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "public/style.css",
+      "line": 4941,
+      "summary": "Collapsed branches leave the attempts counted by the toggle visible.",
+      "details": "After invoking collapse once, the fixture toggle reported 2 child attempts and aria-expanded=false. Chromium computed display:flex on .rt-kids[hidden] and both task-c#1 and task-r#1 still had layout boxes. The author display rule overrides the hidden attribute, and public/run-tree-view.js:412 appends the review outside the collapsible container even though hiddenCountFor includes it. Use the same branch membership for hiding cards and counting them, and ensure the collapsed container actually suppresses layout and focus."
+    },
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "public/run-tree-view.js",
+      "line": 583,
+      "summary": "The desktop review connector crosses an unrelated attempt card in the task fixture.",
+      "details": "At 1200 px, sampling the rendered SVG path from task-a#2 to task-r#1 in screen coordinates placed points inside the task-c#1 card. The path uses the two endpoint centers and their vertical midpoint without reserving a clear lane around the intervening card. Route the recorded link through the gaps and test connector geometry as well as card boxes."
+    },
+    {
+      "id": "B4",
+      "severity": "blocking",
+      "file": "public/app.js",
+      "line": 5497,
+      "summary": "The objective header omits the project's configured orchestrator.",
+      "details": "A probe fed deriveCoordination and LIVE.applySnapshot a recorded plan and one live task, with the project's applied owner profile available in dashboard state. runtreeBuild found the plan and task, but returned orchestrator=null and rendered 'orchestrator not recorded'. The coordination plan projection carries no owner and runtreeBuild never reads the applied fleet profile or the existing S.roleProfiles.orchestrator cache. Use the recorded owner for the selected project when available, keeping the honest fallback when absent. The model already accepts an explicit orchestrator and can consume the observed coordination plan with plans set to an empty array."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/run-tree-view.js",
+      "line": 592,
+      "summary": "A tree repaint drops keyboard focus even when the selected attempt survives.",
+      "details": "Focus task-a#2 and invoke the existing Run Tree paint hook with changed elapsed time. Chromium leaves task-a#2 selected and keeps aria-expanded=false, but document.activeElement becomes BODY because update replaces the focused button. Replacing buttons also detaches the inspector's saved opener. Preserve focus by stable card or toggle ID when repainting and return focus to the current card when the drawer closes."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "public/run-tree-view.js",
+      "line": 420,
+      "summary": "The view omits the handoff's tree navigation and live summary announcements.",
+      "details": "The native buttons support Tab and Enter or Space, and the labelled section and text statuses are present. The markup and listeners have no tree and treeitem semantics, roving tab stop, Arrow and Home or End handling, or polite summary region that announces changes to running and decision totals. These requirements are explicit in tasks/run-tree-design-handoff.md:122."
+    }
+  ],
+  "checks": [
+    "Reviewed the exact 8add1aa..f3e41a0 diff. Git diff --check passed. The six paths are public/run-tree-view.js, public/style.css, public/app.js, public/index.html, test/run-tree-view.test.mjs and tasks/reports/run-tree-rt2.md. The diff has no change to public/run-tree-model.js or src/.",
+    "Both node --check commands and the exact four-file node --test command passed in a Git archive of f3e41a0 with scratch Git metadata. All 87 targeted tests passed, including the existing four views. bash -lc 'npm test' passed 2,835 tests with 0 failures and 0 skips. No separate lint script is defined. The first sandboxed Architecture test failed when its server tried to listen on 127.0.0.1 with EPERM. The passing run used localhost and Git fixture permissions.",
+    "Confirmed a single Run Tree switcher button next to the four existing views at public/index.html:517. It uses the existing setFleetView, saved view key and generic aria-pressed sync. Run attempts use selectArchNode, archOpenDrawer and archInspectorHead. Chromium Enter on the failed card and Space on its retry each selected the correct ID and showed the matching evidence in the inspector. Run Tree builds from the shared task, coordination and gate state via renderArchMap and execPaint, with no new fetch or timer. The model also read the observed plan embedded in coordination in the B4 probe.",
+    "The rendered SVG path endpoints and kinds matched tree.edges one for one. The fixture orphan had no path incident to it. Failed task-a#1 remained visible with its recorded retry edge, and the running, in-review and accepted cards had distinct text or review tags. The fixture had one open decision and one Needs you card. A closed gate plus awaiting-orchestrator produced zero decisions and no Needs you badge. A recorded awaiting-human plan state worked without the gate. Zero cost rendered 'not recorded (0 of 5 attempts)' and recording $0.18 on one attempt rendered '$0.18 partial (1 of 5 attempts)'.",
+    "Summary markup reads the model's summary and is independent of collapse state. In a separate temporary copy, changing only the render input to recompute totals from visible cards made exactly the collapse summary test at test/run-tree-view.test.mjs:147 fail at line 159. Collapsing changed the mutated running count from 1 to 0 and cost coverage from 0 of 5 to 0 of 4. The other seven tests passed. In Chromium, an injected elapsed-time change through runtreeAfterPaint retained the selected attempt and the collapsed flag. B1 and B2 describe the gap between that stored flag and actual visibility.",
+    "Passed literal image-tag text with an inert onerror attribute through the real model in title, task and attempt IDs, agent and model. Chromium found zero image elements in the rendered cards and inspector and the escaped ID round-tripped through the data attribute. Forced both the controller render exception and app model-build exception with the same style of text in the error message. Both displayed text without creating an image element.",
+    "Checked the supplied two-column fixture in headless Chromium with the dashboard canvas CSS. Card boxes were side by side at 1200 px and stacked at 640 px and 375 px without card overlap or horizontal clipping. The mobile SVG was hidden, the nested rail rule was present, and reduced motion disabled the sampled animations and transition. The toggle was a native button with aria-expanded and a child count in its accessible name. Chromium confirmed keyboard activation, computed layout and the desktop connector intersection in B3."
+  ],
+  "unverified": [
+    "Browser checks used an isolated Chromium fixture with production rendering and control handlers, a synthetic store, and the dashboard styles. End-to-end production feed refresh, other browsers, and pixel layout beyond the tested fixture and widths were outside the checks.",
+    "Screen-reader speech, visual contrast in both themes, sticky behavior with many columns, and the full dashboard's camera interactions were not measured. The visual layout checks used computed boxes and paths. Native keyboard activation and collapse visibility were exercised in the browser."
+  ],
+  "notes": "The existing collapse regression checks the hidden attribute and controller state in isolation. Cover a bubbling click and computed visibility together in the next review."
+}
