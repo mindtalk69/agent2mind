@@ -11,6 +11,7 @@ import { startServer } from './helpers/server.mjs';
 import {
   coordinationSignature,
   defaultCoordinationLog,
+  deriveCoordination,
   sharedCoordinationLog,
 } from '../src/coordination.mjs';
 
@@ -164,5 +165,33 @@ describe('live coordination cache (server)', () => {
     fs.appendFileSync(inbox, JSON.stringify(inboxEvent('i2', 'Another worker failed')) + '\n');
     const grown = await getNotices();
     assert.equal(grown.notices.length, 2);
+  });
+
+  it('keeps older project handoffs when another project fills the fleet window', async () => {
+    const at = (offset) => new Date(Date.UTC(2026, 0, 1) + offset * 1000).toISOString();
+    const busyHandoff = coordEvent('a', 'Busy objective', 'A');
+    const busy = Array.from({ length: 1200 }, (_, i) => ({
+      ...busyHandoff, id: `a-${i}`, at: at(i + 5), type: 'jev.check.requested',
+    }));
+    const objective = coordEvent('b-0', 'Quiet objective', 'B', at(0));
+    const quiet = ['hermes.acknowledged', 'assignment.authorized', 'dispatch.requested', 'dispatch.acknowledged']
+      .map((type, i) => ({ ...objective, id: `b-${i + 1}`, at: at(i + 1), type }));
+    const common = coordEvent('common', 'Fleet objective', undefined, at(1205));
+    fs.writeFileSync(shared, [objective, ...quiet].map(JSON.stringify).join('\n') + '\n');
+    fs.writeFileSync(coord, [...busy, common].map(JSON.stringify).join('\n') + '\n');
+
+    const { ok, source, inbox: reports, warnings, projects, ...fleet } = await getCoordination();
+    const fleetWindow = [...busy.slice(-999), common];
+    const now = Date.parse(fleet.generatedAt);
+    const jsonValue = (value) => JSON.parse(JSON.stringify(value));
+    assert.deepEqual(fleet, jsonValue(deriveCoordination(fleetWindow, { now })));
+    const { recent, ...expectedBusy } = deriveCoordination(fleetWindow, { now: Date.parse(projects.A.generatedAt), project: 'A' });
+    assert.deepEqual(projects.A, jsonValue(expectedBusy));
+    assert.deepEqual(Object.keys(projects).sort(), ['A', 'B']);
+    assert.deepEqual(projects.B.handoffs.map(({ id, objective }) => ({ id, objective })), [
+      { id: common.handoffId, objective: common.objective },
+      { id: objective.handoffId, objective: objective.objective },
+    ]);
+    assert.equal(projects.B.handoffs[1].events.length, 5);
   });
 });

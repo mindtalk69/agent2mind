@@ -58,7 +58,7 @@ import { verifyAgent } from './verify.mjs';
 import { ADAPTERS, canBind } from './provider-adapters.mjs';
 import { researchProviderSupport, researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
-import { readCoordination, deriveCoordination, readCoordinationInbox, coordinationSignature, coordinationInboxPath } from './coordination.mjs';
+import { readCoordination, listCoordinationProjects, deriveCoordination, readCoordinationInbox, coordinationSignature, coordinationInboxPath } from './coordination.mjs';
 import { collectNotices, dismissNotices, readDismissed, runFailures } from './notices.mjs';
 import { runFleetAudit, startAuditSchedule } from './audit-schedule.mjs';
 import { projectAuditEntry, createProjectsAuditCache } from './projects-audit.mjs';
@@ -367,18 +367,18 @@ const CLAUDE = createClaudeMonitor();
 let COORDINATION_CACHE = { sig: '', at: 0, value: null, live: null };
 function collectCoordinationEntry() {
   // Stat first, parse later: an unchanged log returns the cached snapshot
-  // without replaying up to 1000 events. Derived staleness (ageMs) depends on
+  // without replaying the fleet and project windows. Derived staleness (ageMs) depends on
   // `now`, so the cached value still expires after COORDINATION_TTL_MS.
   const sig = coordinationSignature();
   if (COORDINATION_CACHE.value && COORDINATION_CACHE.sig === sig && Date.now() - COORDINATION_CACHE.at < COORDINATION_TTL_MS) return COORDINATION_CACHE;
-  const read = readCoordination({ limit: 1000 });
+  const limit = 1000;
+  const read = readCoordination({ limit });
   const fleet = deriveCoordination(read.events);
-  const projects = {};
-  for (const project of new Set(read.events.map((event) => event.project).filter(Boolean))) {
-    const derived = deriveCoordination(read.events, { project });
-    const { recent, ...summary } = derived;
-    projects[project] = summary;
-  }
+  const projects = Object.fromEntries(listCoordinationProjects().map((project) => {
+    const { events } = readCoordination({ project, limit });
+    const { recent, ...summary } = deriveCoordination(events, { project });
+    return [project, summary];
+  }));
   const value = { ...fleet, projects, warnings: read.warnings };
   const live = liveCoordinationView(value);
   COORDINATION_CACHE = { sig, at: Date.now(), value, live };

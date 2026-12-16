@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readCoordination, readCoordinationInbox, resetCoordinationCache } from '../src/coordination.mjs';
+import { listCoordinationProjects, readCoordination, readCoordinationInbox, resetCoordinationCache } from '../src/coordination.mjs';
 
 function logs() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-index-'));
@@ -61,6 +61,18 @@ function countReadSyncBytes(fn) {
     fs.readSync = original;
   }
 }
+
+test('lists distinct projects from both warm indexes without reading payloads', (t) => {
+  const { dir, file, shared } = logs();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(shared, [event(1), event(2)].map(JSON.stringify).join('\n') + '\n');
+  fs.writeFileSync(file, [event(5), event(3), event(4, { project: null })].map(JSON.stringify).join('\n') + '\n');
+  assert.equal(readCoordination({ file, shared, limit: 1 }).events[0].project, 'p1');
+
+  const { bytes, value } = countReadSyncBytes(() => listCoordinationProjects({ file, shared }));
+  assert.deepEqual(value.sort(), ['p1', 'p2', 'p3']);
+  assert.equal(bytes, 0);
+});
 
 test('indexed results equal the old reader over overlapping, invalid, and torn logs', () => {
   const l = logs();

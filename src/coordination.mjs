@@ -305,6 +305,18 @@ export function recordCoordination(input = {}, { file = defaultCoordinationLog()
   return { ok: wrote, event, file, shared, warnings };
 }
 
+// Discover projects from index metadata without reading the event payloads.
+export function listCoordinationProjects({ file = defaultCoordinationLog(), shared = sharedCoordinationLog() } = {}) {
+  const projects = new Set();
+  for (const target of [shared, file]) {
+    if (!target) continue;
+    for (const entry of readIndex(path.resolve(target), [])) {
+      if (entry.project) projects.add(entry.project);
+    }
+  }
+  return [...projects];
+}
+
 export function readCoordination({
   file = defaultCoordinationLog(),
   shared = sharedCoordinationLog(),
