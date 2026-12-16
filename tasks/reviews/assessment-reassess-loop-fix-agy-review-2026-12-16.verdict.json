@@ -1,0 +1,51 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "assessment-reassess-loop",
+  "base": "17ae19c1edc49e6e5de00aaac9df6ad9f0751ff0",
+  "head": "a02d6362494b9555cabe5ab19391c773cc5c3e3a",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 912,
+      "summary": "snapshotReadyModels omits capacity.tokenHeadroom === 'exhausted' and unpinned currentModel switches, so the 5-minute cooldown can hide those two losses on dispatch-authorization waiters.",
+      "details": "At src/assessment.mjs:912-924, `snapshotReadyModels(caps)` checks only `enabled && ready && dispatchable` and the `runnable`/`models` sets. In read-only probes inside the 5-minute cooldown (`reassessCooldownMs`) with an unrelated `capsHash` change:\n1) Setting `capacity.tokenHeadroom = 'exhausted'` on the proposed agent of a `dispatch-authorization` waiter (`waitingForCapacity === false`) left `suspectedLoss = false`, returning `triggered: []` and keeping the exhausted agent proposed until cooldown expiry.\n2) Switching `currentModel` from `m1` to `m2` on an unpinned lane (`lane.model` unset) while both `m1` and `m2` remained `available: true` in `agent.models` also left `suspectedLoss = false`, delaying the `m1 -> m2` reassessment until cooldown expiry (pinned `lane.model` lanes are unaffected)."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2981,
+      "summary": "availabilityChecks memoization evicts cleanly on job changes/exits and deduplicates alternating hashes, though the per-job checks map has no size cap within a single unchanged run.",
+      "details": "Because `tick()` swaps `availabilityChecks = new Map()` each tick and only carries entries where `job.state === 'qualified'` and `sameAssessmentRecord(job, memo.job)` holds (and deletes `job.id` when `reason` triggers), exiting `qualified`, changing `(run, updatedAt, state)`, or triggering reassessment evicts the memo immediately. Alternating hashes from two supervisors hit cached keys with zero extra `checkLocalEligibility` calls. Within a single unchanged `qualified` run, `checks` stores one small `{ changed, lostLane }` entry per distinct `availabilityKey` until the 6-hour `assessmentTtlMs` reassessment."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 680,
+      "summary": "previousWait is stripped on report() and absent from finalized jobs, though it is written transiently on queued/running records until report() runs.",
+      "details": "In `store.submit` (line 681), `job.previousWait` is set on the queued record so `report()` (line 1494) can detect identical repeats and strip `previousWait` before persisting the reported state (`finalWithPrevWait: 0` across all reported holds/qualifications in probes). Only a terminal path that bypasses `report()` (such as `advisoryUnavailablePatch` via `saveRun` on an advisory review dispatch failure) would leave `previousWait` on the saved record."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "git diff --check 17ae19c..a02d636 -> clean",
+    "node --test test/assessment-reassess-loop.test.mjs -> 14/14 passed",
+    "Temporary git archive run of test/assessment-reassess-loop.test.mjs against previous head (372312e) -> 6 passed, 8 failed (tests 7-14 failed as expected)",
+    "Temporary git archive run of test/assessment-reassess-loop.test.mjs against main (17ae19c) -> 2 passed, 12 failed (tests 1, 3-12, 14 failed; tests 2 and 13 passed)",
+    "node --test test/assessment-reassess-loop.test.mjs test/assessment-*.test.mjs -> 266/266 passed",
+    "bash -lc 'npm test' -> 2901/2901 passed (3 suites)",
+    "Probe 1 (B1): verified pin (no models/runnable, fresh verifiedAt) caused 0 reassessments across 10 same-hash + 10 alternating-hash ticks (1 dryAgents check per distinct hash) and reassessed immediately to goose when lost; hidden runnable model disappearance with unchanged capsHash and capacity-waiter block inside cooldown verified; identified S1 gap for tokenHeadroom='exhausted' and unpinned currentModel switch inside cooldown",
+    "Probe 2 (B2): verified changed JEV probability only (0.2 -> 0.55), goose vs codex proposal change, changed blocking summary only, and identical hold suppression (assessment.blocked emitted, supervision.report and inbox suppressed); verified previousWait stripped on all finalized jobs (finalWithPrevWait: 0)",
+    "Probe 3 (S1/S2): verified queue-status job re-ranks with evidence rankings and preserves requires: ['dispatch-authorization']; verified store.submit value check (id, run, updatedAt, state) under withFileLock + readAll survives forced mtime reload and prevents two racing supervisors from both passing",
+    "Probe 4 (N1): benchmarked tick() with N=10/50/200 qualified dispatch-authorization waiters -> matching median 0.64 / 0.72 / 0.86 ms, first divergent tick 19.61 / 74.93 / 278.89 ms (10/50/200 dryAgents calls), steady divergent median 0.62 / 0.68 / 0.91 ms (0 post-first dryAgents calls); verified eviction on job state change/reassess and 0 extra checks under alternating hashes",
+    "Probe 5 (Regression): differential run against main (17ae19c) across fleet change, registry version change, TTL expiry, capacity freed, eligible-set change, named override carry, and proposed unavailable -> identical trigger reasons and outcomes"
+  ],
+  "unverified": [
+    "Multi-process live supervisor daemon run against a shared ~/.config/agent2mind/assessments.jsonl (file-lock race and alternating-hash behavior were verified using dual in-process stores and read-only probes in temporary directories rather than two live daemon processes)"
+  ],
+  "notes": "Fix 1 resolves both blocking findings (B1, B2) and both should-fix/note items (S1, S2, N1) from the prior review while preserving JEV verdict semantics, decision-provider policy, recovery budgets, dispatch authorization, and named override carry. Verdict is accept with one should-fix (S1) and two notes (N1, N2)."
+}
