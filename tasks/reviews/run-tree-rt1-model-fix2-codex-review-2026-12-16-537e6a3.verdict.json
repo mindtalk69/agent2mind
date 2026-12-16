@@ -1,0 +1,43 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6",
+  "task": "run-tree-rt1-model-fix2",
+  "base": "b5faa349a7d538846d7770beb9ed0cafdb3f825b",
+  "head": "537e6a3a006cd4b03606be73cafe6094909366dd",
+  "findings": [
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 1245,
+      "summary": "An exact plain task match bypasses the multi-run ambiguity check for an unscoped dependency.",
+      "details": "Put plain prep, orca:run-a:prep, orca:run-b:prep and a plain consumer with dependsOn ['prep'] in the same objective. The consumer has no recorded run. The resolver returns prep#1 at line 1245 before checking the two matching Orca runs at lines 1258–1264. The tree emits a parent edge from prep#1 to consumer#1 and omits the consumer ambiguity warning. The same probe without plain prep warns and emits no edge. Check for multiple selected Orca runs before accepting a bare exact or alias match for an owner without a recorded run."
+    },
+    {
+      "id": "B6",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 518,
+      "summary": "Tied snapshots of the same attempt still change nodes, edges and summary when reordered.",
+      "details": "Use three rows for job: failed job#1 at 0.18 and two blocked job#2 snapshots tied on timestamps and the other sort keys. Give one job#2 row dependsOn ['parent-a'], review.state awaiting-human and cost 0.42. Give the other dependsOn ['parent-b'], review.state awaiting-orchestrator and cost 0.55. Include both recorded parent tasks. Swapping the job#2 rows changes parentId from parent-a#1 to parent-b#1, reverses the parent edges, changes job#2 from Needs you to Orchestrator deciding, and changes openDecisions from 1 to 0. Both orders preserve the retry and correctly set job#2 cost to null with a warning. The task comparator at line 518 compares dependency counts but leaves tied dependency values in input order. The candidate comparator at line 499 can also tie across different review states, and line 645 takes the first. Resolve ties on the metadata that drives presentation and lineage, and compare the complete output under permutation."
+    }
+  ],
+  "checks": [
+    "Scope and whitespace checks passed for b5faa34..537e6a3. The range adds exactly public/run-tree-model.js, test/run-tree-model.test.mjs and tasks/reports/run-tree-rt1.md. The model has no DOM operations, network calls or Date.now usage. Its window reference exposes the model API.",
+    "The requested command chain passed on a scratch snapshot at 537e6a3 with localhost and temporary Git access. Syntax check passed, all 20 targeted tests passed, and npm test passed 2825 tests with 0 failures and 0 skips. The default sandbox blocked Git subprocesses and localhost fixtures. The first run with those permissions required adding Git metadata for test/exec-file.test.mjs to resolve the scratch snapshot's HEAD.",
+    "B3 scoped probes passed. With plain prep alongside Orca run-a prep and deploy, deploy's parent was Orca prep. An unscoped gate warned and left plain prep out of Needs you. A gate supplied with runId run-a marked only Orca prep. With prep in two Orca runs linked to different objectives, the unscoped gate warned and did not mark the selected objective's prep. With two matching Orca runs in one objective and an unscoped consumer, the dependency warned and emitted no edge when no plain prep existed. The combined collision is in B3 above.",
+    "B6 two-row probe passed in both orders with identical nodes, retry edge and summary (recordedUsd 0.60, attemptsTotal 2, failed 1). All six permutations of three matching rows with conflicting costs for job#2 agreed on null for job#2, a conflict warning, recordedUsd 0.18, attemptsTotal 2 and failed 1. With a third distinct attempt at 0.10, six permutations retained all three attempts and both retry edges, with recordedUsd 0.28. The tied metadata probe is in B6 above.",
+    "B1 scratch mutation restored Date.now() for omitted opts.now. Only the B1 omitted-clock test failed (test/run-tree-model.test.mjs:686). Advancing the mocked clock changed elapsedMs from 600000 to 660000.",
+    "B2 scratch mutation removed the conversion from a recorded branch to its worktree slug. Only the B2 dispatch acknowledgment test failed (test/run-tree-model.test.mjs:734). Running was 0 instead of 1.",
+    "B3 dependency scratch mutation moved the scoped lookup below exact and alias lookup. Only the round-two B3 test failed (test/run-tree-model.test.mjs:901). Deploy used prep#1 instead of orca:run-a:prep@d1.",
+    "B3 gate scratch mutation restored the previous gate target lookup. Only the round-two B3 test failed (test/run-tree-model.test.mjs:905). Plain prep became Needs you. Separate probes with the same mutation reproduced the wrong plain target for a run-scoped gate and the missing cross-objective ambiguity warning.",
+    "B4 scratch mutation counted only displayed failed status. Only the B4 failed-attempt-with-gate test failed (test/run-tree-model.test.mjs:990). The failed count was 0 instead of 1.",
+    "B5 scratch mutation restored object-valued cost extraction. Only the B5 object-cost test failed (test/run-tree-model.test.mjs:1010). The cost was 2 instead of null.",
+    "B6 scratch mutation built attempts from only the last row per task, leaving cost resolution intact. Only the round-two B6 union test failed (test/run-tree-model.test.mjs:1123). Reordering the rows changed whether failed job#1 was present.",
+    "The untouched previous model from 2104d83, with the same model blob as 325a46e and 43f8abe, failed exactly the new B3 and B6 tests against the reviewed test file. The other 18 passed.",
+    "The shared fixture and rules 1, 2, 4, 5 and 7 confirmed that retry preserves the failed node, orphans group under the objective with a warning, awaiting-human and open gates trigger Needs you, closed gates and awaiting-orchestrator do not, limits.costUsd is ignored, and collapsing the view has no effect on totals."
+  ],
+  "unverified": [
+    "Live dashboard feeds and production dispatch and gate histories were outside the review scope. Orca probes used synthetic records passed through the repository normalizers. The run-scoped gate probe supplied runId directly to the model because normalizeGates omits it."
+  ]
+}
