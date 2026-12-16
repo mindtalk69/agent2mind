@@ -1,0 +1,43 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6",
+  "task": "run-tree-rt1-model-fix3",
+  "base": "e48dcf348015a365de3ecd3b95a92c99ecccc043",
+  "head": "b541f04775bc0396339f27a7ea6e6175c6df835c",
+  "findings": [
+    {
+      "id": "B6",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 1136,
+      "summary": "Tied snapshots contribute conflicting dependency lists to the same attempt chain.",
+      "details": "In the requested probe, the canonical job#2 snapshot supplies parent-a and awaiting-human. The merge also emits parent-b#1 -> job#1 in all six permutations because it unions dependsOn across effectiveRows. Test line 1351 explicitly requires that extra edge. Apply the brief's canonical-first choice to the dependency list when tied snapshots disagree. Keep all parents recorded together in the chosen list and retain the attempt union and retry edge."
+    },
+    {
+      "id": "B6-order",
+      "severity": "blocking",
+      "file": "public/run-tree-model.js",
+      "line": 384,
+      "summary": "Objective fallback reads tied snapshots in input order and can change which attempts count.",
+      "details": "Without an objective title in plan or coordination, two tied job#2 rows that differ only in objective produce Objective A in three orders and Objective B in the other three. Nodes, edges and summary stay equal in that title probe. The same first-row rule also affects project. With two handoffs for different objectives that record the same branch without a project, a running normalized demo dispatch linked only by that branch, failed job#1, and tied job#2 rows that differ only in project (demo and other), reversing the tied pair flips objective.project, includes or excludes the dispatch node, and changes summary.running from 1 to 0 and attemptsTotal from 3 to 2. Resolve conflicting task-sourced objective metadata deterministically before using it for branch membership. Preserve the precedence of recorded plan and coordination metadata."
+    }
+  ],
+  "checks": [
+    "Scope and whitespace checks passed for e48dcf3..b541f04. The range adds exactly public/run-tree-model.js, test/run-tree-model.test.mjs and tasks/reports/run-tree-rt1.md. The model has no DOM operations, network calls or Date.now. Its window reference exposes the model API.",
+    "The required command chain passed in an exact git archive of b541f04 with scratch Git metadata and permissions for Git subprocesses and localhost test fixtures. Syntax check passed, 22 targeted tests passed, and npm test passed 2827 tests with 0 failures and 0 skips. The initial sandboxed full run failed in unrelated test files. The activity test reproduced spawnSync git EPERM.",
+    "B3 probe passed. Plain prep plus two Orca runs warns about multiple runs and emits no edge for an unscoped consumer. Plain prep plus one Orca match previously resolved to prep#1. Rejecting that pair is required by the fix brief and is consistent with two distinct candidates. Two Orca matches without plain prep still warn and emit no edge. A run-a owner resolves inside run-a first even with plain prep and run-b prep present. Plain-only and Orca-only single matches each create the expected parent edge without a consumer warning.",
+    "B6 metadata probe produced identical nodes, edges, summary and warnings in all six permutations. The failed job#1 remains at $0.18 with a retry edge to job#2. The conflict between $0.42 and $0.55 sets job#2 cost to null and emits a warning. Job#2 shows Needs you, has parentId parent-a#1, and summary reports one failed attempt, one open decision and $0.18 recorded across four attempts including the two parent tasks. Both parent edges appear as described in B6.",
+    "B6 field probes matched in all six permutations for a title-only difference (composed and decomposed accents), description only, equivalent timestamp strings with different offsets and precision, and nested object key order. The no-header objective text and project probes reproduced B6-order.",
+    "Scratch B3 round-three mutation restored only the fix2 resolveTaskRef body. Only the unscoped bare dependency ambiguity test failed at test/run-tree-model.test.mjs:1207. The plain exact match became the parent again.",
+    "Scratch B6 round-three row mutation removed only the canonical fallback in compareTaskRows. Only the tied snapshot permutation test failed at test/run-tree-model.test.mjs:1336. Removing only the compareAttemptCandidates fallback left all 22 repository tests green. An independent probe with duplicate blocked job#1 entries in attempts[] and opposing review states passed on b541f04 and failed with that mutation. Reversing the entries flipped job#1 from Needs you to Orchestrator deciding.",
+    "Using the full fix2 model from e5b1f2a or 602b1bf against the candidate tests failed exactly the two round-three tests at lines 1207 and 1336. The other 20 passed.",
+    "Scratch B1 mutation restored the Date.now() default and failed only the omitted-clock test at line 686. Scratch B2 mutation returned the branch string without converting it to the worktree slug and failed only the dispatch acknowledgment test at line 734.",
+    "Scratch B3 round-two dependency mutation let an exact or aliased bare lookup preempt scoped lookup. Only the recorded-run and gate ambiguity test failed at line 901. Separately restoring the previous gate index failed that same test at line 905 by marking plain prep Needs you.",
+    "Scratch B4 mutation counted only displayed failed status and failed only the failure-plus-open-gate test at line 990. Scratch B5 mutation restored object-valued cost extraction and failed only the numeric-cost test at line 1010.",
+    "Scratch B6 round-two mutation built attempts from the last task snapshot and kept cost resolution in place. The attempt union test failed at line 1123 and the round-three permutation test failed at line 1336. Using node-local cost in place of the resolved per-attempt cost failed the original B6 test at line 1040 and conflict checks at lines 1154 and 1343. Restoring uncompensated input-order summation separately failed the original B6 test at line 1055.",
+    "The shared fixture and rules 1, 2, 4, 5 and 7 confirm that retries retain the failed node, orphans group under the objective with a warning, awaiting-human and open gates trigger Needs you, closed gates and awaiting-orchestrator leave that label off, limits.costUsd is ignored, and collapsing the view leaves totals equal."
+  ],
+  "unverified": [
+    "Live dashboard feeds and production dispatch and gate histories were outside the review scope. The probes used synthetic inputs and the repository's normalizers for Orca and dispatch rows. Browser rendering was outside the model review."
+  ]
+}
