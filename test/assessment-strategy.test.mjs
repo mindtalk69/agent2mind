@@ -15,14 +15,18 @@ const createTestAssessor = (overrides = {}) => createAssessor({ briefCommitted: 
 
 const providers = [{ id: 'anthropic' }, { id: 'openrouter' }, { id: 'azure-openai' }];
 const OLD_ENV = process.env.AGENT2MIND_STRATEGIES;
+const OLD_ROLES_ENV = process.env.AGENT2MIND_ROLES;
 let dir;
 test.before(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-assess-strat-'));
   process.env.AGENT2MIND_STRATEGIES = dir;
+  process.env.AGENT2MIND_ROLES = path.join(dir, 'roles.json');
 });
 test.after(() => {
   if (OLD_ENV === undefined) delete process.env.AGENT2MIND_STRATEGIES;
   else process.env.AGENT2MIND_STRATEGIES = OLD_ENV;
+  if (OLD_ROLES_ENV === undefined) delete process.env.AGENT2MIND_ROLES;
+  else process.env.AGENT2MIND_ROLES = OLD_ROLES_ENV;
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -100,7 +104,7 @@ test('bound project resolves its strategy decision profile through the assessor 
     assert.equal(boundProfile.name, 'bound-main');
     assert.equal(boundProfile.provider, 'jev');
     // An unbound project with no configured decision profile uses the implicit default.
-    const freeProfile = resolveDecisionProfile({}, {});
+    const freeProfile = resolveDecisionProfile({}, assessor.deps.readRoles({ project: 'no-such-decision-binding' }));
     assert.equal(freeProfile.ok, true);
     assert.equal(freeProfile.implicit, true);
   } finally {
