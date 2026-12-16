@@ -86,3 +86,9 @@ All eight added regression tests failed against an archive of `416cae8` for the 
 - `git diff --check` passed.
 
 Independent re-review follows through the orchestrator’s review gate.
+
+## Known limits accepted at merge (orchestrator, 2026-12-16, agy fix1 re-check: accept)
+- S1: for `dispatch-authorization` waiters, `snapshotReadyModels` does not look at `capacity.tokenHeadroom === 'exhausted'` or at an unpinned lane's `currentModel` switching, so inside the 5-minute cooldown with an unrelated hash change those two losses wait for the cooldown to expire (a delay of at most 5 minutes, then the normal check reassesses). A follow-up can add both to the cheap test.
+- N1 (note): within one unchanged qualified run the memo keeps one small entry per distinct hash key until the 6-hour TTL reassessment; it has no size cap.
+- N2 (note): `previousWait` is written transiently on queued records and stripped in `report()`; a terminal path that bypasses `report()` (advisory review dispatch failure via `saveRun`) could leave it on the saved record.
+- Not verified: two live supervisor daemon processes on one shared `assessments.jsonl` (dual in-process stores and file-replacement probes were used).
