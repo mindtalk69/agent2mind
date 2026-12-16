@@ -3,7 +3,7 @@ import { assessH2o } from './h2o-decision.mjs';
 import { assessMai } from './mai-decision.mjs';
 import { checkDecision, DEFAULT_JEV_MODEL, redactKey } from './jev.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
-import { validateDecisionProfile } from './decision-profile.mjs';
+import { resolveDecisionProfile, validateDecisionProfile } from './decision-profile.mjs';
 import * as PR from './provider-registry.mjs';
 import { readProviderKey } from './provider-vault.mjs';
 
@@ -51,7 +51,7 @@ function layaOptions(provider, { endpoint, keyFile } = {}) {
   };
 }
 
-function jevOptions({ provider: id, endpoint, keyFile, model } = {}, readKey = readProviderKey) {
+export function jevOptions({ provider: id, endpoint, keyFile, model } = {}, readKey = readProviderKey) {
   if (id === undefined) return model === undefined ? undefined : { model };
   const provider = PR.loadProviders().providers.find((entry) => entry?.id === id);
   const unavailable = (error, detail) => ({ error, detail: `JEV provider "${id}" ${detail}` });
@@ -72,6 +72,12 @@ function jevOptions({ provider: id, endpoint, keyFile, model } = {}, readKey = r
   catch { /* An unreadable vault entry follows the missing-key path. */ }
   if (!key) return unavailable('no_api_key', keyFile ? 'key file is missing or unreadable' : 'vault key is missing or unreadable');
   return { endpoint, key, keyRequired: true, confidenceField: 'confidence', model: model ?? DEFAULT_JEV_MODEL };
+}
+
+export function profileJevOptions(roles, readKey) {
+  const profile = resolveDecisionProfile(undefined, roles);
+  if (!profile.ok || (profile.provider !== 'jev' && !profile.fallback.includes('jev'))) return undefined;
+  return jevOptions(profile.options, readKey);
 }
 
 async function assessJevRoute(input, config, route, profileOptions) {

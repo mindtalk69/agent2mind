@@ -3,6 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkDecision } from './jev.mjs';
+import { profileJevOptions } from './assessor.mjs';
+import { loadRoles } from './role-config.mjs';
 import { validateRoleApply, validateRoleAssignment } from './role-validate.mjs';
 
 export function createRoleTestStore({ now = Date.now, maxAgeMs = 10 * 60 * 1000 } = {}) {
@@ -47,7 +49,8 @@ function resultJev(result) {
 }
 
 export async function gateRoleApply(body, {
-  providers, stored = {}, agents, tests, check = checkDecision, now = Date.now(), validateApply = validateRoleApply
+  providers, stored = {}, agents, tests, check = (input) => checkDecision(input, profileJevOptions(loadRoles())),
+  now = Date.now(), validateApply = validateRoleApply
 }) {
   const { roleId, provider, model } = body ?? {};
   const saved = typeof roleId === 'string' ? stored[roleId] : null;

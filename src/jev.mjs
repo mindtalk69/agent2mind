@@ -84,8 +84,10 @@ export function redactKey(value, key) {
 // an arbitrary "which agent/model should take this task" decision.
 export async function checkDecision({ task, decision, candidates = [], coordination = null, evidence = null } = {},
   { endpoint, key: configuredKey, keyRequired, confidenceField, provider = 'jev',
-    model = DEFAULT_JEV_MODEL, fetch: fetchImpl } = {}) {
+    model = DEFAULT_JEV_MODEL, fetch: fetchImpl, error, detail } = {}) {
   if (!task || !decision) return { ok: false, error: 'task and decision are required' };
+  // Provider resolution failures must never proceed to hosted key lookup.
+  if (error) return { ok: false, error, detail };
   const label = provider === 'jev' ? 'JEV' : provider;
   const context = coordination && typeof coordination === 'object' ? coordination : {};
   const hasSnapshotEvidence = !!(evidence && typeof evidence === 'object' && ('capabilitySnapshot' in evidence || 'candidates' in evidence));

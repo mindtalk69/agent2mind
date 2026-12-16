@@ -95,6 +95,14 @@ test('JEV sends and records the requested model and keeps jev-latest as the defa
   }
 });
 
+test('JEV returns a provider configuration failure without trying the hosted key', async (t) => {
+  const { fetch } = setup(t);
+  const error = 'provider_disabled';
+  const detail = 'JEV provider "sumopod" is disabled';
+  assert.deepEqual(await checkDecision(input, { error, detail }), { ok: false, error, detail });
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
 test('a completed JEV check saves the exact body in a private log and adds its hash and sizes to the event', async (t) => {
   const { file, log, shared, fetch } = setup(t);
   assert.equal((await checkDecision(input)).verdict, 'accept');

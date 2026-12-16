@@ -53,7 +53,7 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   ].join('\n') + '\n';
   const out = execFileSync(process.execPath, ['mcp/capabilities.mjs'], {
     input, encoding: 'utf8', timeout: 10000,
-    env: { ...process.env, AGENT2MIND_CAPABILITIES: file, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '', AGENT2MIND_COORDINATION_LOG: path.join(dir, 'coordination.jsonl'), AGENT2MIND_SHARED_COORDINATION_LOG: path.join(dir, 'shared-coordination.jsonl'), AGENT2MIND_COORDINATION_INBOX: path.join(dir, 'inbox.jsonl') }
+    env: { ...process.env, AGENT2MIND_ROLES: path.join(dir, 'roles.json'), AGENT2MIND_CAPABILITIES: file, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '', AGENT2MIND_COORDINATION_LOG: path.join(dir, 'coordination.jsonl'), AGENT2MIND_SHARED_COORDINATION_LOG: path.join(dir, 'shared-coordination.jsonl'), AGENT2MIND_COORDINATION_INBOX: path.join(dir, 'inbox.jsonl') }
   });
   const msgs = out.trim().split('\n').map((l) => JSON.parse(l));
   const init = msgs.find((m) => m.id === 1);
@@ -129,4 +129,97 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   assert.match(report.handoff, /JEV: no_api_key/);
   fs.rmSync(local, { recursive: true, force: true });
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('direct MCP JEV tools follow the default decision profile', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-mcp-jev-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const roles = path.join(dir, 'roles.json');
+  const registry = path.join(dir, 'providers.json');
+  const requests = path.join(dir, 'requests.jsonl');
+  const log = path.join(dir, 'coordination.jsonl');
+  const preload = path.join(dir, 'fetch.mjs');
+  const endpoint = 'https://sumopod.invalid/v1';
+  const vaultKey = 'fixture-sumopod-vault-key';
+  fs.mkdirSync(path.join(dir, 'providers'));
+  fs.writeFileSync(path.join(dir, 'providers', 'sumopod.key'), vaultKey, { mode: 0o600 });
+  fs.writeFileSync(registry, JSON.stringify({ providers: [
+    { id: 'sumopod', kind: 'sumopod', endpoint },
+    { id: 'disabled', kind: 'sumopod', endpoint, enabled: false },
+    { id: 'wrong-kind', kind: 'custom-openai', endpoint },
+    { id: 'no-key', kind: 'sumopod', endpoint }
+  ] }));
+  fs.writeFileSync(preload, `
+    import fs from 'node:fs';
+    globalThis.fetch = async (url, options) => {
+      const auth = options.headers.authorization;
+      const body = JSON.parse(options.body);
+      fs.appendFileSync(${JSON.stringify(requests)}, JSON.stringify({
+        url, model: body.model, vaultAuth: auth === 'Bearer ${vaultKey}', legacyAuth: auth === 'Bearer fixture-hosted-key'
+      }) + '\\n');
+      if (body.state.task === 'Fail check') throw new Error('Fetch failure echoed ' + auth);
+      return { ok: true, json: async () => ({
+        answers: { best: { probabilities: { best: 0.9 }, confidence: 0.8 }, safe: { noul: 0.9 } }, usage: { echo: auth }
+      }) };
+    };
+  `);
+  function call(name, args, options) {
+    fs.writeFileSync(roles, JSON.stringify({ defaultDecisionProfile: 'routing', decisionProfiles: {
+      default: { provider: 'jev' }, routing: { provider: 'jev', options }
+    } }));
+    fs.writeFileSync(requests, '');
+    const out = execFileSync(process.execPath, ['--import', preload, 'mcp/capabilities.mjs'], {
+      input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) + '\n',
+      encoding: 'utf8', timeout: 10000,
+      env: { ...process.env, AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir, AGENT2MIND_ROLES: roles,
+        AGENT2MIND_PROVIDERS: registry, TYPESAFE_API_KEY: 'fixture-hosted-key', AGENT2MIND_COORDINATION: 'on',
+        AGENT2MIND_COORDINATION_LOG: log, AGENT2MIND_SHARED_COORDINATION_LOG: path.join(dir, 'shared.jsonl'),
+        AGENT2MIND_JEV_PAYLOADS: path.join(dir, 'payloads.jsonl') }
+    });
+    assert.ok(!out.includes(vaultKey), 'tool output exposes the vault key');
+    assert.ok(!fs.existsSync(log) || !fs.readFileSync(log, 'utf8').includes(vaultKey), 'coordination exposes the vault key');
+    return {
+      result: JSON.parse(JSON.parse(out).result.content[0].text),
+      sent: fs.readFileSync(requests, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
+    };
+  }
+  const checkArgs = { task: 'Check', decision: 'Assign worker' };
+  const reportArgs = { agent: 'codex', claim: 'Can run the test', source: 'https://evidence.invalid/' };
+  const options = { provider: 'sumopod', model: 'jev-1.14.0' };
+  const expected = [{ url: `${endpoint}/systemone`, model: 'jev-1.14.0', vaultAuth: true, legacyAuth: false }];
+  await t.test('jev_check_decision uses the configured endpoint, model and vault key', () => {
+    const { result, sent } = call('jev_check_decision', checkArgs, options);
+    assert.deepEqual(sent, expected);
+    assert.equal(result.verdict, 'accept');
+  });
+  await t.test('report_capability uses the configured endpoint, model and vault key', () => {
+    const { result, sent } = call('report_capability', reportArgs, options);
+    assert.deepEqual(sent, expected);
+    assert.equal(result.status, 'validated');
+  });
+  await t.test('a profile without options uses hosted JEV defaults', () => {
+    const { result, sent } = call('jev_check_decision', checkArgs);
+    assert.deepEqual(sent, [{ url: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest', vaultAuth: false, legacyAuth: true }]);
+    assert.equal(result.verdict, 'accept');
+  });
+  await t.test('unavailable providers send no request even with a hosted key configured', () => {
+    for (const [provider, error] of [['unknown', 'provider_not_found'], ['disabled', 'provider_disabled'],
+      ['wrong-kind', 'unsupported_provider'], ['no-key', 'no_api_key']]) {
+      const { result, sent } = call('jev_check_decision', checkArgs, { ...options, provider });
+      assert.deepEqual(sent, [], provider);
+      assert.equal(result.ok, false, provider);
+      assert.equal(result.error, error, provider);
+    }
+    const { result, sent } = call('report_capability', reportArgs, { ...options, provider: 'unknown' });
+    assert.deepEqual(sent, []);
+    assert.equal(result.status, 'unverified');
+    assert.equal(result.jev.ok, false);
+    assert.equal(result.jev.error, 'provider_not_found');
+  });
+  await t.test('an error that echoes the vault key is redacted', () => {
+    const { result, sent } = call('jev_check_decision', { ...checkArgs, task: 'Fail check' }, options);
+    assert.deepEqual(sent, expected);
+    assert.equal(result.error, 'api_error');
+    assert.match(result.detail, /Bearer \[redacted\]/);
+  });
 });
