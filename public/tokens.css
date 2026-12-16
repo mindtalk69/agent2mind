@@ -1,0 +1,540 @@
+/* Shared dashboard and shell design tokens. */
+
+:root,html[data-theme="dark"]{
+  /* Semantic core — the previously specified dark palette is the default. */
+  --bg:#080D19; --surface:#111B2D; --surface-raised:#172640;
+  --text-primary:#E8F0FF; --text-secondary:#94A6C2; --border:#2B3D58;
+  --selection:#45D9FF; --orchestrator:#79AFFF; --success:#42D6A4; --warning:#F5BE62; --error:#FF7185;
+  --on-selection:#04131B; --primary-bg:linear-gradient(180deg,rgba(69,217,255,.18),rgba(69,217,255,.08)); --primary-border:rgba(69,217,255,.45); --primary-fg:#DFFAFF;
+  /* Back-compat aliases used across the existing app. */
+  --bg2:#0B1424; --panel:var(--surface); --panel-2:#0D1626; --raised:var(--surface-raised);
+  --line:var(--border); --line-soft:#1F2D44; --line-strong:#3A4F6D;
+  --ink:var(--text-primary); --dim:var(--text-secondary); --faint:#7E91B0; --text-muted:var(--faint);
+  --cyan:var(--selection); --violet:var(--orchestrator); --mint:var(--success); --amber:var(--warning); --coral:var(--error);
+  --ok:var(--success); --warn:var(--warning); --bad:var(--error); --accent:var(--selection);
+  /* Separate foreground, subtle background and border for every state. */
+  --status-idle-fg:#94A6C2; --status-idle-bg:rgba(148,166,194,.07); --status-idle-border:rgba(148,166,194,.24);
+  --status-running-fg:#45D9FF; --status-running-bg:rgba(69,217,255,.10); --status-running-border:rgba(69,217,255,.34);
+  --status-queued-fg:#A78BFA; --status-queued-bg:rgba(167,139,250,.11); --status-queued-border:rgba(167,139,250,.34);
+  --status-waiting-fg:#F5BE62; --status-waiting-bg:rgba(245,190,98,.09); --status-waiting-border:rgba(245,190,98,.32);
+  --status-completed-fg:#42D6A4; --status-completed-bg:rgba(66,214,164,.09); --status-completed-border:rgba(66,214,164,.32);
+  --status-failed-fg:#FF7185; --status-failed-bg:rgba(255,113,133,.10); --status-failed-border:rgba(255,113,133,.34);
+  --status-selection-fg:#DFFAFF; --status-selection-bg:rgba(69,217,255,.13); --status-selection-border:rgba(69,217,255,.50);
+  --status-orchestrator-fg:#A9C6FF; --status-orchestrator-bg:rgba(121,175,255,.13); --status-orchestrator-border:rgba(121,175,255,.42);
+  /* Distinct coordination identities: Hermes violet, JEV teal, Reviewer mint, Orchestrator blue. */
+  --hermes-fg:#B69AFF; --hermes-bg:rgba(182,154,255,.08); --hermes-border:rgba(182,154,255,.32);
+  --jev-fg:#48DDC5; --jev-bg:rgba(72,221,197,.07); --jev-border:rgba(72,221,197,.30);
+  --reviewer-fg:#3DD68C; --reviewer-bg:rgba(61,214,140,.08); --reviewer-border:rgba(61,214,140,.30);
+  /* Surfaces, controls, diagram and effects. */
+  --surface-2:#0D1626; --surface-sunken:#090F1B; --surface-soft:rgba(8,13,25,.42); --surface-glass:rgba(17,27,45,.72);
+  --input-bg:#0A0F16; --input-color:#DBE6F7; --control-bg:rgba(13,22,38,.66);
+  --selection-soft:rgba(69,217,255,.09); --selection-line:rgba(69,217,255,.30); --selection-highlight:rgba(69,217,255,.25);
+  --body-grid:rgba(69,217,255,.022); --body-glow-a:rgba(69,217,255,.10); --body-glow-b:rgba(167,139,250,.12); --body-fade:#070B14;
+  --code-bg:#141B26; --code-fg:#C9D6EA;
+  --model-tile-bg:#0B1424; --model-tile-border:#24364F; --model-tile-color:#F3F7FC;
+  --map-bg:#0B1424; --map-grid:rgba(69,217,255,.028); --map-glow-a:rgba(69,217,255,.08); --map-glow-b:rgba(167,139,250,.07);
+  --edge-dispatch:rgba(182,154,255,.22); --edge-result:rgba(148,166,194,.15); --edge-related:rgba(69,217,255,.50);
+  --edge-active:#45D9FF; --edge-success:rgba(66,214,164,.62); --edge-error:rgba(255,113,133,.58);
+  --edge-label:#7E91B0; --edge-junction:rgba(182,154,255,.5);
+  --scrim:rgba(3,7,15,.58); --scrim-strong:rgba(3,7,15,.74);
+  --scroll-track:rgba(8,13,25,.42); --scroll-thumb:rgba(148,166,194,.62); --scroll-thumb-hover:rgba(69,217,255,.80);
+  --glow-selection:rgba(69,217,255,.35); --glow-orchestrator:rgba(121,175,255,.16);
+  --glow-hermes:rgba(182,154,255,.28); --glow-jev:rgba(72,221,197,.26);
+  --glow-success:rgba(66,214,164,.30); --glow-warning:rgba(245,190,98,.25); --glow-error:rgba(255,113,133,.25);
+  --shadow-panel:0 18px 50px rgba(2,6,14,.45),inset 0 1px 0 rgba(255,255,255,.035);
+  --shadow-raise:0 22px 60px rgba(2,6,14,.55),0 0 0 1px rgba(69,217,255,.08),inset 0 1px 0 rgba(255,255,255,.05);
+  --shadow-soft:0 8px 24px rgba(2,6,14,.28);
+  --header-bg:linear-gradient(180deg,rgba(10,18,32,.88),rgba(8,13,25,.38)); --header-line:rgba(43,61,88,.62);
+  --button-bg:linear-gradient(180deg,#172640,#121D31); --button-hover-bg:linear-gradient(180deg,#1B2B49,#172640);
+  --button-border:var(--line-strong); --button-ghost-bg:rgba(13,22,38,.66); --button-ghost-hover:rgba(23,38,64,.8);
+  --danger-bg:linear-gradient(180deg,rgba(255,113,133,.15),rgba(255,113,133,.055)); --danger-border:rgba(255,113,133,.34); --danger-fg:#FFD7DD;
+  --surface-glass-strong:rgba(17,27,45,.70); --chip-bg:rgba(13,22,38,.55);
+  --tab-hover-bg:rgba(17,27,45,.55); --tab-active-bg:linear-gradient(180deg,rgba(23,38,64,.72),rgba(17,27,45,.2));
+  --logo-container-bg:linear-gradient(160deg,rgba(23,38,64,.92),rgba(13,22,38,.92)); --logo-container-border:rgba(69,217,255,.20);
+  --logo-container-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 10px 30px rgba(2,6,14,.55),0 0 28px rgba(69,217,255,.06);
+  --radius-xs:6px; --radius-sm:9px; --radius:14px; --radius-lg:20px;
+  --ease-in-out:cubic-bezier(.65,0,.35,1);
+  --dur-med:230ms; --theme-tween:220ms;
+  --font:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Inter,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --font-display:var(--font); --font-sans:var(--font); --font-mono:var(--mono);
+
+  /* Motion, border and spacing defaults. */
+  --dur-fast:120ms; --dur-base:200ms; --dur-slow:320ms;
+  --ease-out:cubic-bezier(.2,.8,.2,1); --ease-spring:cubic-bezier(.2,.9,.25,1.15);
+  --border-w:1px;
+  --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:24px; --space-6:32px;
+}
+
+html[data-theme="light"]{
+  --bg:#F4F7FC; --surface:#FFFFFF; --surface-raised:#EAF0F8;
+  --text-primary:#14213A; --text-secondary:#52627A; --border:#CAD5E5;
+  --selection:#007A99; --orchestrator:#345FC5; --success:#147D59; --warning:#926000; --error:#C5354E;
+  --on-selection:#FFFFFF; --primary-bg:linear-gradient(180deg,#007A99,#00657F); --primary-border:#007A99; --primary-fg:#FFFFFF;
+  --bg2:#EAF0F8; --panel:var(--surface); --panel-2:#F8FAFD; --raised:var(--surface-raised);
+  --line:var(--border); --line-soft:#E1E8F2; --line-strong:#B1C0D4;
+  --ink:var(--text-primary); --dim:var(--text-secondary); --faint:#46536A; --text-muted:var(--faint);
+  --cyan:var(--selection); --violet:var(--orchestrator); --mint:var(--success); --amber:var(--warning); --coral:var(--error);
+  --ok:var(--success); --warn:var(--warning); --bad:var(--error); --accent:var(--selection);
+  --status-idle-fg:#52627A; --status-idle-bg:#F1F4F9; --status-idle-border:#D3DDE9;
+  --status-running-fg:#00657F; --status-running-bg:#E6F5F9; --status-running-border:#B7DCE6;
+  --status-queued-fg:#7145C2; --status-queued-bg:#F1ECFA; --status-queued-border:#D8C9F1;
+  --status-waiting-fg:#926000; --status-waiting-bg:#FBF2DC; --status-waiting-border:#EAD49C;
+  --status-completed-fg:#147D59; --status-completed-bg:#E6F5EE; --status-completed-border:#B5DFCE;
+  --status-failed-fg:#C5354E; --status-failed-bg:#FBE9ED; --status-failed-border:#EDB9C4;
+  --status-selection-fg:#00657F; --status-selection-bg:#E6F5F9; --status-selection-border:#9FD0DD;
+  --status-orchestrator-fg:#345FC5; --status-orchestrator-bg:#EBF0FB; --status-orchestrator-border:#C3D0EE;
+  --hermes-fg:#7040BE; --hermes-bg:#F1EBFB; --hermes-border:#D3C2EE;
+  --jev-fg:#087F72; --jev-bg:#F2FAF7; --jev-border:#B9DCD2;
+  --reviewer-fg:#0E7A4D; --reviewer-bg:#E9F7F0; --reviewer-border:#B4DFC9;
+  --surface-2:#F8FAFD; --surface-sunken:#EEF3F9; --surface-soft:rgba(234,240,248,.55); --surface-glass:rgba(255,255,255,.80);
+  --input-bg:#F7FAFE; --input-color:#14213A; --control-bg:rgba(255,255,255,.70);
+  --selection-soft:rgba(0,122,153,.07); --selection-line:rgba(0,122,153,.30); --selection-highlight:rgba(0,122,153,.18);
+  --body-grid:rgba(20,33,58,.02); --body-glow-a:rgba(0,122,153,.06); --body-glow-b:rgba(113,69,194,.05); --body-fade:#F7FAFE;
+  --code-bg:#EEF3FA; --code-fg:#334155;
+  --model-tile-bg:#0B1424; --model-tile-border:#D0DBE8; --model-tile-color:#F3F7FC;
+  --map-bg:#F8FBFF; --map-grid:rgba(20,33,58,.022); --map-glow-a:rgba(0,122,153,.06); --map-glow-b:rgba(113,69,194,.05);
+  --edge-dispatch:rgba(112,64,190,.40); --edge-result:rgba(82,98,122,.34); --edge-related:rgba(0,122,153,.55);
+  --edge-active:#007A99; --edge-success:rgba(20,125,89,.65); --edge-error:rgba(197,53,78,.65);
+  --edge-label:#46536A; --edge-junction:rgba(112,64,190,.45);
+  --scrim:rgba(20,33,58,.35); --scrim-strong:rgba(20,33,58,.55);
+  --scroll-track:#EEF3F9; --scroll-thumb:#758BA4; --scroll-thumb-hover:#007A99;
+  --glow-selection:rgba(0,122,153,.18); --glow-orchestrator:rgba(52,95,197,.10);
+  --glow-hermes:rgba(112,64,190,.14); --glow-jev:rgba(8,127,114,.12);
+  --glow-success:rgba(20,125,89,.14); --glow-warning:rgba(146,96,0,.12); --glow-error:rgba(197,53,78,.12);
+  --shadow-panel:0 18px 50px rgba(20,33,58,.08),inset 0 1px 0 #FFFFFF;
+  --shadow-raise:0 22px 55px rgba(20,33,58,.12),0 0 0 1px rgba(0,122,153,.06),inset 0 1px 0 #FFFFFF;
+  --header-bg:linear-gradient(180deg,rgba(255,255,255,.92),rgba(244,247,252,.72)); --header-line:#DCE5F0;
+  --button-bg:linear-gradient(180deg,#FFFFFF,#F3F7FC); --button-hover-bg:linear-gradient(180deg,#FFFFFF,#EAF0F8);
+  --button-border:var(--line); --button-ghost-bg:rgba(255,255,255,.72); --button-ghost-hover:#FFFFFF;
+  --danger-bg:linear-gradient(180deg,#FCEFF2,#FBE9ED); --danger-border:var(--status-failed-border); --danger-fg:var(--status-failed-fg);
+  --surface-glass-strong:rgba(255,255,255,.86); --chip-bg:rgba(255,255,255,.7);
+  --tab-hover-bg:#EAF0F8; --tab-active-bg:linear-gradient(180deg,#FFFFFF,#EAF0F8);
+  --logo-container-bg:linear-gradient(160deg,#FFFFFF,#EAF0F8); --logo-container-border:var(--line);
+  --logo-container-shadow:0 10px 30px rgba(20,33,58,.08),0 0 24px rgba(0,122,153,.05),inset 0 1px 0 #FFFFFF;
+  --shadow-soft:0 8px 24px rgba(20,33,58,.08);
+}
+
+/* Named presets: scoped overrides above the preserved default. Specificity
+   (0,1,1) ties the polarity base, so source order wins: every token a preset
+   sets replaces the default, and anything it omits (status badges, chrome,
+   scrollbars) inherits the matching polarity base. */
+html[data-theme-preset="perspectives"] {
+  --font-display: "Google Sans", "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Google Sans Text", "DM Sans", "Roboto Flex", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Google Sans Mono", "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
+
+  /* Material 3 Expressive Tonal Dark Surfaces (Warm Fig/Aubergine Charcoal — zero navy blue) */
+  --bg: #141218;
+  --bg2: #1D1B20;
+  --surface: #211F26;
+  --surface-2: #1D1B20;
+  --surface-raised: #2B2930;
+  --surface-sunken: #0F0D13;
+  --surface-soft: rgba(29, 27, 32, 0.56);
+  --surface-glass: rgba(33, 31, 38, 0.82);
+  --surface-glass-strong: rgba(43, 41, 48, 0.88);
+  --input-bg: #16141A;
+  --input-color: #E6E0E9;
+  --control-bg: rgba(29, 27, 32, 0.78);
+
+  /* M3 On-Surface & Outline Hierarchy */
+  --text-primary: #E6E0E9;
+  --text-secondary: #CAC4D0;
+  --faint: #938F99;
+  --border: #49454F;
+  --line-soft: #36343B;
+  --line-strong: #605D66;
+
+  /* Google AI Spark Multi-Hue Accents (Periwinkle Spark, Iris Lavender, Peach-Coral, Pistachio Mint) */
+  --selection: #A8C7FA;
+  --on-selection: #062E6F;
+  --orchestrator: #D0BCFF;
+  --hermes-fg: #FFB4AB;
+  --hermes-bg: rgba(255, 180, 171, 0.10);
+  --hermes-border: rgba(255, 180, 171, 0.34);
+  --jev-fg: #6DD58C;
+  --jev-bg: rgba(109, 213, 140, 0.10);
+  --jev-border: rgba(109, 213, 140, 0.32);
+  --reviewer-fg: #7CE8A8;
+  --reviewer-bg: rgba(124, 232, 168, 0.10);
+  --reviewer-border: rgba(124, 232, 168, 0.32);
+
+  /* Authentic Google Dark Mode Statuses */
+  --success: #6DD58C;
+  --warning: #FDD663;
+  --error: #F28B82;
+  --status-idle-fg: #CAC4D0;
+  --status-idle-bg: rgba(202, 196, 208, 0.08);
+  --status-idle-border: rgba(202, 196, 208, 0.24);
+  --status-running-fg: #A8C7FA;
+  --status-running-bg: rgba(168, 199, 250, 0.12);
+  --status-running-border: rgba(168, 199, 250, 0.36);
+  --status-queued-fg: #D0BCFF;
+  --status-queued-bg: rgba(208, 188, 255, 0.12);
+  --status-queued-border: rgba(208, 188, 255, 0.36);
+  --status-waiting-fg: #FDD663;
+  --status-waiting-bg: rgba(253, 214, 99, 0.10);
+  --status-waiting-border: rgba(253, 214, 99, 0.34);
+  --status-completed-fg: #6DD58C;
+  --status-completed-bg: rgba(109, 213, 140, 0.10);
+  --status-completed-border: rgba(109, 213, 140, 0.34);
+  --status-failed-fg: #F28B82;
+  --status-failed-bg: rgba(242, 139, 130, 0.11);
+  --status-failed-border: rgba(242, 139, 130, 0.36);
+  --status-selection-fg: #ECF3FE;
+  --status-selection-bg: rgba(168, 199, 250, 0.16);
+  --status-selection-border: rgba(168, 199, 250, 0.52);
+  --status-orchestrator-fg: #EADDFF;
+  --status-orchestrator-bg: rgba(208, 188, 255, 0.14);
+  --status-orchestrator-border: rgba(208, 188, 255, 0.44);
+
+  /* Google AI Spark Gradient Chrome */
+  --primary-bg: linear-gradient(135deg, rgba(168, 199, 250, 0.24), rgba(208, 188, 255, 0.22), rgba(255, 180, 171, 0.18));
+  --primary-border: rgba(168, 199, 250, 0.50);
+  --primary-fg: #F5F8FF;
+  --selection-soft: rgba(168, 199, 250, 0.11);
+  --selection-line: rgba(168, 199, 250, 0.34);
+  --selection-highlight: rgba(208, 188, 255, 0.28);
+  --body-grid: rgba(208, 188, 255, 0.024);
+  --body-glow-a: rgba(168, 199, 250, 0.10);
+  --body-glow-b: rgba(255, 180, 171, 0.09);
+  --body-fade: #0F0D13;
+  --map-bg: #18161E;
+  --map-grid: rgba(208, 188, 255, 0.028);
+  --map-glow-a: rgba(168, 199, 250, 0.09);
+  --map-glow-b: rgba(255, 180, 171, 0.08);
+  --code-bg: #18161E;
+  --code-fg: #E6E0E9;
+  --header-bg: linear-gradient(180deg, rgba(33, 31, 38, 0.90), rgba(20, 18, 24, 0.48));
+  --header-line: rgba(73, 69, 79, 0.65);
+  --button-bg: linear-gradient(180deg, #2B2930, #211F26);
+  --button-hover-bg: linear-gradient(180deg, #36343B, #2B2930);
+  --button-ghost-bg: rgba(29, 27, 32, 0.72);
+  --button-ghost-hover: rgba(43, 41, 48, 0.88);
+  --glow-selection: rgba(168, 199, 250, 0.32);
+  --glow-orchestrator: rgba(208, 188, 255, 0.22);
+  --glow-hermes: rgba(255, 180, 171, 0.26);
+  --glow-jev: rgba(109, 213, 140, 0.26);
+  --glow-success: rgba(109, 213, 140, 0.28);
+  --glow-warning: rgba(253, 214, 99, 0.24);
+  --glow-error: rgba(242, 139, 130, 0.26);
+}
+
+html[data-theme-preset="cosmos-horizon"] {
+  --font-display: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
+
+  /* Rich Velvet Mulberry & Warm Amethyst Surfaces (Casual & Colorful — Zero Navy) */
+  --bg: #1E152A;
+  --bg2: #241933;
+  --surface: #2B1E3D;
+  --surface-2: #231832;
+  --surface-raised: #382750;
+  --surface-sunken: #171021;
+  --surface-soft: rgba(43, 30, 61, 0.65);
+  --surface-glass: rgba(43, 30, 61, 0.84);
+  --surface-glass-strong: rgba(56, 39, 80, 0.90);
+  --input-bg: #1A1225;
+  --input-color: #FFF5F7;
+  --control-bg: rgba(43, 30, 61, 0.82);
+  --chip-bg: rgba(56, 39, 80, 0.72);
+  --model-tile-bg: #211630;
+  --model-tile-border: #523B73;
+  --model-tile-color: #FFF5F7;
+
+  /* Warm Cream-Rose Text & Rich Berry Borders */
+  --text-primary: #FFF5F7;
+  --text-secondary: #D8B4E2;
+  --faint: #A37EB8;
+  --border: #523B73;
+  --line-soft: #3D2B57;
+  --line-strong: #6E5099;
+
+  /* Casual Rich Accents: Sunset Peach-Coral, Flamingo Rose, Marigold Gold, Tropical Mint */
+  --selection: #FF9E64;
+  --on-selection: #241006;
+  --orchestrator: #F472B6;
+  --hermes-fg: #FBBF24;
+  --hermes-bg: rgba(251, 191, 36, 0.14);
+  --hermes-border: rgba(251, 191, 36, 0.42);
+  --jev-fg: #34D399;
+  --jev-bg: rgba(52, 211, 153, 0.13);
+  --jev-border: rgba(52, 211, 153, 0.40);
+
+  /* Rich Status Palette */
+  --success: #4ADE80;
+  --warning: #FBBF24;
+  --error: #FB7185;
+  --status-idle-fg: #D8B4E2;
+  --status-idle-bg: rgba(216, 180, 226, 0.10);
+  --status-idle-border: rgba(216, 180, 226, 0.28);
+  --status-running-fg: #FF9E64;
+  --status-running-bg: rgba(255, 158, 100, 0.15);
+  --status-running-border: rgba(255, 158, 100, 0.45);
+  --status-queued-fg: #E879F9;
+  --status-queued-bg: rgba(232, 121, 249, 0.15);
+  --status-queued-border: rgba(232, 121, 249, 0.42);
+  --status-waiting-fg: #FBBF24;
+  --status-waiting-bg: rgba(251, 191, 36, 0.14);
+  --status-waiting-border: rgba(251, 191, 36, 0.40);
+  --status-completed-fg: #4ADE80;
+  --status-completed-bg: rgba(74, 222, 128, 0.13);
+  --status-completed-border: rgba(74, 222, 128, 0.38);
+  --status-failed-fg: #FB7185;
+  --status-failed-bg: rgba(251, 113, 133, 0.15);
+  --status-failed-border: rgba(251, 113, 133, 0.42);
+  --status-selection-fg: #FFF0E5;
+  --status-selection-bg: rgba(255, 158, 100, 0.18);
+  --status-selection-border: rgba(255, 158, 100, 0.55);
+  --status-orchestrator-fg: #FBCFE8;
+  --status-orchestrator-bg: rgba(244, 114, 182, 0.16);
+  --status-orchestrator-border: rgba(244, 114, 182, 0.48);
+
+  /* Sunset Gradient Chrome, Map Canvas & Edges (Overrides all :root cyan/navy) */
+  --primary-bg: linear-gradient(135deg, rgba(255, 158, 100, 0.30), rgba(244, 114, 182, 0.26));
+  --primary-border: rgba(255, 158, 100, 0.58);
+  --primary-fg: #FFF7F0;
+  --selection-soft: rgba(255, 158, 100, 0.14);
+  --selection-line: rgba(255, 158, 100, 0.42);
+  --selection-highlight: rgba(244, 114, 182, 0.32);
+
+  --body-grid: rgba(244, 114, 182, 0.035);
+  --body-glow-a: rgba(255, 158, 100, 0.16);
+  --body-glow-b: rgba(244, 114, 182, 0.16);
+  --body-fade: #160F20;
+
+  --map-bg: #211730;
+  --map-grid: rgba(255, 158, 100, 0.04);
+  --map-glow-a: rgba(255, 158, 100, 0.14);
+  --map-glow-b: rgba(244, 114, 182, 0.14);
+
+  --edge-dispatch: rgba(251, 191, 36, 0.38);
+  --edge-result: rgba(216, 180, 226, 0.26);
+  --edge-related: rgba(255, 158, 100, 0.65);
+  --edge-active: #FF9E64;
+  --edge-label: #D8B4E2;
+  --edge-junction: rgba(244, 114, 182, 0.65);
+
+  --code-bg: #1B1226;
+  --code-fg: #FCE7F3;
+
+  --header-bg: linear-gradient(180deg, rgba(43, 30, 61, 0.92), rgba(30, 21, 42, 0.65));
+  --header-line: rgba(110, 80, 153, 0.55);
+  --button-bg: linear-gradient(180deg, #382750, #2B1E3D);
+  --button-hover-bg: linear-gradient(180deg, #463163, #382750);
+  --button-ghost-bg: rgba(43, 30, 61, 0.72);
+  --button-ghost-hover: rgba(66, 46, 94, 0.90);
+  --tab-hover-bg: rgba(56, 39, 80, 0.60);
+  --tab-active-bg: linear-gradient(180deg, rgba(244, 114, 182, 0.22), rgba(255, 158, 100, 0.08));
+  --logo-container-bg: linear-gradient(145deg, #382750, #241834);
+  --logo-container-border: rgba(255, 158, 100, 0.40);
+
+  --glow-selection: rgba(255, 158, 100, 0.38);
+  --glow-orchestrator: rgba(244, 114, 182, 0.28);
+  --glow-hermes: rgba(251, 191, 36, 0.30);
+  --glow-jev: rgba(52, 211, 153, 0.28);
+  --glow-success: rgba(74, 222, 128, 0.30);
+  --glow-warning: rgba(251, 191, 36, 0.28);
+  --glow-error: rgba(251, 113, 133, 0.30);
+}
+
+html[data-theme-preset="cosmos-horizon"] .agent-panel {
+  --identity-tint: color-mix(in srgb, var(--identity-accent) 16%, #312047);
+  --identity-border: color-mix(in srgb, var(--identity-accent) 45%, #5A3E80);
+}
+
+html[data-theme-preset="aether-spatial"] {
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
+
+  --bg: #F0F4FA; --bg2: #E6ECF7;
+  --surface: #FFFFFF; --surface-2: #F7F9FD; --surface-raised: #E6ECF7; --surface-sunken: #E9EFF8;
+  --surface-soft: rgba(230, 236, 247, 0.60); --surface-glass: rgba(255, 255, 255, 0.84); --surface-glass-strong: rgba(255, 255, 255, 0.92);
+  --input-bg: #F4F7FC; --input-color: #0F172A; --control-bg: rgba(255, 255, 255, 0.80);
+  --text-primary: #0F172A; --text-secondary: #475569; --faint: #54687F;
+  --border: #DCE4F2; --line-soft: #E6EDF7; --line-strong: #B8C7DE;
+  --selection: #2563EB; --orchestrator: #4F46E5;
+  --hermes-fg: #7C3AED; --hermes-bg: #F3E8FF; --hermes-border: #D8B4FE;
+  --jev-fg: #0D9488; --jev-bg: #CCFBF1; --jev-border: #99F6E4;
+  --success: #10B981; --warning: #A8480A; --error: #E11D48;
+  --status-queued-fg: #7C3AED;
+  --map-bg: #EBF0F8; --body-fade: #F7FAFF; --code-bg: #EAF0F8; --code-fg: #1E293B;
+}
+
+html[data-theme-preset="aurora-glacier"] {
+  --font-display: "Sora", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
+
+  --bg: #EBF1F5; --bg2: #DFEAEF;
+  --surface: #FAFCFE; --surface-2: #F1F6F9; --surface-raised: #DFEAEF; --surface-sunken: #E3EDF2;
+  --surface-soft: rgba(223, 234, 239, 0.58); --surface-glass: rgba(250, 252, 254, 0.85); --surface-glass-strong: rgba(250, 252, 254, 0.92);
+  --input-bg: #F5F9FC; --input-color: #102A43; --control-bg: rgba(250, 252, 254, 0.80);
+  --text-primary: #102A43; --text-secondary: #486581; --faint: #54687F;
+  --border: #CBD8E3; --line-soft: #DCE6EE; --line-strong: #9FB3C8;
+  --selection: #008B9E; --orchestrator: #2B6CB0;
+  --hermes-fg: #6B46C1; --hermes-bg: #EFEBF9; --hermes-border: #D2C5F0;
+  --jev-fg: #0987A0; --jev-bg: #E6F6F8; --jev-border: #B3E2EA;
+  --success: #0E9F6E; --warning: #A8480A; --error: #E11D48;
+  --status-queued-fg: #6B46C1;
+  --map-bg: #E4ECF2; --body-fade: #F2F7FA; --code-bg: #E3EDF2; --code-fg: #102A43;
+}
+
+html[data-theme-preset="solaris-titanium"] {
+  --font-display: "Instrument Sans", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font: var(--font-sans);
+  --mono: var(--font-mono);
+
+  --bg: #F4F2ED; --bg2: #E8E4DA;
+  --surface: #FDFCFA; --surface-2: #F7F5F0; --surface-raised: #E8E4DA; --surface-sunken: #ECE8DF;
+  --surface-soft: rgba(232, 228, 218, 0.55); --surface-glass: rgba(253, 252, 250, 0.86); --surface-glass-strong: rgba(253, 252, 250, 0.94);
+  --input-bg: #FAF8F5; --input-color: #1C1917; --control-bg: rgba(253, 252, 250, 0.82);
+  --text-primary: #1C1917; --text-secondary: #57534E; --faint: #6B645E;
+  --border: #DDD8CE; --line-soft: #E7E3DA; --line-strong: #C4BDB0;
+  --selection: #D95D39; --orchestrator: #3B5CCC;
+  --hermes-fg: #7E3AF2; --hermes-bg: #F4EEFD; --hermes-border: #D8C7F9;
+  --jev-fg: #0D8A72; --jev-bg: #E8F6F2; --jev-border: #B6E1D6;
+  --success: #15803D; --warning: #A8480A; --error: #BE123C;
+  --status-queued-fg: #6D28D9;
+  --map-bg: #EDEAE2; --body-fade: #F8F6F2; --code-bg: #ECE8DF; --code-fg: #292524;
+  --header-bg: linear-gradient(180deg, rgba(253, 252, 250, 0.92), rgba(244, 242, 237, 0.75));
+  --header-line: #DDD8CE;
+  --button-bg: linear-gradient(180deg, #FDFCFA, #F4F2ED);
+  --button-hover-bg: linear-gradient(180deg, #FFFFFF, #E8E4DA);
+  --button-ghost-bg: rgba(253, 252, 250, 0.75);
+  --button-ghost-hover: #FDFCFA;
+}
+
+/* ==========================================================================
+   Agent identity accents — interface tints, never logo replacements.
+   Each panel carries four reusable tokens: accent, subtle surface tint,
+   border and glow. Cohesion comes from shared surfaces, one application
+   pattern and similar brightness; saturation stays restrained.
+   ========================================================================== */
+.agent-panel,.coord-panel{
+  --identity-accent:#7FA8E8;
+  --identity-tint:color-mix(in srgb,var(--identity-accent) 8%,var(--surface));
+  --identity-border:color-mix(in srgb,var(--identity-accent) 34%,var(--border));
+  --identity-glow:color-mix(in srgb,var(--identity-accent) 30%,transparent);
+  --identity-soft:color-mix(in srgb,var(--identity-accent) 12%,transparent);
+}
+
+.coord-panel.hermes{--identity-accent:var(--hermes-fg)}
+
+.coord-panel.jev{--identity-accent:var(--jev-fg)}
+
+/* Worker accents arrive at runtime: public/agent-identity.js writes the
+   panel's --identity-accent inline from the shared registry. No per-agent
+   rules live here, so new agents need no stylesheet changes. */
+html[data-theme="light"] .agent-panel{--identity-accent:#4A6FA5}
+
+.agent-panel{
+  --state-color:var(--line-strong);
+}
+
+.coord-panel.hermes{--identity-fg:var(--hermes-fg);--identity-bg:var(--hermes-bg);--identity-border:var(--hermes-border);}
+
+.coord-panel.jev{--identity-fg:var(--jev-fg);--identity-bg:var(--jev-bg);--identity-border:var(--jev-border);}
+
+.coord-panel.reviewer{--identity-fg:var(--reviewer-fg);--identity-bg:var(--reviewer-bg);--identity-border:var(--reviewer-border);}
+
+.project-rail-wrap{
+  --fade-l:18px;--fade-r:18px;
+}
+
+.project-rail-wrap[data-at-start="true"]{--fade-l:0px}
+
+.project-rail-wrap[data-at-end="true"]{--fade-r:0px}
+
+/* Sender / recipient pulses. One-shot; execution state is untouched. */
+.is-sending{--send-glow:color-mix(in srgb,var(--send-accent,var(--selection)) 32%,transparent)}
+
+.is-receiving{--ack-glow:color-mix(in srgb,var(--ack-accent,var(--selection)) 32%,transparent)}
+
+[data-arch-hermes]{--phase:0s}
+
+[data-arch-jev]{--phase:.45s}
+
+/* HUD frame: corner brackets on the review gate, where every result lands.
+   The orchestrator container stays quiet by design (see architecture-view test). */
+.gate-panel:after{
+  --hud:color-mix(in srgb,var(--success) 55%,transparent);
+}
+
+.agent-panel{--char-trim:var(--identity-accent)}
+
+.agent-panel[data-char-provider="openai"]{--char-trim:#e2e8f0}
+
+.agent-panel[data-char-provider="gemini"]{--char-trim:#8ab4f8}
+
+.agent-panel[data-char-provider="deepseek"]{--char-trim:#6b86ff}
+
+.agent-panel[data-char-provider="openrouter"]{--char-trim:#e8eef7}
+
+.agent-panel[data-char-provider="x"]{--char-trim:#e2e8f0}
+
+.agent-panel[data-char-provider="meta"]{--char-trim:#4d8dff}
+
+.agent-panel[data-char-provider="anthropic"]{--char-trim:#d4a27f}
+
+.agent-panel[data-char-provider="qwen"]{--char-trim:#b09cff}
+
+.agent-panel[data-char-provider="minimax"]{--char-trim:#ff8f9b}
+
+.agent-panel[data-char-provider="kimi"]{--char-trim:#67e8f9}
+
+.agent-panel[data-char-provider="codebuddy"]{--char-trim:#4cc2ff}
+
+.agent-panel[data-char-provider="goose"]{--char-trim:#f5c542}
+
+.agent-panel{
+  --char-var-dur:1;--char-var-dir:normal;
+  --char-lift:-6px;--char-tilt:2deg;
+  --char-squash-x:1.05;--char-squash-y:.94;
+  --char-stretch-x:.96;--char-stretch-y:1.06;
+}
+
+.agent-panel[data-char-variant="0"]{--char-var-dur:0.85;--char-var-dir:normal}
+
+.agent-panel[data-char-variant="1"]{--char-var-dur:1;--char-var-dir:reverse}
+
+.agent-panel[data-char-variant="2"]{--char-var-dur:1.15;--char-var-dir:alternate}
+
+/* Shared keyframes, different motion signatures: energetic drone, bouncy explorer,
+   precise sentinel, smooth prism and friendly assistant. Transform-only motion
+   keeps the panel geometry unchanged and compositor-friendly. */
+.agent-panel[data-char-archetype="orbital-drone"]{--char-lift:-5px;--char-tilt:5deg;--char-squash-x:1.03;--char-squash-y:.96;--char-stretch-x:.98;--char-stretch-y:1.03}
+
+.agent-panel[data-char-archetype="rounded-explorer"]{--char-lift:-7px;--char-tilt:2deg;--char-squash-x:1.08;--char-squash-y:.9;--char-stretch-x:.95;--char-stretch-y:1.07}
+
+.agent-panel[data-char-archetype="geometric-sentinel"]{--char-lift:-3.5px;--char-tilt:4deg;--char-squash-x:1.03;--char-squash-y:.96;--char-stretch-x:.98;--char-stretch-y:1.04}
+
+.agent-panel[data-char-archetype="floating-prism"]{--char-lift:-6px;--char-tilt:6deg;--char-squash-x:1.02;--char-squash-y:.98;--char-stretch-x:.96;--char-stretch-y:1.08}
+
+.agent-panel[data-char-archetype="compact-assistant"]{--char-lift:-5px;--char-tilt:3deg;--char-squash-x:1.09;--char-squash-y:.9;--char-stretch-x:.95;--char-stretch-y:1.06}
+
+.agent-panel[data-view="character"][data-char-base="paused"],
+.agent-panel[data-view="character"][data-char-base="decision"]{
+  --char-trim:var(--status-waiting-fg);
+}
+
+.agent-panel[data-view="character"][data-char-base="settled"]{
+  --char-trim:var(--status-completed-fg);
+}
+
+.agent-panel[data-view="character"][data-char-base="fault"]{
+  --char-trim:var(--status-failed-fg);
+}

@@ -5,7 +5,8 @@ import path from 'node:path';
 
 import { startServer } from './helpers/server.mjs';
 const ROOT = path.resolve(import.meta.dirname, '..');
-const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
+const css = fs.readFileSync(path.join(ROOT, 'public', 'tokens.css'), 'utf8')
+  + '\n' + fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
 const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 const art = fs.readFileSync(path.join(ROOT, 'public', 'character-art.js'), 'utf8');

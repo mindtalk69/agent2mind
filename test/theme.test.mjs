@@ -6,7 +6,8 @@ import '../public/agent-identity.js';
 
 const ID = globalThis.AGENT_IDENTITY;
 const ROOT = path.resolve(import.meta.dirname, '..');
-const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
+const css = fs.readFileSync(path.join(ROOT, 'public', 'tokens.css'), 'utf8')
+  + '\n' + fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
 const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 
