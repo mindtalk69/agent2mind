@@ -1,0 +1,46 @@
+{
+  "verdict": "reject",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "run-tree-rt4a",
+  "base": "0121daadb29630bc6375e599ebd02ed871a43e76",
+  "head": "a19ca9c22bf4550960cd76e295637d2eb138fe07",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/server.mjs",
+      "line": 368,
+      "summary": "Synchronous warm refresh takes 1.7-2.6 s on the 1.5 GB log and runs on every 1 s live poll while a noisy project appends.",
+      "details": "Read-only measurements against the live logs (1,438 MB private, 793 MB shared, 18 projects; cold index build 22,399 ms) gave total warm-refresh times of 1,732-2,574 ms (fleet read 439-488 ms, fleet derive 2-8 ms, listCoordinationProjects 38-53 ms, 18 per-project readCoordination calls 1,152-2,058 ms across 6,983 events, 18 deriveCoordination calls 26-31 ms). Single-project warm reads cost 454 ms for open-agent2mind and 132 ms for agent2mind, while tiny ~196-event projects still cost 31-37 ms each because every readCoordination call re-scans the entire index.\nSampling the tail of the live private log showed 17 events appended by open-agent2mind in 14.5 s (~1.2 events/s). Because coordinationSignature() tracks whole-file size and mtimeMs and LIVE_FEEDS polls collectDispatchLive() every 1,000 ms (src/server.mjs:465), every 1 s poll sees a changed signature, bypasses the 30 s COORDINATION_TTL_MS cache, and synchronously blocks the HTTP server event loop for longer than the poll interval.\nMitigation analysis:\n1. Lower per-project limit is insufficient: across all 18 projects on warm index, limit 200 (3,563 events) took 949 ms, limit 500 (5,273 events) took 946 ms, and limit 1000 (6,983 events) took 1,067 ms (~11% savings), because index scanning and full-array sorting dominate payload I/O.\n2. Lazy per-project loading breaks LIVE.coordinationFor (public/live-store.js:418-424) unless the live snapshot/SSE contract is redesigned.\n3. Recommended mitigation: (a) maintain per-project dirty tracking/signatures with a single-pass grouped index or bounded per-project tail in src/coordination.mjs so an append to open-agent2mind only refreshes fleet and open-agent2mind instead of scanning all 18 projects, and (b) switch collectCoordinationEntry() to stale-while-revalidate (returning COORDINATION_CACHE immediately while refreshing asynchronously/off-thread with a short cooldown), since even fleet + noisy-project read today is 937 ms synchronously."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/coordination.mjs",
+      "line": 309,
+      "summary": "listCoordinationProjects collects entry.project without checking entry.id and discards readIndex warnings.",
+      "details": "readCoordination skips entries lacking entry.id (src/coordination.mjs:338), whereas listCoordinationProjects (src/coordination.mjs:314) adds any truthy entry.project and passes [] as the warnings array to readIndex. Normalized records always have id, and collectCoordinationEntry() already reads warnings from readCoordination({ limit }) over the same [shared, file] paths, so this has no effect in normal operation."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 377,
+      "summary": "Correctness, test isolation, diff scope, and the report's plan-records citations all hold.",
+      "details": "Fleet derivation stays on the latest 1,000 events overall; projectless events pass every project filter (confirmed on live logs where smartlib-basic returned 196 events including 189 projectless events); shared/file overlap deduplicates by entry.id without double counting; neither listCoordinationProjects nor readCoordination mutates cached index entries. All changed files (src/coordination.mjs, src/server.mjs, test/coordination-index.test.mjs, test/coordination-live-cache.test.mjs, tasks/reports/run-tree-rt4a.md) stay within scope, and the cited plan-record locations (src/coordination.mjs:442,659; src/live-state.mjs:68,670,849; public/run-tree-model.js:89; public/app.js:5542; src/plan.mjs:1299; src/server.mjs:603) match the repository."
+    }
+  ],
+  "checks": [
+    "git diff --stat 0121daa..a19ca9c and git diff --check 0121daa..a19ca9c -> 5 files changed (src/coordination.mjs, src/server.mjs, test/coordination-index.test.mjs, test/coordination-live-cache.test.mjs, tasks/reports/run-tree-rt4a.md), 0 whitespace errors",
+    "node --check src/server.mjs && node --check src/coordination.mjs -> passed (exit 0)",
+    "node --test test/coordination-index.test.mjs test/coordination.test.mjs test/coordination-live-cache.test.mjs -> 24/24 passed on head",
+    "Ran head test/coordination-index.test.mjs and test/coordination-live-cache.test.mjs against main (0121daadb29630bc6375e599ebd02ed871a43e76) in a temporary directory -> both failed as expected: coordination-index failed with SyntaxError (missing export listCoordinationProjects), coordination-live-cache failed 'keeps older project handoffs when another project fills the fleet window' (AssertionError: actual ['A'], expected ['A', 'B'])",
+    "bash -lc 'npm test' -> 2859/2859 passed (0 failed, 0 skipped)",
+    "Read-only warm-index benchmark on live logs (1,438 MB private, 793 MB shared, 18 projects): cold index 22,399 ms; 3 warm runs gave fleetRead 439-488 ms, fleetDerive 2-8 ms, listCoordinationProjects 38-53 ms, 18-project readCoordination 1,152-2,058 ms, 18-project deriveCoordination 26-31 ms (total 1,732-2,574 ms); single project warm reads: fleet 483 ms, open-agent2mind 454 ms, agent2mind 132 ms; limit scaling across 18 projects: limit 200 -> 949 ms (3,563 events), limit 500 -> 946 ms (5,273 events), limit 1000 -> 1,067 ms (6,983 events); tail check showed 17 open-agent2mind events appended in 14.5 s"
+  ],
+  "unverified": [
+    "End-to-end HTTP/SSE response latency on a live dashboard server attached to the 1.5 GB log under active appends",
+    "Behavior on a malformed log entry with project set and id missing"
+  ],
+  "notes": "Codex implemented the brief faithfully and the correctness, scope, and regression tests are solid, but the synchronous 1.7-2.6 s warm refresh combined with whole-log signature invalidation every ~1 s from noisy project appends saturates the server event loop on the 1.5 GB log. Rejecting to add single-pass/per-project-signature incremental indexing and stale-while-revalidate refresh before merge."
+}
