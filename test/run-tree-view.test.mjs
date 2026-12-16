@@ -95,7 +95,7 @@ function fixtureTree(overrides = {}) {
 
 test('run-tree module exposes pure helpers and a controller factory', () => {
   for (const key of ['esc', 'toneClass', 'statusGlyph', 'formatElapsed', 'formatCost',
-    'costSummaryLabel', 'nodeById', 'nodesForTask', 'orphanTaskIds', 'columnsFor',
+    'costSummaryLabel', 'nodeHasKids', 'nodeById', 'nodesForTask', 'orphanTaskIds', 'columnsFor',
     'hiddenCountFor', 'visibleNodes', 'firstMatch', 'renderTree', 'renderSummary',
     'renderObjective', 'renderEdges', 'attemptInspector', 'cardLabel', 'createController']) {
     assert.equal(typeof V[key], 'function', key);
@@ -150,7 +150,7 @@ test('collapsing a branch keeps summary totals identical; reopen restores histor
   const before = V.renderTree(tree, { selectedId: null, collapsed: {} });
   const collapsed = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
   assert.ok(collapsed.includes('aria-expanded="false"'), 'toggle reports the collapsed state');
-  assert.ok(/aria-label="Show 2 sub-agents of [^"]+"/.test(collapsed), 'accessible name carries the child count');
+  assert.ok(collapsed.includes('aria-label="Show 2 sub-agents of agy"'), 'accessible name carries the child count and the current owner, not the retry predecessor');
   assert.ok(collapsed.includes('+2 >'), 'folded toggle reads like the reference');
   assert.ok(before.includes('2 v'), 'open toggle reads like the reference');
   assert.ok(collapsed.includes('class="rt-kids" hidden'), 'descendants hide behind the hidden container');
@@ -806,11 +806,14 @@ function rt4bCostInput() {
 
 test('RT4b: parents show the branch total with a partial label; leaves show their own cost', () => {
   const tree = M.buildRunTree(rt4bCostInput(), { objectiveId: 'plan-demo-pricing', now: NOW });
+  assert.equal(V.nodeHasKids(tree, V.nodeById(tree, 'task-a#1')), false, 'a retry predecessor is a leaf card');
+  assert.equal(V.nodeHasKids(tree, V.nodeById(tree, 'task-a#2')), true, 'the retry successor owns the child task');
   const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
   assert.ok(out.includes('$0.14 branch partial (2 of 3)'), 'parent card rolls up its branch with a partial label');
   assert.ok(out.includes('cost <b>$0.04</b>'), 'leaf card shows its own cost');
   assert.ok(out.includes('cost <b>not recorded</b>'), 'a leaf without cost stays explicit');
-  assert.ok(out.includes('$0.19 branch partial (3 of 4)'), 'the retry chain rolls into its first attempt');
+  assert.ok(out.includes('cost <b>$0.05</b>'), 'the retry-chain leaf shows its own cost, never the branch roll-up');
+  assert.ok(!out.includes('$0.19 branch partial (3 of 4)'), 'no leaf card carries branch wording');
 
   const bare = V.renderTree(fixtureTree(), { selectedId: null, collapsed: {} });
   assert.ok(bare.includes('cost <b>branch not recorded</b>'), 'a parent with no recorded costs says so');
@@ -1024,6 +1027,154 @@ test('RT4b: a branch containing a Failed attempt never auto-folds', async () => 
   ctl.destroy();
 });
 
+/* RT4b fix B1: the settle fold never fired in the real app. The pure
+ * detection works (settleCandidates names the branch), but the app wiring
+ * lost the diff two ways: runtreeAfterRender destroyed the controller on
+ * every Architecture repaint (world.innerHTML detaches the mount, so the
+ * previous painted tree was lost), and mount() followed by update(tree)
+ * diffed the new tree against itself. Both compared a tree with itself, so
+ * the fold never fired outside stub-driven controller tests. This test goes
+ * through the real app functions (runtreeBuild + runtreeAfterRender,
+ * evaluated standalone from source) with the exact repro snapshots:
+ * snapshot 1 has task-a running with child task-c and reviewer task-r,
+ * snapshot 2 turns task-a accepted. */
+
+// Repro-shaped snapshots (tasks/reports/run-tree-rt4b-repro/settle.mjs):
+// arrays, no plans, coordination with recorded Hermes/JEV.
+function rt4bFixSnap(aRun) {
+  return {
+    tasks: [
+      { id: 'task-a', objectiveId: 'plan-demo-pricing', project: 'demo-app', label: 'Build pricing table component', agent: 'agy', model: 'gemini-4', lifecycle: aRun ? 'running' : 'completed', state: aRun ? 'running' : 'completed', accepted: !aRun, attempt: 2, attemptId: 'task-a#2', startedAt: '2026-12-15T10:02:30.000Z', endedAt: aRun ? null : '2026-12-15T10:05:30.000Z', dependsOn: [], attempts: [] },
+      { id: 'task-c', objectiveId: 'plan-demo-pricing', project: 'demo-app', label: 'Add pricing integration tests', agent: 'pi', model: 'claude-sonnet-4-5', lifecycle: 'completed', state: 'completed', attempt: 1, attemptId: 'task-c#1', startedAt: '2026-12-15T10:06:00.000Z', endedAt: '2026-12-15T10:09:00.000Z', dependsOn: ['task-a'], attempts: [] },
+      { id: 'task-r', objectiveId: 'plan-demo-pricing', project: 'demo-app', label: 'Independent review of pricing table', agent: 'pi', model: 'kimi-k2', lifecycle: 'completed', state: 'completed', attempt: 1, attemptId: 'task-r#1', startedAt: '2026-12-15T10:07:00.000Z', endedAt: '2026-12-15T10:09:30.000Z', dependsOn: [], reviewOf: { taskId: 'task-a', attemptId: 'task-a#2' }, attempts: [] }
+    ],
+    gates: [],
+    coordination: {
+      handoffs: [{ id: 'demo-app/plan-demo-pricing/corr-1', objectiveId: 'plan-demo-pricing', project: 'demo-app', objective: 'Fix the pricing page', lastAt: '2026-12-15T10:08:00.000Z' }],
+      recent: [],
+      hermes: { observed: true, state: 'active', stateLabel: 'Coordinating', tone: 'ok', detail: 'recorded' },
+      jev: { observed: true, state: 'accepted', stateLabel: 'Accepted', tone: 'ok', detail: 'recorded check' }
+    }
+  };
+}
+
+// The real app functions with a stub browser/store surface. world.repaint()
+// mirrors renderArchitecture(): it replaces world.innerHTML, detaching the
+// previous mount. NOTE: the eval() calls below are direct calls in this same
+// scope (never aliased or wrapped): only a direct eval closes over these
+// stub consts, so the evaluated production functions see the stubbed globals.
+function rt4bFixWiring(opts = {}) {
+  const harness = { snap: null };
+  const LIVE = {
+    scopeTasks: () => harness.snap.tasks,
+    reviewGate: () => ({ gates: [] })
+  };
+  const execStore = () => ({});
+  const execCurrentScope = () => 'demo-app/plan-demo-pricing';
+  const execCoordinationSummary = () => harness.snap.coordination;
+  const archProject = () => null;
+  const ARCH_PROJECT = null;
+  const S = {};
+  const archSaveView = () => {};
+  const selectArchNode = () => { throw new Error('no selection expected'); };
+  const archOpenDrawer = () => { throw new Error('no drawer expected'); };
+  const esc = (s) => String(s == null ? '' : s);
+  const ARCH_UI = { fleetView: 'runtree', viewKey: 'rt4b-fix', runtree: { collapsed: {} }, selection: null, drawerOpener: null };
+  const RUNTREE = { tree: null, error: '' };
+  let RUNTREE_CTRL = null;
+  const world = {
+    dataset: {},
+    mount: null,
+    querySelector: (sel) => (sel === '#arch-runtree' ? world.mount : null),
+    appendChild: (c) => { world.mount = c; c.isConnected = true; return c; },
+    repaint: () => { if (world.mount) world.mount.isConnected = false; world.mount = null; }
+  };
+  const rootEl = fakeEl();
+  const document = {
+    activeElement: null,
+    querySelector: (sel) => (sel === '#arch-world' ? world : sel === '#arch-root' ? rootEl : null),
+    createElement: () => { const el = fakeEl(); el.isConnected = true; return el; }
+  };
+  const window = { RUN_TREE_VIEW: V, RUN_TREE_MODEL: M, matchMedia: () => ({ matches: !!opts.reducedMotion }) };
+  const runtreeMod = eval(fnExpr(extractFn(app, 'runtreeMod')));
+  const runtreeModelMod = eval(fnExpr(extractFn(app, 'runtreeModelMod')));
+  const runtreeResolveOrchestrator = eval(fnExpr(extractFn(app, 'runtreeResolveOrchestrator')));
+  const runtreeBuild = eval(fnExpr(extractFn(app, 'runtreeBuild')));
+  const runtreeSelectedNode = eval(fnExpr(extractFn(app, 'runtreeSelectedNode')));
+  const runtreeSelectNode = eval(fnExpr(extractFn(app, 'runtreeSelectNode')));
+  const runtreeToggle = eval(fnExpr(extractFn(app, 'runtreeToggle')));
+  const runtreeGetCollapsed = eval(fnExpr(extractFn(app, 'runtreeGetCollapsed')));
+  const runtreeGetSelected = eval(fnExpr(extractFn(app, 'runtreeGetSelected')));
+  const runtreeSyncSelection = eval(fnExpr(extractFn(app, 'runtreeSyncSelection')));
+  const runtreeAfterRender = eval(fnExpr(extractFn(app, 'runtreeAfterRender')));
+  void runtreeSelectNode;
+  return {
+    harness,
+    ARCH_UI,
+    get ctrl() { return RUNTREE_CTRL; },
+    render() { runtreeAfterRender(); },
+    repaint() { world.repaint(); }
+  };
+}
+
+test('RT4b fix B1: settle folds through runtreeAfterRender across an Architecture repaint', async () => {
+  const w = rt4bFixWiring();
+  w.harness.snap = rt4bFixSnap(true);
+  w.render();
+  assert.ok(w.ctrl, 'app wiring mounts a controller');
+  assert.deepEqual(w.ctrl.state.settling, [], 'first paint never settles');
+  assert.deepEqual(
+    w.ctrl.state.tree.nodes.map((n) => n.id + '=' + n.status).sort(),
+    ['task-a#2=running', 'task-c#1=done', 'task-r#1=done'],
+    'repro snapshot 1 statuses');
+  assert.ok(w.ctrl.state.root.innerHTML.includes('2 v'), 'branch open while the owner runs');
+  const first = w.ctrl;
+  // renderArchitecture() rebuilds #arch-world between the snapshots.
+  w.repaint();
+  w.harness.snap = rt4bFixSnap(false);
+  w.render();
+  assert.equal(w.ctrl, first, 'the live controller survives the repaint with its previous tree');
+  assert.deepEqual(
+    w.ctrl.state.tree.nodes.map((n) => n.id + '=' + n.status).sort(),
+    ['task-a#2=accepted', 'task-c#1=done', 'task-r#1=done'],
+    'repro snapshot 2 statuses');
+  assert.deepEqual(w.ctrl.state.settling, ['task-a'], 'the app diff names the finished branch');
+  assert.ok(w.ctrl.state.root.innerHTML.includes('is-settling'), 'cards fade while the connector retracts');
+  assert.ok(w.ctrl.state.root.innerHTML.includes('2 v'), 'toggle still open during the fade');
+  await sleep(700);
+  assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'branch folds on its own after the fade');
+  const html = w.ctrl.state.root.innerHTML;
+  assert.ok(html.includes('+2 >'), 'folded toggle reads like the reference');
+  assert.ok(html.includes('data-rt-node="task-r#1"'), 'reviewer card stays in the tree');
+  const block = hiddenKidsBlock(html);
+  assert.ok(block.includes('data-rt-node="task-c#1"'), 'child hides with the folded branch');
+  assert.ok(block.includes('data-rt-node="task-r#1"'), 'review hides with the branch that counts it');
+  const sum = (h) => h.slice(h.indexOf('rt-summary'), h.indexOf('rt-objective'));
+  assert.equal(sum(html), sum(V.renderTree(w.ctrl.state.tree, { selectedId: null, collapsed: {} })), 'summary totals never come from the visible DOM');
+  w.ctrl.destroy();
+});
+
+test('RT4b fix B1: settle folds at once through the app wiring under reduced motion', () => {
+  const savedWindow = globalThis.window;
+  globalThis.window = { matchMedia: () => ({ matches: true }) };
+  try {
+    const w = rt4bFixWiring({ reducedMotion: true });
+    w.harness.snap = rt4bFixSnap(true);
+    w.render();
+    w.repaint();
+    w.harness.snap = rt4bFixSnap(false);
+    w.render();
+    assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'same end state, folded at once');
+    assert.ok(!w.ctrl.state.root.innerHTML.includes('is-settling'), 'no animation markup under reduced motion');
+    assert.ok(w.ctrl.state.root.innerHTML.includes('+2 >'), 'folded toggle reads like the reference');
+    assert.ok(w.ctrl.state.root.innerHTML.includes('data-rt-node="task-r#1"'), 'reviewer card stays in the tree');
+    w.ctrl.destroy();
+  } finally {
+    if (savedWindow === undefined) delete globalThis.window;
+    else globalThis.window = savedWindow;
+  }
+});
+
 test('RT4b: orchestration panels never fold or leave while workers do', () => {
   const tree = M.buildRunTree((() => {
     const input = fixtureInput();
@@ -1046,6 +1197,9 @@ test('RT4b: orchestration panels never fold or leave while workers do', () => {
     assert.ok(out.includes('Dispatched'), 'Hermes shows its recorded state');
     assert.ok(out.includes('data-rt-orch="rt-orch-decision"'), 'decision panel renders');
     assert.ok(out.includes('JEV returned: accept'), 'decision shows its recorded state');
+    assert.ok(out.includes('aria-label="Decision step:'), 'decision panel keeps one role label');
+    assert.ok(out.includes('JEV · verdict accept'), 'the recorded source moves into the detail line');
+    assert.ok(!out.includes('>JEV<'), 'the panel name never switches to the recorded source');
     assert.ok(out.includes('reviews task-a#2'), 'reviewer stays linked in the tree');
   }
   const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true, 'task-b': true } });
@@ -1056,6 +1210,7 @@ test('RT4b: orchestration panels never fold or leave while workers do', () => {
 
   const bare = V.renderTree(fixtureTree(), { selectedId: null, collapsed: {} });
   assert.ok(bare.includes('Not observed'), 'unobserved panels stay honest, never guessed');
+  assert.ok(bare.includes('aria-label="Decision step:'), 'unobserved decision keeps the same role label');
   assert.ok(bare.includes('not recorded'), 'missing orchestrator model stays honest');
 });
 
@@ -1069,5 +1224,6 @@ test('RT4b: equal widths — first level sits side by side from 560px', () => {
   assert.match(css, /grid-auto-columns:minmax\(240px,1fr\)/, 'columns share equal widths');
   assert.match(css, /\.rt-card\{[^}]*width:100%/, 'cards fill their equal columns');
   assert.match(css, /\.rt-orch-row\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/, 'orchestration row is three equal cards');
+  assert.match(css, /\.rt-orch \.rt-row1\{[^}]*flex-wrap:wrap/, 'status chip wraps below the agent name instead of overlapping it');
   assert.match(css, /@media \(max-width:559px\)/, 'a single indented column below 560px');
 });

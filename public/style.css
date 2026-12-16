@@ -4977,6 +4977,9 @@ html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(
 .rt-card.tone-cyan .rt-rail{animation:rtPulse 2.4s ease-in-out infinite}
 @keyframes rtPulse{0%,100%{opacity:.7}50%{opacity:1}}
 .rt-row1{display:flex;align-items:center;justify-content:space-between;gap:8px}
+/* Orchestration cards keep the status chip off the agent name: the row
+   wraps so the chip takes its own row instead of overlapping it. */
+.rt-orch .rt-row1{flex-wrap:wrap;row-gap:4px}
 .rt-agent{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:12px;min-width:0}
 .rt-agent i{font-style:normal;font-weight:800;font-size:11px;width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-raised,#223);border:1px solid var(--line-soft);flex:0 0 auto}
 .rt-badge{font:700 10.5px var(--font);white-space:nowrap;color:var(--dim);border:1px solid var(--line-soft);border-radius:var(--radius-xs);padding:1px 7px}

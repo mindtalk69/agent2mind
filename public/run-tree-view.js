@@ -84,17 +84,37 @@
 
   // Branch footer for one card: a leaf shows its own cost, a parent shows
   // the recorded branch total (own + descendants) with a partial label when
-  // any branch member has no recorded cost. Never $0 for missing data.
-  function branchCostLabel(node) {
+  // any branch member has no recorded cost. Never $0 for missing data. The
+  // "branch" wording belongs only on a card that has rendered children
+  // (child attempts or attached reviews); a leaf never says "branch".
+  function branchCostLabel(node, hasKids) {
     const branch = node && node.branchCost;
     const members = branch ? (Number(branch.attemptsTotal) || 0) : 1;
-    if (!branch || members <= 1) {
+    const kids = hasKids == null ? members > 1 : !!hasKids;
+    if (!branch || !kids) {
       return node && node.cost != null ? '$' + Number(node.cost).toFixed(2) : 'not recorded';
     }
     const withCost = Number(branch.attemptsWithCost) || 0;
     if (!withCost) return 'branch not recorded';
     const money = '$' + Number(branch.recordedUsd || 0).toFixed(2);
     return branch.partial ? `${money} branch partial (${withCost} of ${members})` : `${money} branch total`;
+  }
+
+  // Rendered children of one attempt card: child attempts via recorded
+  // parentId plus reviews attached to this node. Retry predecessors and
+  // successors render as sibling cards, never as children.
+  function nodeHasKids(tree, node) {
+    if (!node) return false;
+    const nodes = (tree && tree.nodes) || [];
+    for (const m of nodes) {
+      if (!m || m.id === node.id) continue;
+      if (m.parentId === node.id) return true;
+      const ref = m.reviewOf;
+      if (ref == null) continue;
+      const target = (ref && typeof ref === 'object') ? (ref.attemptId || ref.id) : ref;
+      if (target === node.id || (node.attemptId && target === node.attemptId)) return true;
+    }
+    return false;
   }
 
   function branchHasKids(node) {
@@ -454,14 +474,17 @@
       `<span class="rt-model">${esc(node.model || 'no model')}</span>` +
       `<span class="rt-title"><span class="rt-tool" aria-hidden="true">${node.stage === 'review' ? '◐' : '⚙'}</span>${esc(node.title || node.id)}</span>` +
       `${reviewTag}${retryChip}${needsLine}` +
-      `<span class="rt-foot"><span>cost <b>${esc(branchCostLabel(node))}</b></span><span>${esc(formatElapsed(node.elapsedMs))}</span></span>` +
+      `<span class="rt-foot"><span>cost <b>${esc(branchCostLabel(node, nodeHasKids(tree, node)))}</b></span><span>${esc(formatElapsed(node.elapsedMs))}</span></span>` +
       `</button>`;
   }
 
   // Fold labels read like the reference: "2 v" while open, "+2 >" while
   // shut. The accessible name carries the same count ("Show 2 sub-agents").
+  // The owner is the latest attempt — the agent the cards show — never the
+  // first (retry-predecessor) attempt.
   function foldLabel(taskId, list, descendantCount, collapsed) {
-    const owner = (list[0] && (list[0].agent || list[0].title)) || taskId;
+    const latest = list && list.length ? list[list.length - 1] : null;
+    const owner = (latest && (latest.agent || latest.title)) || taskId;
     const verb = collapsed ? 'Show' : 'Hide';
     return {
       text: collapsed ? `+${descendantCount} >` : `${descendantCount} v`,
@@ -590,9 +613,17 @@
     const rootState = (o && o.state) || 'Orchestrating';
     const initial = esc(String(agent).charAt(0).toUpperCase());
     const decision = panels.decision || null;
-    const decisionName = !decision || !decision.observed ? 'Decision step'
+    // One label for the role — the recorded source (JEV / MS Decision /
+    // Decision) moves into the detail line, never the panel name.
+    const decisionName = 'Decision step';
+    const decisionSource = !decision || !decision.observed ? null
       : decision.kind === 'ms-decision' ? 'MS Decision'
       : decision.kind === 'decision' ? 'Decision' : 'JEV';
+    const decisionPanel = {
+      ...(decision || {}),
+      detail: !decision || !decision.observed ? null
+        : decision.detail ? `${decisionSource} · ${decision.detail}` : decisionSource
+    };
     return `<div class="rt-orch-row" data-rt-orch-row aria-label="Orchestration">` +
       `<article class="rt-orch rt-orch-root tone-violet" data-rt-orch="orchestrator" aria-label="Orchestrator ${esc(agent)}">` +
       `<span class="rt-rail" aria-hidden="true"></span>` +
@@ -608,7 +639,7 @@
         : '<span>no branches</span>') + `</span>` +
       `</article>` +
       orchPanelHtml(panels.hermes, 'Hermes', 'rt-orch-hermes') +
-      orchPanelHtml(decision, decisionName, 'rt-orch-decision') +
+      orchPanelHtml(decisionPanel, decisionName, 'rt-orch-decision') +
       `</div>`;
   }
 
@@ -880,7 +911,7 @@
 
   var api = {
     esc, toneClass, statusGlyph, formatElapsed, formatCost, costSummaryLabel,
-    branchCostLabel, branchHasKids, rootTaskIds, branchMemberIds, settleCandidates,
+    branchCostLabel, nodeHasKids, branchHasKids, rootTaskIds, branchMemberIds, settleCandidates,
     foldLabel, dialogNodes, renderDialog, renderOrchRow, orchPanelHtml,
     nodeById, nodesForTask, orphanTaskIds, columnsFor, hiddenCountFor,
     visibleNodes, firstMatch, renderTree, renderSummary, renderObjective,
@@ -1392,6 +1423,34 @@
       update();
     }
 
+    // Re-point a live controller at a fresh mount element after the host
+    // repaint replaced it (the Architecture view rebuilds #arch-world on
+    // every render). The previous tree, pins, dialog and settling state
+    // survive, so the next update still diffs against the last painted
+    // tree and the settle fold can fire. Unlike mount, this never paints:
+    // the caller updates right after.
+    function remount(root) {
+      if (state.root && state.handler) {
+        try { state.root.removeEventListener('click', state.handler); } catch {}
+      }
+      if (state.root && state.keyHandler) {
+        try { state.root.removeEventListener('keydown', state.keyHandler); } catch {}
+      }
+      state.root = root || null;
+      state.handler = null;
+      state.keyHandler = null;
+      state.lastLive = null;
+      if (state.root) {
+        try { state.root.classList.add('rt-root'); } catch {}
+        try {
+          state.handler = (ev) => onClick(ev);
+          state.root.addEventListener('click', state.handler);
+          state.keyHandler = (ev) => onKey(ev);
+          state.root.addEventListener('keydown', state.keyHandler);
+        } catch {}
+      }
+    }
+
     function setSelected() {
       paintSelection();
     }
@@ -1415,7 +1474,7 @@
       state.pinOpen = new Set();
     }
 
-    return { mount, update, destroy, setSelected, goto: gotoKind, select: selectNode, toggleAll, state };
+    return { mount, remount, update, destroy, setSelected, goto: gotoKind, select: selectNode, toggleAll, state };
   }
 
   api.createController = createController;

@@ -5612,9 +5612,20 @@ function runtreeAfterRender() {
     mount.setAttribute('aria-label', 'Run Tree view');
     world.appendChild(mount);
   }
+  // The Architecture repaint above replaced #arch-world, so a mount from a
+  // previous render is detached. Re-point the live controller at the fresh
+  // mount instead of destroying it: the previous painted tree survives, so
+  // the update below still diffs snapshot N-1 against snapshot N and the
+  // settle fold can fire. Destroying here lost the diff on every render —
+  // the controller always compared the new tree against itself.
   if (RUNTREE_CTRL && !(RUNTREE_CTRL.state && RUNTREE_CTRL.state.root && RUNTREE_CTRL.state.root.isConnected)) {
-    try { RUNTREE_CTRL.destroy(); } catch {}
-    RUNTREE_CTRL = null;
+    try {
+      if (typeof RUNTREE_CTRL.remount === 'function') RUNTREE_CTRL.remount(mount);
+      else throw new Error('no remount');
+    } catch {
+      try { RUNTREE_CTRL.destroy(); } catch {}
+      RUNTREE_CTRL = null;
+    }
   }
   if (!RUNTREE_CTRL) {
     try {
@@ -5625,6 +5636,8 @@ function runtreeAfterRender() {
         getCollapsed: runtreeGetCollapsed,
         onToggle: (taskId) => runtreeToggle(taskId)
       });
+      // mount() already paints the current tree: first paint never settles,
+      // and a second update(tree) here would diff the tree against itself.
       RUNTREE_CTRL.mount(mount);
     } catch (err) {
       if (typeof console !== 'undefined') console.warn('Run Tree view unavailable.', err);
@@ -5632,12 +5645,18 @@ function runtreeAfterRender() {
       world.dataset.fleetView = 'cards';
       return;
     }
-  }
-  try {
-    RUNTREE_CTRL.update(tree);
-    runtreeSyncSelection();
-  } catch (err) {
-    if (typeof console !== 'undefined') console.warn('Run Tree sync failed.', err);
+    try {
+      runtreeSyncSelection();
+    } catch (err) {
+      if (typeof console !== 'undefined') console.warn('Run Tree sync failed.', err);
+    }
+  } else {
+    try {
+      RUNTREE_CTRL.update(tree);
+      runtreeSyncSelection();
+    } catch (err) {
+      if (typeof console !== 'undefined') console.warn('Run Tree sync failed.', err);
+    }
   }
   if (!tree && RUNTREE.error) {
     try {
