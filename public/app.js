@@ -5660,7 +5660,8 @@ function runtreeSyncSelection() {
   try {
     const sel = ARCH_UI.selection || {};
     if (sel.kind === 'run-attempt' && sel.id && ARCH_UI.drawerOpener && !ARCH_UI.drawerOpener.isConnected) {
-      const fresh = document.querySelector('[data-rt-node="' + String(sel.id).replace(/"/g, '') + '"]');
+      const fresh = [...document.querySelectorAll('[data-rt-node]')]
+        .find((el) => el.getAttribute('data-rt-node') === sel.id);
       if (fresh) ARCH_UI.drawerOpener = fresh;
     }
   } catch {}

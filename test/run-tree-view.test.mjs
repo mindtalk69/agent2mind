@@ -453,6 +453,60 @@ test('B3: recorded connectors detour around unrelated cards', () => {
   assert.equal(clear, 'M400 200 L400 260 L400 260 L400 320', 'clear lane keeps the straight elbow');
 });
 
+test('B3: connector layout uses tree-local coordinates at every camera scale', () => {
+  const tree = fixtureTree();
+  const boxes = [
+    { id: 'task-a#1', left: 20, top: 100, right: 260, bottom: 210 },
+    { id: 'task-a#2', left: 20, top: 230, right: 260, bottom: 320 },
+    { id: 'task-c#1', left: 20, top: 340, right: 260, bottom: 430 },
+    { id: 'task-r#1', left: 276, top: 340, right: 516, bottom: 430 },
+    { id: 'task-b#1', left: 532, top: 100, right: 772, bottom: 190 }
+  ];
+
+  for (const { scale, width } of [{ scale: 1, width: 1200 }, { scale: 0.63, width: 1200 }, { scale: 0.63, width: 680 }]) {
+    const cards = boxes.map((b) => ({
+      dataset: { rtNode: b.id },
+      getBoundingClientRect: () => ({
+        left: b.left * scale, top: b.top * scale,
+        width: (b.right - b.left) * scale, height: (b.bottom - b.top) * scale
+      })
+    }));
+    const paths = (tree.edges || []).map((edge) => ({
+      dataset: { from: edge.from, to: edge.to },
+      setAttribute: function (name, value) { this[name] = value; }
+    }));
+    const svg = {
+      querySelectorAll: () => paths,
+      setAttribute: function (name, value) { this[name] = value; }
+    };
+    const root = fakeEl();
+    root.offsetWidth = width;
+    root.offsetHeight = 600;
+    root.getBoundingClientRect = () => ({
+      left: 0, top: 0, width: width * scale, height: 600 * scale
+    });
+    root.querySelectorAll = (sel) => sel === '[data-rt-node]' ? cards : [];
+    root.querySelector = (sel) => sel === '.rt-edges' ? svg : null;
+
+    const ctl = V.createController({ getTree: () => tree });
+    ctl.mount(root);
+    for (const [from, to] of [['task-a#2', 'task-r#1'], ['task-a#2', 'task-c#1']]) {
+      const path = paths.find((p) => p.dataset.from === from && p.dataset.to === to);
+      assert.ok(path && path.d, `${from} -> ${to} path is laid out at scale ${scale}`);
+      for (const point of V.sampleEdgePath(path.d, 0.25)) {
+        const collision = boxes.find((b) => ![from, to].includes(b.id) &&
+          point.x > b.left + 1 && point.x < b.right - 1 &&
+          point.y > b.top + 1 && point.y < b.bottom - 1);
+        assert.ok(!collision, `${from} -> ${to} crosses ${collision && collision.id} at scale ${scale}`);
+      }
+    }
+    assert.equal(svg.viewBox, `0 0 ${width} 600`);
+    if (width === 680) assert.ok(!paths.find((p) => p.dataset.from === 'task-a#2' && p.dataset.to === 'task-r#1').d.startsWith('M12 '),
+      '680px local container stays on desktop SVG routing despite the scaled screen width');
+    ctl.destroy();
+  }
+});
+
 // B4: the objective header must read the selected project's applied
 // orchestrator profile (fleet.json policy + role profiles) instead of
 // always rendering "orchestrator not recorded".
@@ -482,10 +536,15 @@ test('B4: header shows the applied orchestrator profile, fallback stays honest',
 test('S1: repaint restores focus and refreshes a detached opener', () => {
   const tree = fixtureTree();
   const focused = [];
-  const btnFor = (id) => ({ dataset: { rtNode: id }, focus: () => focused.push(id) });
+  const btnFor = (id) => ({
+    dataset: { rtNode: id },
+    getAttribute: (name) => name === 'data-rt-node' ? id : null,
+    setAttribute: () => {},
+    focus: () => focused.push(id)
+  });
   const buttons = [btnFor('task-a#1'), btnFor('task-a#2'), btnFor('task-b#1')];
   const root = fakeEl();
-  root.querySelectorAll = (sel) => (sel === '[data-rt-node]' ? buttons : []);
+  root.querySelectorAll = (sel) => (sel.includes('[data-rt-node]') ? buttons : []);
   root.querySelector = (sel) => {
     if (sel === '[data-rt-live]') return null;
     const m = /\[data-rt-node="([^"]+)"\]/.exec(sel);
@@ -513,13 +572,64 @@ test('S1: repaint restores focus and refreshes a detached opener', () => {
 
   // Drawer side: a repaint detaches ARCH_UI.drawerOpener; the sync must
   // re-point it at the live card for the same run-attempt selection.
-  const fresh = { dataset: { rtNode: 'task-a#2' } };
+  const fresh = {
+    dataset: { rtNode: 'task-a#2' },
+    getAttribute: (name) => name === 'data-rt-node' ? 'task-a#2' : null
+  };
   const ARCH_UI = { selection: { kind: 'run-attempt', id: 'task-a#2' }, drawerOpener: { isConnected: false } };
   const RUNTREE_CTRL = { setSelected: () => {}, state: {} };
-  const document = { querySelector: (sel) => (sel.includes('task-a#2') ? fresh : null) };
+  const document = { querySelectorAll: () => [fresh] };
   const runtreeSyncSelection = eval(fnExpr(extractFn(app, 'runtreeSyncSelection')));
   runtreeSyncSelection();
   assert.equal(ARCH_UI.drawerOpener, fresh, 'detached opener re-points at the live card');
+});
+
+test('S1: repaint preserves quoted attempt ids', () => {
+  const input = fixtureInput();
+  input.tasks['task-b'].attemptId = 'task"b#1';
+  const tree = M.buildRunTree(input, { objectiveId: 'plan-demo-pricing', now: NOW });
+  const id = 'task"b#1';
+  const focused = [];
+  const button = {
+    dataset: { rtNode: id },
+    getAttribute: (name) => name === 'data-rt-node' ? id : null,
+    setAttribute: () => {},
+    focus: () => focused.push(id)
+  };
+  const root = fakeEl();
+  root.querySelectorAll = (sel) => sel.includes('data-rt-node') ? [button] : [];
+  root.querySelector = (sel) => {
+    const match = /^\[data-rt-node="([^"]+)"\]$/.exec(sel);
+    return match && match[1] === id ? button : null;
+  };
+  root.contains = (el) => el === button;
+  const ctl = V.createController({
+    getTree: () => tree,
+    getSelected: () => id,
+    getCollapsed: () => ({})
+  });
+  ctl.mount(root);
+  const savedDoc = globalThis.document;
+  globalThis.document = { activeElement: button };
+  try {
+    ctl.update(M.buildRunTree(input, { objectiveId: 'plan-demo-pricing', now: '2026-12-15T10:12:00.000Z' }));
+  } finally {
+    if (savedDoc === undefined) delete globalThis.document;
+    else globalThis.document = savedDoc;
+  }
+  assert.deepEqual(focused, [id], 'exact quoted id is restored after repaint');
+  ctl.destroy();
+});
+
+test('S1: detached opener lookup matches quoted attempt ids', () => {
+  const id = 'task"b#1';
+  const fresh = { getAttribute: (name) => name === 'data-rt-node' ? id : null };
+  const ARCH_UI = { selection: { kind: 'run-attempt', id }, drawerOpener: { isConnected: false } };
+  const RUNTREE_CTRL = { setSelected: () => {}, state: {} };
+  const document = { querySelectorAll: () => [fresh], querySelector: () => null };
+  const runtreeSyncSelection = eval(fnExpr(extractFn(app, 'runtreeSyncSelection')));
+  runtreeSyncSelection();
+  assert.equal(ARCH_UI.drawerOpener, fresh, 'detached opener matches the exact quoted id');
 });
 
 // S2: handoff tree semantics — role=tree/treeitem with level and selection,
@@ -587,5 +697,95 @@ test('S2: tree semantics, roving keys and a quiet live region', () => {
   assert.match(live.textContent, /2 running/, 'announcement carries the running total');
   ctl.update({ ...tree, summary: { ...tree.summary, running: 2 } });
   assert.equal(writes, 1, 'identical totals stay quiet');
+  ctl.destroy();
+});
+
+test('S2: branch owner treeitem exposes expanded state', () => {
+  const tree = fixtureTree();
+  for (const collapsed of [{}, { 'task-a': true }]) {
+    const htmlOut = V.renderTree(tree, { selectedId: 'task-a#2', collapsed });
+    const parentState = collapsed['task-a'] ? 'false' : 'true';
+    assert.match(htmlOut, new RegExp(`<button[^>]*data-rt-node="task-a#2"[^>]*aria-expanded="${parentState}"`),
+      'branch owner treeitem exposes its expansion state');
+  }
+});
+
+test('S2: collapsed descendants stay out of roving navigation and repaint keeps End stop', () => {
+  const tree = fixtureTree();
+  const collapsed = {};
+  const group = {
+    dataset: { rtTask: 'task-a' },
+    querySelector: (sel) => sel === '[data-rt-toggle]' ? items.find((item) => item.dataset.rtToggle === 'task-a') : null
+  };
+  const makeItem = (data, insideCollapsed = false) => ({
+    dataset: data,
+    tabIndex: '-1',
+    focused: false,
+    setAttribute: function (name, value) { if (name === 'tabindex') this.tabIndex = value; },
+    getAttribute: function (name) { return name === 'data-rt-node' ? this.dataset.rtNode || null : null; },
+    focus: function () { this.focused = true; },
+    closest: function (sel) {
+      if (sel === '[data-rt-node],[data-rt-toggle]') return this;
+      if (sel === '[data-rt-task]' && (this.dataset.rtNode || this.dataset.rtToggle === 'task-a')) return group;
+      if (sel === '[hidden]' && insideCollapsed && collapsed['task-a']) return {};
+      return null;
+    }
+  });
+  const items = [
+    makeItem({ rtNode: 'task-a#1' }),
+    makeItem({ rtNode: 'task-a#2' }),
+    makeItem({ rtToggle: 'task-a' }),
+    makeItem({ rtNode: 'task-c#1' }, true),
+    makeItem({ rtNode: 'task-r#1' }, true),
+    makeItem({ rtNode: 'task-b#1' })
+  ];
+  const root = fakeEl();
+  root.querySelectorAll = (sel) => sel === '[data-rt-node],[data-rt-toggle]' ? items : [];
+  root.querySelector = () => null;
+  let markup = '';
+  Object.defineProperty(root, 'innerHTML', {
+    get: () => markup,
+    set: (html) => {
+      markup = html;
+      for (const item of items) {
+        const attr = item.dataset.rtNode != null ? 'data-rt-node' : 'data-rt-toggle';
+        const value = item.dataset.rtNode != null ? item.dataset.rtNode : item.dataset.rtToggle;
+        const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const match = new RegExp(`<button[^>]*${attr}="${escaped}"[^>]*tabindex="([^"]+)"`).exec(html);
+        item.tabIndex = match ? match[1] : '-1';
+        item.focused = false;
+      }
+    }
+  });
+  const ctl = V.createController({
+    getTree: () => tree,
+    getSelected: () => 'task-a#2',
+    getCollapsed: () => collapsed,
+    onToggle: (id) => { collapsed[id] = !collapsed[id]; }
+  });
+  ctl.mount(root);
+  const press = (key, target) => root.handlers.keydown({
+    key, target, preventDefault: () => {}
+  });
+  const visible = (item) => !item.closest('[hidden]');
+  const assertSingleVisibleStop = (label) => {
+    const stops = items.filter((item) => item.tabIndex === '0');
+    assert.equal(stops.length, 1, `${label}: exactly one tab stop`);
+    assert.ok(visible(stops[0]), `${label}: tab stop is visible`);
+  };
+
+  press('ArrowLeft', items[1]);
+  assert.equal(collapsed['task-a'], true, 'ArrowLeft collapses the branch');
+  press('ArrowDown', items[1]);
+  assert.equal(items[2].tabIndex, '0', 'first ArrowDown reaches the visible toggle');
+  assertSingleVisibleStop('after first ArrowDown');
+  press('ArrowDown', items[2]);
+  assert.equal(items[5].tabIndex, '0', 'second ArrowDown skips hidden child and review');
+  assertSingleVisibleStop('after second ArrowDown');
+  press('End', items[2]);
+  assert.equal(items[5].tabIndex, '0', 'End reaches the last visible card');
+  ctl.update(fixtureTree({ now: '2026-12-15T10:12:00.000Z' }));
+  assert.equal(items[5].tabIndex, '0', 'repaint retains the current roving item');
+  assertSingleVisibleStop('after repaint');
   ctl.destroy();
 });

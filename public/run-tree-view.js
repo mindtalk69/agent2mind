@@ -338,6 +338,7 @@
     const selected = ui && ui.selectedId === node.id;
     const level = (opts && opts.level) || 1;
     const tabbable = !!(opts && opts.tabbable);
+    const expanded = opts && opts.expanded;
     const tone = toneClass(node.tone);
     const retryPrev = node.retryOf ? nodeById(tree, node.retryOf) : null;
     const retryChip = node.retryOf
@@ -350,6 +351,7 @@
     const initial = esc(String(node.agent || '?').charAt(0).toUpperCase());
     return `<button type="button" class="rt-card tone-${tone}${node.status === 'failed' ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"` +
       ` data-rt-node="${esc(node.id)}" role="treeitem" aria-level="${level}" aria-selected="${selected ? 'true' : 'false'}" tabindex="${tabbable ? '0' : '-1'}"` +
+      `${expanded == null ? '' : ` aria-expanded="${expanded ? 'true' : 'false'}"`}` +
       ` aria-label="${esc(cardLabel(node))}" title="${esc(node.taskId)} · ${esc(node.attemptId)}">` +
       `<span class="rt-rail" aria-hidden="true"></span>` +
       `<span class="rt-row1"><span class="rt-agent"><i aria-hidden="true">${initial}</i>${esc(node.agent || 'unassigned')}</span>` +
@@ -375,13 +377,28 @@
     const shut = kids.length || attached.length;
     const collapsed = !!(ui && ui.collapsed && ui.collapsed[taskId]);
     const descendantCount = shut ? hiddenCountFor(tree, taskId) : 0;
+    const branchOwners = new Set();
+    if (shut) {
+      for (const n of list) {
+        const ownsChild = (tree.nodes || []).some((m) =>
+          m && kids.includes(m.taskId) && m.parentId === n.id);
+        const ownsReview = attached.some((r) =>
+          r && (r.parentId === n.id || r.reviewOf === n.id ||
+            (r.reviewOf && r.reviewOf.attemptId === n.id)));
+        if (ownsChild || ownsReview) branchOwners.add(n.id);
+      }
+    }
     const toggle = shut
       ? `<button type="button" class="rt-toggle" tabindex="-1" data-rt-toggle="${esc(taskId)}" aria-expanded="${collapsed ? 'false' : 'true'}"` +
         ` aria-label="${collapsed ? 'Expand' : 'Collapse'} branch ${esc(list[0] ? (list[0].title || taskId) : taskId)}, ${descendantCount} child attempts">${collapsed ? `+${descendantCount}` : '–'}</button>`
       : '';
     const orphanNote = orphans.has(taskId) ? '<span class="rt-orphan">parent not recorded</span>' : '';
     let html = `<div class="rt-task" data-rt-task="${esc(taskId)}">${orphanNote}`;
-    for (const n of list) html += renderCard(n, tree, ui, { level: depth + 1, tabbable: ui && ui.tabId === n.id });
+    for (const n of list) html += renderCard(n, tree, ui, {
+      level: depth + 1,
+      tabbable: ui && ui.tabId === n.id,
+      expanded: branchOwners.has(n.id) ? !collapsed : null
+    });
     html += toggle;
     if (shut) {
       html += `<div class="rt-kids"${collapsed ? ' hidden' : ''}>`;
@@ -626,7 +643,7 @@
     const getCollapsed = opts.getCollapsed || (() => ({}));
     const onToggle = opts.onToggle || (() => {});
 
-    const state = { root: null, tree: null, handler: null };
+    const state = { root: null, tree: null, handler: null, tabItem: null };
 
     function snapshot() {
       return { selectedId: getSelected(), collapsed: getCollapsed() || {} };
@@ -644,10 +661,48 @@
       } catch {}
     }
 
+    function itemIdentity(el) {
+      const data = (el && el.dataset) || {};
+      if (data.rtNode != null) return { type: 'node', id: data.rtNode };
+      if (data.rtToggle != null) return { type: 'toggle', id: data.rtToggle };
+      return null;
+    }
+
+    function navigationItems() {
+      if (!state.root || typeof state.root.querySelectorAll !== 'function') return [];
+      try {
+        return [...state.root.querySelectorAll('[data-rt-node],[data-rt-toggle]')].filter((el) => {
+          try { return !(el.closest && el.closest('[hidden]')); } catch { return true; }
+        });
+      } catch { return []; }
+    }
+
+    function syncRovingItem() {
+      if (!state.root || typeof state.root.querySelectorAll !== 'function') return;
+      let all = [];
+      try { all = [...state.root.querySelectorAll('[data-rt-node],[data-rt-toggle]')].filter(Boolean); } catch { return; }
+      const visible = navigationItems();
+      const matches = (el, identity) => {
+        const item = itemIdentity(el);
+        return item && identity && item.type === identity.type && item.id === identity.id;
+      };
+      let current = visible.find((el) => matches(el, state.tabItem));
+      if (!current) current = visible.find((el) =>
+        el.dataset && el.dataset.rtNode === getSelected());
+      if (!current) current = visible[0] || null;
+      state.tabItem = itemIdentity(current);
+      for (const el of all) {
+        try { el.setAttribute('tabindex', el === current ? '0' : '-1'); } catch {}
+      }
+    }
+
     function selectNode(node, opener) {
       if (!node) return;
       try { onSelect(node, opener || null); } catch {}
+      const identity = itemIdentity(opener);
+      if (identity) state.tabItem = identity;
       paintSelection();
+      if (identity) syncRovingItem();
     }
 
     function gotoKind(kind) {
@@ -674,7 +729,13 @@
         try { if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation(); } catch {}
       };
       const toggle = target.closest('[data-rt-toggle]');
-      if (toggle && toggle.dataset) { stop(); onToggle(toggle.dataset.rtToggle); return; }
+      if (toggle && toggle.dataset) {
+        stop();
+        state.tabItem = itemIdentity(toggle);
+        syncRovingItem();
+        onToggle(toggle.dataset.rtToggle);
+        return;
+      }
       const go = target.closest('[data-rt-goto]');
       if (go && go.dataset) { stop(); gotoKind(go.dataset.rtGoto); return; }
       const card = target.closest('[data-rt-node]');
@@ -695,14 +756,14 @@
       let item = null;
       try { item = t.closest('[data-rt-node],[data-rt-toggle]'); } catch { return; }
       if (!item || !state.root || typeof state.root.querySelectorAll !== 'function') return;
-      let items = [];
-      try { items = [...state.root.querySelectorAll('[data-rt-node],[data-rt-toggle]')].filter(Boolean); } catch { return; }
+      const items = navigationItems();
       const idx = items.indexOf(item);
       if (idx < 0) return;
       const move = (n) => {
         try { if (ev.preventDefault) ev.preventDefault(); } catch {}
-        items.forEach((el, i) => { try { el.setAttribute('tabindex', i === n ? '0' : '-1'); } catch {} });
         const el = items[n];
+        state.tabItem = itemIdentity(el);
+        syncRovingItem();
         if (el && el.focus) { try { el.focus(); } catch {} }
       };
       const key = ev.key;
@@ -749,6 +810,20 @@
       let box = null;
       try { box = state.root.getBoundingClientRect(); } catch {}
       if (!box || !(box.width > 0)) return;
+      const localWidth = Number(state.root.offsetWidth) || box.width;
+      const scale = box.width / localWidth;
+      if (!(scale > 0)) return;
+      let svgBox = null;
+      try { svgBox = svg.getBoundingClientRect(); } catch {}
+      const svgWidth = svgBox && svgBox.width > 0 ? svgBox.width / scale : localWidth;
+      const svgHeight = svgBox && svgBox.height > 0
+        ? svgBox.height / scale
+        : (Number(state.root.offsetHeight) || box.height / scale);
+      const originLeft = svgBox && svgBox.width > 0 ? svgBox.left : box.left;
+      const originTop = svgBox && svgBox.height > 0 ? svgBox.top : box.top;
+      try {
+        svg.setAttribute('viewBox', `0 0 ${Math.round(svgWidth)} ${Math.round(svgHeight)}`);
+      } catch {}
       const pos = new Map();
       const boxes = [];
       for (const c of cards) {
@@ -757,16 +832,22 @@
           if (r && r.width > 0) {
             const entry = {
               id: c.dataset.rtNode,
-              x: r.left - box.left + r.width / 2,
-              top: r.top - box.top,
-              bottom: r.top - box.top + r.height
+              x: (r.left - originLeft + r.width / 2) / scale,
+              top: (r.top - originTop) / scale,
+              bottom: (r.top - originTop + r.height) / scale
             };
             pos.set(c.dataset.rtNode, entry);
-            boxes.push({ id: entry.id, left: r.left - box.left, top: entry.top, right: r.left - box.left + r.width, bottom: entry.bottom });
+            boxes.push({
+              id: entry.id,
+              left: (r.left - originLeft) / scale,
+              top: entry.top,
+              right: (r.left - originLeft + r.width) / scale,
+              bottom: entry.bottom
+            });
           }
         } catch {}
       }
-      const narrow = box.width <= 640;
+      const narrow = localWidth <= 640;
       let paths = [];
       try { paths = [...svg.querySelectorAll('[data-rt-edge]')]; } catch {}
       for (const p of paths) {
@@ -777,7 +858,7 @@
         const d = routeConnector(
           { id: p.dataset.from, x: a.x, top: a.top, bottom: a.bottom },
           { id: p.dataset.to, x: b.x, top: b.top, bottom: b.bottom },
-          boxes, { narrow, width: box.width });
+          boxes, { narrow, width: localWidth });
         try { p.setAttribute('d', d); } catch {}
       }
     }
@@ -789,17 +870,18 @@
         const ae = (typeof document !== 'undefined') ? document.activeElement : null;
         if (!ae || !ae.dataset || !(ae.dataset.rtNode || ae.dataset.rtToggle || ae.dataset.rtGoto)) return null;
         try { if (state.root && state.root.contains && !state.root.contains(ae)) return null; } catch {}
-        if (ae.dataset.rtNode) return '[data-rt-node="' + String(ae.dataset.rtNode).replace(/"/g, '') + '"]';
-        if (ae.dataset.rtToggle) return '[data-rt-toggle="' + String(ae.dataset.rtToggle).replace(/"/g, '') + '"]';
-        return '[data-rt-goto="' + String(ae.dataset.rtGoto).replace(/"/g, '') + '"]';
+        if (ae.dataset.rtNode) return { attr: 'data-rt-node', id: ae.dataset.rtNode };
+        if (ae.dataset.rtToggle) return { attr: 'data-rt-toggle', id: ae.dataset.rtToggle };
+        return { attr: 'data-rt-goto', id: ae.dataset.rtGoto };
       } catch { return null; }
     }
 
-    function restoreFocus(sel) {
-      if (!sel) return;
+    function restoreFocus(identity) {
+      if (!identity) return;
       try {
-        if (!state.root || !state.root.querySelector) return;
-        const el = state.root.querySelector(sel);
+        if (!state.root || !state.root.querySelectorAll) return;
+        const el = [...state.root.querySelectorAll('[data-rt-node],[data-rt-toggle],[data-rt-goto]')]
+          .find((candidate) => candidate.getAttribute(identity.attr) === identity.id);
         if (el && el.focus) el.focus({ preventScroll: true });
       } catch {}
     }
@@ -831,6 +913,7 @@
         } catch {}
         return;
       }
+      syncRovingItem();
       restoreFocus(focusSel);
       updateLive();
       layoutConnectors();
@@ -840,6 +923,7 @@
       destroy();
       state.root = root;
       state.lastLive = null;
+      state.tabItem = null;
       try { root.classList.add('rt-root'); } catch {}
       try {
         state.handler = (ev) => onClick(ev);

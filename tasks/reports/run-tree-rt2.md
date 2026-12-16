@@ -129,6 +129,46 @@ unavailable), keyboard walkthrough, both themes by eye, screen-reader
 announcements, real live-store ticks. The operator should open Architecture →
 Run Tree and check these by eye.
 
+## Fix round 2026-12-16 (B3/S1/S2 follow-up)
+
+- **B3 scaled geometry.** Connector layout now converts measured card positions
+  into the Run Tree/SVG local coordinate space, sets a matching SVG `viewBox`,
+  and chooses the rail breakpoint from the unscaled container width. The
+  `B3: connector layout uses tree-local coordinates at every camera scale`
+  regression failed before the fix: at 63%, the review path crossed
+  `task-a#1`. It now checks both reported edges at 100% and 63%, plus a
+  680 px local container whose scaled screen width is below 640 px.
+- **S1 quoted IDs.** Focus capture/restore and detached-opener lookup compare
+  exact data-attribute values instead of constructing selectors from IDs.
+  Before the fix, `S1: repaint preserves quoted attempt ids` failed because
+  repaint restored no focus for `task"b#1`.
+  `S1: detached opener lookup matches quoted attempt ids` separately covers
+  the dashboard close-focus path; the old quote-stripping selector cannot
+  match that ID.
+- **S2 visible roving order and branch state.** Arrow navigation now skips
+  descendants in hidden containers, preserves the current visible item on
+  repaint, and puts `aria-expanded` on the parent treeitem. Before the fix,
+  `S2: branch owner treeitem exposes expanded state` failed because the
+  parent had no expansion state. The separate
+  `S2: collapsed descendants stay out of roving navigation and repaint keeps
+  End stop` regression checks visible ArrowDown targets and retention of
+  `End` across repaint.
+
+Verification:
+
+```
+node --check public/run-tree-view.js && node --check public/app.js
+node --test test/run-tree-view.test.mjs test/architecture-view.test.mjs test/atomic-view.test.mjs test/neural-view.test.mjs
+# 98 pass, 0 fail
+bash -lc 'npm test'
+# 2857 pass, 0 fail, 0 skipped
+```
+
+No real browser was exercised for this fix round. The connector regression
+uses the production controller with transformed DOM-rectangle stubs; it does
+not verify actual Chromium rendering, camera transforms, screen-reader output,
+or live dashboard refresh behavior.
+
 ## Record fields the view needed but the model did not provide
 
 None blocking. Two honest gaps, both surfaced in the UI rather than worked
