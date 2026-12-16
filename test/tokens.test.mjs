@@ -1,9 +1,6 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 
-// git merge-base HEAD main at the start of T1.
-const BASE = 'faf6bbcbba7251a34c478ad2b7b45e642981243c';
 const DARK_ROOT = ':root,html[data-theme="dark"]';
 const NEW_TOKENS = new Map([
   ['--dur-fast', '120ms'],
@@ -91,10 +88,8 @@ function counts(entries) {
 }
 
 test('the base declarations keep their selectors, values and multiplicity', () => {
-  const baseCss = execFileSync('git', ['show', `${BASE}:public/style.css`], {
-    cwd: new URL('..', import.meta.url),
-    encoding: 'utf8',
-  });
+  // The fixture is public/style.css at faf6bbcbba7251a34c478ad2b7b45e642981243c.
+  const baseCss = readFileSync(new URL('./fixtures/style.base.css', import.meta.url), 'utf8');
   const original = counts(declarations(baseCss));
   const shared = declarations(readPublic('tokens.css'));
   const existing = shared.filter(({ scope, name }) => scope.length !== 1
