@@ -4939,6 +4939,7 @@ html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(
 .rt-edge.edge-review{stroke:var(--mint)}
 .rt-task{position:relative;display:flex;flex-direction:column;gap:8px;min-width:0;z-index:1}
 .rt-kids{display:flex;flex-direction:column;gap:8px;margin-inline-start:10px;padding-inline-start:10px;border-inline-start:1px solid var(--line-soft)}
+.rt-kids[hidden]{display:none}
 .rt-card{position:relative;appearance:none;text-align:start;display:flex;flex-direction:column;gap:3px;min-height:96px;width:100%;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-glass);color:var(--ink);padding:9px 12px 8px 14px;font:13px var(--font);cursor:pointer;overflow:hidden;transition:border-color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
 .rt-card:hover{border-color:var(--line-strong);transform:translateY(-1px)}
 .rt-card:focus-visible{outline:2px solid var(--selection);outline-offset:2px}

@@ -5475,6 +5475,49 @@ function runtreeActive() {
   return ARCH_UI.fleetView === 'runtree' && !!runtreeMod();
 }
 
+// Pure: covered by test/run-tree-view.test.mjs via standalone eval.
+// Resolves the selected project's applied orchestrator profile from the
+// saved fleet.json policy plus the loaded role profiles. Null keeps the
+// honest "not recorded" fallback.
+function runtreeResolveOrchestrator(project, roleProfiles) {
+  try {
+    const policy = (project && project.fleet && project.fleet.policy) || null;
+    const named = (policy && typeof policy.orchestrator === 'string' && policy.orchestrator) || '';
+    const entry = (roleProfiles && roleProfiles.orchestrator) || null;
+    const profiles = (entry && entry.profiles) || null;
+    if (!profiles) return null;
+    const name = named || entry.default || 'default';
+    const prof = profiles[name] || null;
+    if (!prof || typeof prof !== 'object' || typeof prof.agent !== 'string' || !prof.agent) return null;
+    return { agent: prof.agent, model: (typeof prof.model === 'string' && prof.model) || null };
+  } catch { return null; }
+}
+
+// Single-owner Run Tree clicks. The mount in public/run-tree-view.js owns
+// every click inside #arch-runtree (like Atomic and Neural own theirs) and
+// stops the event; this document pass only covers stray Run Tree markup
+// outside the mount, so one native activation can never toggle twice.
+function runtreeDocumentClick(target) {
+  if (!target || !target.closest) return false;
+  try {
+    if (target.closest('#arch-runtree')) return false;
+  } catch { return false; }
+  const rtToggle = target.closest('[data-rt-toggle]');
+  if (rtToggle && rtToggle.dataset) { runtreeToggle(rtToggle.dataset.rtToggle); return true; }
+  const rtGoto = target.closest('[data-rt-goto]');
+  if (rtGoto && rtGoto.dataset) {
+    if (RUNTREE_CTRL) { try { RUNTREE_CTRL.goto(rtGoto.dataset.rtGoto); } catch {} }
+    return true;
+  }
+  const rtNode = target.closest('[data-rt-node]');
+  if (rtNode && rtNode.dataset) {
+    const tree = RUNTREE.tree;
+    const node = tree && (tree.nodes || []).find((n) => n && n.id === rtNode.dataset.rtNode);
+    if (node) { runtreeSelectNode(node, rtNode); return true; }
+  }
+  return false;
+}
+
 function runtreeBuild() {
   const mod = runtreeModelMod();
   if (!mod) {
@@ -5493,8 +5536,10 @@ function runtreeBuild() {
     const review = (typeof LIVE !== 'undefined' && LIVE && store) ? LIVE.reviewGate(store, scope) : null;
     gates = (review && review.gates) || [];
   } catch { gates = []; }
+  let orchestrator = null;
+  try { orchestrator = runtreeResolveOrchestrator(archProject(), S && S.roleProfiles); } catch { orchestrator = null; }
   try {
-    const tree = mod.buildRunTree({ tasks, coordination, gates, plans: [] }, { now: Date.now() });
+    const tree = mod.buildRunTree({ tasks, coordination, gates, plans: [], orchestrator }, { now: Date.now() });
     RUNTREE.tree = tree;
     RUNTREE.error = '';
     return tree;
@@ -5609,6 +5654,16 @@ function runtreeAfterPaint() {
 function runtreeSyncSelection() {
   if (!RUNTREE_CTRL) return;
   try { RUNTREE_CTRL.setSelected(); } catch {}
+  // Repaints replace the buttons, so a saved drawer opener detaches. While
+  // the selection is still a live run attempt, re-point the opener at its
+  // current card so drawer close returns focus to that card.
+  try {
+    const sel = ARCH_UI.selection || {};
+    if (sel.kind === 'run-attempt' && sel.id && ARCH_UI.drawerOpener && !ARCH_UI.drawerOpener.isConnected) {
+      const fresh = document.querySelector('[data-rt-node="' + String(sel.id).replace(/"/g, '') + '"]');
+      if (fresh) ARCH_UI.drawerOpener = fresh;
+    }
+  } catch {}
 }
 
 function runtreeInspectorHtml() {
@@ -9449,18 +9504,11 @@ function initArchitecture() {
     if (target.closest('[data-select-gate]')) { selectArchNode({ kind: 'gate', id: 'gate' }); return; }
     const task = target.closest('[data-arch-task]');
     if (task) { selectArchNode({ kind: 'task', id: task.dataset.archTask }); return; }
-    // RUN TREE: branch toggles collapse in place; cards open the existing
-    // inspector via the run-attempt selection; summary tiles focus matches.
-    // Read-only: no dispatch, no record edits — Hermes owns dispatch.
-    const rtToggle = target.closest('[data-rt-toggle]');
-    if (rtToggle) { runtreeToggle(rtToggle.dataset.rtToggle); return; }
-    const rtGoto = target.closest('[data-rt-goto]');
-    if (rtGoto) { if (RUNTREE_CTRL) { try { RUNTREE_CTRL.goto(rtGoto.dataset.rtGoto); } catch {} } return; }
-    const rtNode = target.closest('[data-rt-node]');
-    if (rtNode) {
-      const node = RUNTREE.tree && (RUNTREE.tree.nodes || []).find((n) => n && n.id === rtNode.dataset.rtNode);
-      if (node) { runtreeSelectNode(node, rtNode); return; }
-    }
+    // RUN TREE: the mount owns clicks inside #arch-runtree; this pass only
+    // covers stray markup outside it, so one activation toggles once.
+    // Cards open the existing inspector via run-attempt; summary tiles focus
+    // matches. Read-only: no dispatch, no record edits — Hermes owns dispatch.
+    if (runtreeDocumentClick(target)) return;
     // ATOMIC summary strip: one expand control reveals the full panel; the
     // current-task link follows fleet status → active agent → task details.
     if (target.closest('[data-atomic-expand]')) {

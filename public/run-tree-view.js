@@ -216,7 +216,32 @@
     if (unclaimedReviews.length) {
       columns.push({ key: '__reviews__', kind: 'reviews', tasks: [], reviews: unclaimedReviews });
     }
-    return { columns, byTask, byId };
+
+    // Reviews hide with the branch that counts them: attach each review to
+    // the task holding its target node, so hiding and counting share the
+    // same membership. Reviews without a recorded target stay in their
+    // column and render outside any collapsible container.
+    const reviewsByTask = new Map();
+    const attachedReviewIds = new Set();
+    const taskOfAttempt = (attemptRef) => {
+      for (const n of nodes) {
+        if (n && (n.id === attemptRef || n.attemptId === attemptRef)) {
+          const t = taskOfNode.get(n.id);
+          if (t) return t;
+        }
+      }
+      return null;
+    };
+    for (const col of columns) {
+      for (const r of (col.reviews || [])) {
+        const t = (r && r.reviewOf && taskOfAttempt(r.reviewOf)) || null;
+        if (!t) continue;
+        if (!reviewsByTask.has(t)) reviewsByTask.set(t, []);
+        reviewsByTask.get(t).push(r);
+        attachedReviewIds.add(r.id);
+      }
+    }
+    return { columns, byTask, byId, reviewsByTask, attachedReviewIds };
   }
 
   // Descendant attempt count for a task's collapse toggle: every node hidden
@@ -309,8 +334,10 @@
     return parts.join(' ');
   }
 
-  function renderCard(node, tree, ui) {
+  function renderCard(node, tree, ui, opts) {
     const selected = ui && ui.selectedId === node.id;
+    const level = (opts && opts.level) || 1;
+    const tabbable = !!(opts && opts.tabbable);
     const tone = toneClass(node.tone);
     const retryPrev = node.retryOf ? nodeById(tree, node.retryOf) : null;
     const retryChip = node.retryOf
@@ -322,7 +349,8 @@
     const reviewTag = node.stage === 'review' ? '<span class="rt-tag">review</span>' : '';
     const initial = esc(String(node.agent || '?').charAt(0).toUpperCase());
     return `<button type="button" class="rt-card tone-${tone}${node.status === 'failed' ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"` +
-      ` data-rt-node="${esc(node.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="${esc(cardLabel(node))}" title="${esc(node.taskId)} · ${esc(node.attemptId)}">` +
+      ` data-rt-node="${esc(node.id)}" role="treeitem" aria-level="${level}" aria-selected="${selected ? 'true' : 'false'}" tabindex="${tabbable ? '0' : '-1'}"` +
+      ` aria-label="${esc(cardLabel(node))}" title="${esc(node.taskId)} · ${esc(node.attemptId)}">` +
       `<span class="rt-rail" aria-hidden="true"></span>` +
       `<span class="rt-row1"><span class="rt-agent"><i aria-hidden="true">${initial}</i>${esc(node.agent || 'unassigned')}</span>` +
       `<span class="rt-badge">${esc(statusGlyph(node.status))} ${esc(node.statusLabel || node.status || 'unknown')}</span></span>` +
@@ -341,19 +369,27 @@
         if (m && m.parentId === n.id && m.taskId !== taskId && laid.byTask.has(m.taskId) && !kids.includes(m.taskId)) kids.push(m.taskId);
       }
     }
+    // The reviews counted by hiddenCountFor render inside this same
+    // collapsible container, so hiding and counting never disagree.
+    const attached = (laid.reviewsByTask && laid.reviewsByTask.get(taskId)) || [];
+    const shut = kids.length || attached.length;
     const collapsed = !!(ui && ui.collapsed && ui.collapsed[taskId]);
-    const descendantCount = kids.length ? hiddenCountFor(tree, taskId) : 0;
-    const toggle = kids.length
-      ? `<button type="button" class="rt-toggle" data-rt-toggle="${esc(taskId)}" aria-expanded="${collapsed ? 'false' : 'true'}"` +
+    const descendantCount = shut ? hiddenCountFor(tree, taskId) : 0;
+    const toggle = shut
+      ? `<button type="button" class="rt-toggle" tabindex="-1" data-rt-toggle="${esc(taskId)}" aria-expanded="${collapsed ? 'false' : 'true'}"` +
         ` aria-label="${collapsed ? 'Expand' : 'Collapse'} branch ${esc(list[0] ? (list[0].title || taskId) : taskId)}, ${descendantCount} child attempts">${collapsed ? `+${descendantCount}` : '–'}</button>`
       : '';
     const orphanNote = orphans.has(taskId) ? '<span class="rt-orphan">parent not recorded</span>' : '';
     let html = `<div class="rt-task" data-rt-task="${esc(taskId)}">${orphanNote}`;
-    for (const n of list) html += renderCard(n, tree, ui);
+    for (const n of list) html += renderCard(n, tree, ui, { level: depth + 1, tabbable: ui && ui.tabId === n.id });
     html += toggle;
-    if (kids.length) {
+    if (shut) {
       html += `<div class="rt-kids"${collapsed ? ' hidden' : ''}>`;
       for (const k of kids) html += renderTaskGroup(tree, laid, k, depth + 1, ui, orphans);
+      for (const r of attached) {
+        html += `<div class="rt-reviews" data-rt-review="${esc(r.id)}"><span class="rt-reviews-label">reviews ${esc(shortId(r.reviewOf))}</span>` +
+          renderCard(r, tree, ui, { level: depth + 2, tabbable: ui && ui.tabId === r.id }) + '</div>';
+      }
       html += '</div>';
     }
     return html + '</div>';
@@ -397,7 +433,9 @@
   }
 
   // Full tree HTML. `ui` is { selectedId, collapsed } — owned by the caller,
-  // re-applied on every refresh so live updates never lose it.
+  // re-applied on every refresh so live updates never lose it. The single
+  // roving tab stop (`ui.tabId`, defaulting to the selection or the first
+  // visible card) is resolved here; arrow keys move it in the controller.
   function renderTree(tree, ui) {
     if (!tree || !tree.objective) {
       const warnings = ((tree && tree.warnings) || []).map((w) => `<span>${esc(w)}</span>`).join('');
@@ -406,21 +444,29 @@
     }
     const laid = columnsFor(tree);
     const orphans = orphanTaskIds(tree);
+    const collapsedMap = (ui && ui.collapsed) || {};
+    const order = visibleNodes(tree, collapsedMap).map((e) => e.node && e.node.id).filter(Boolean);
+    const selectedId = ui && ui.selectedId;
+    const tabId = (selectedId && order.includes(selectedId)) ? selectedId : (order[0] || null);
+    const view = { selectedId, collapsed: collapsedMap, tabId };
     const cols = laid.columns.map((col) => {
       // col.tasks starts at the subtree root; children nest via recursion.
-      let inner = col.tasks.length ? renderTaskGroup(tree, laid, col.tasks[0], 0, ui, orphans) : '';
+      // Reviews with a recorded target already render inside their target's
+      // collapsible container; only target-less leftovers render here.
+      let inner = col.tasks.length ? renderTaskGroup(tree, laid, col.tasks[0], 0, view, orphans) : '';
       for (const r of (col.reviews || [])) {
-        if (!inner.includes(`data-rt-node="${r.id.replace(/"/g, '')}"`)) {
-          inner += `<div class="rt-reviews" data-rt-reviews><span class="rt-reviews-label">reviews ${esc(shortId(r.reviewOf))}</span>${renderCard(r, tree, ui)}</div>`;
-        }
+        if (laid.attachedReviewIds && laid.attachedReviewIds.has(r.id)) continue;
+        inner += `<div class="rt-reviews" data-rt-reviews><span class="rt-reviews-label">reviews ${esc(shortId(r.reviewOf))}</span>` +
+          renderCard(r, tree, view, { level: 1, tabbable: view.tabId === r.id }) + '</div>';
       }
       const title = col.key === '__reviews__' ? 'Reviews' : ((laid.byTask.get(col.key) || [])[0] || {}).title || col.key;
-      return `<section class="rt-col" data-rt-col="${esc(col.key)}" aria-label="Branch: ${esc(title)}${col.kind === 'orphan' ? ' (parent not recorded)' : ''}">${inner}</section>`;
+      return `<div class="rt-col" role="group" data-rt-col="${esc(col.key)}" aria-label="Branch: ${esc(title)}${col.kind === 'orphan' ? ' (parent not recorded)' : ''}">${inner}</div>`;
     }).join('');
     return `<section class="rt" data-rt-root aria-label="Run Tree">` +
       `${renderSummary(tree)}${renderObjective(tree)}` +
-      `<div class="rt-cols">${cols || '<div class="rt-empty"><b>No tasks recorded</b></div>'}</div>` +
-      `${renderEdges(tree)}</section>`;
+      `<div class="rt-cols" role="tree" aria-label="Run attempts">${cols || '<div class="rt-empty"><b>No tasks recorded</b></div>'}</div>` +
+      `${renderEdges(tree)}` +
+      `<div class="rt-live sr-only" data-rt-live aria-live="polite" role="status"></div></section>`;
   }
 
   // Attempt evidence for the existing inspector. Every line is a recorded
@@ -474,11 +520,100 @@
       `<div class="inspector-note">Read-only: task assignment and record edits belong to Hermes. ${node.cost == null ? 'No cost is recorded for this attempt.' : ''}</div>`;
   }
 
+  // Connector geometry. The straight elbow (down from the parent, across
+  // at the vertical midpoint, down into the child) can cross an unrelated
+  // card when both endpoints sit in one column with cards between them.
+  // routeConnector keeps that elbow when its lane is clear and otherwise
+  // detours through the nearest vertical gutter between card columns.
+  // Pure: boxes are {id,left,top,right,bottom}; from/to are {id,x,top,bottom}.
+  function pointInCard(x, y, b, pad) {
+    const p = pad == null ? 1 : pad;
+    return x > b.left + p && x < b.right - p && y > b.top + p && y < b.bottom - p;
+  }
+
+  function sampleEdgePath(d, step) {
+    const pts = [];
+    const runs = String(d || '').match(/[ML]\s*-?\d+(\.\d+)?\s+-?\d+(\.\d+)?/g) || [];
+    const nodes = runs.map((t) => {
+      const m = t.match(/-?\d+(\.\d+)?/g) || [];
+      return { x: Number(m[0]), y: Number(m[1]) };
+    }).filter((n) => Number.isFinite(n.x) && Number.isFinite(n.y));
+    const s = step > 0 ? step : 4;
+    for (let i = 0; i + 1 < nodes.length; i++) {
+      const a = nodes[i];
+      const b = nodes[i + 1];
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      const n = Math.max(1, Math.ceil(dist / s));
+      for (let k = (i === 0 ? 0 : 1); k <= n; k++) {
+        pts.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
+      }
+    }
+    return pts;
+  }
+
+  function edgeCrossesBoxes(d, boxes) {
+    const pts = sampleEdgePath(d, 4);
+    for (const p of pts) {
+      for (const b of (boxes || [])) {
+        if (b && pointInCard(p.x, p.y, b, 1)) return true;
+      }
+    }
+    return false;
+  }
+
+  function gutterLanes(boxes, width) {
+    const cols = [];
+    const sorted = (boxes || []).filter(Boolean).slice().sort((a, b) => a.left - b.left);
+    for (const b of sorted) {
+      const last = cols[cols.length - 1];
+      if (last && b.left <= last.right + 2) last.right = Math.max(last.right, b.right);
+      else cols.push({ left: b.left, right: b.right });
+    }
+    const lanes = [];
+    for (let i = 0; i + 1 < cols.length; i++) lanes.push((cols[i].right + cols[i + 1].left) / 2);
+    if (cols.length && width > 0) {
+      lanes.push(Math.max(8, cols[0].left - 12));
+      lanes.push(Math.min(width - 8, cols[cols.length - 1].right + 12));
+    }
+    return lanes;
+  }
+
+  function routeConnector(from, to, boxes, opts) {
+    opts = opts || {};
+    const fx = Math.round(from.x);
+    const tx = Math.round(to.x);
+    const y1 = Math.round(from.bottom);
+    const y2 = Math.round(to.top);
+    if (!(y2 > y1)) return 'M' + fx + ' ' + y1 + ' L' + tx + ' ' + y2;
+    if (opts.narrow) return 'M12 ' + y1 + ' L12 ' + y2;
+    const mid = Math.round((y1 + y2) / 2);
+    const straight = 'M' + fx + ' ' + y1 + ' L' + fx + ' ' + mid + ' L' + tx + ' ' + mid + ' L' + tx + ' ' + y2;
+    const ignore = {};
+    if (from.id) ignore[from.id] = true;
+    if (to.id) ignore[to.id] = true;
+    const others = (boxes || []).filter((b) => b && !ignore[b.id]);
+    if (!edgeCrossesBoxes(straight, others)) return straight;
+    const span = y2 - y1;
+    const inset = span >= 32 ? 8 : Math.max(2, Math.floor(span * 0.25));
+    const yA = y1 + inset;
+    const yB = y2 - inset;
+    const lanes = gutterLanes(others, opts.width || 0).sort((a, b) =>
+      Math.min(Math.abs(a - fx), Math.abs(a - tx)) - Math.min(Math.abs(b - fx), Math.abs(b - tx)));
+    for (const lane of lanes) {
+      const g = Math.round(lane);
+      const d = 'M' + fx + ' ' + y1 + ' L' + fx + ' ' + yA + ' L' + g + ' ' + yA +
+        ' L' + g + ' ' + yB + ' L' + tx + ' ' + yB + ' L' + tx + ' ' + y2;
+      if (!edgeCrossesBoxes(d, others)) return d;
+    }
+    return straight;
+  }
+
   var api = {
     esc, toneClass, statusGlyph, formatElapsed, formatCost, costSummaryLabel,
     nodeById, nodesForTask, orphanTaskIds, columnsFor, hiddenCountFor,
     visibleNodes, firstMatch, renderTree, renderSummary, renderObjective,
-    renderEdges, attemptInspector, cardLabel, createController
+    renderEdges, attemptInspector, cardLabel, createController,
+    routeConnector, sampleEdgePath
   };
 
   /* ---------- DOM controller ------------------------------------------------ */
@@ -502,9 +637,9 @@
       const sel = getSelected();
       try {
         state.root.querySelectorAll('[data-rt-node]').forEach((btn) => {
-          const on = btn.dataset && btn.dataset.rtNode === sel;
-          btn.classList.toggle('is-selected', !!on);
-          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+          const on = !!(btn.dataset && btn.dataset.rtNode === sel);
+          try { btn.classList.toggle('is-selected', on); } catch {}
+          try { btn.setAttribute('aria-selected', on ? 'true' : 'false'); } catch {}
         });
       } catch {}
     }
@@ -529,24 +664,80 @@
       }
     }
 
+    // The mount owns every click inside #arch-runtree (like Atomic and
+    // Neural own theirs): it stops the event so the Architecture document
+    // handler never fires a second toggle for the same activation.
     function onClick(ev) {
       const target = ev && ev.target;
       if (!target || !target.closest) return;
+      const stop = () => {
+        try { if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation(); } catch {}
+      };
       const toggle = target.closest('[data-rt-toggle]');
-      if (toggle && toggle.dataset) { onToggle(toggle.dataset.rtToggle); return; }
+      if (toggle && toggle.dataset) { stop(); onToggle(toggle.dataset.rtToggle); return; }
       const go = target.closest('[data-rt-goto]');
-      if (go && go.dataset) { gotoKind(go.dataset.rtGoto); return; }
+      if (go && go.dataset) { stop(); gotoKind(go.dataset.rtGoto); return; }
       const card = target.closest('[data-rt-node]');
       if (card && card.dataset) {
         const node = nodeById(state.tree, card.dataset.rtNode);
-        if (node) selectNode(node, card);
+        if (node) { stop(); selectNode(node, card); }
+      }
+    }
+
+    // Roving keyboard model: Tab reaches the tree once; arrows move between
+    // visible cards and toggles, Home/End jump, Left/Right collapse or
+    // expand the current branch. Native buttons keep activation (Enter/Space
+    // fire click); Esc is owned by the dashboard drawer, which returns focus
+    // to the current card.
+    function onKey(ev) {
+      const t = ev && ev.target;
+      if (!t || typeof t.closest !== 'function') return;
+      let item = null;
+      try { item = t.closest('[data-rt-node],[data-rt-toggle]'); } catch { return; }
+      if (!item || !state.root || typeof state.root.querySelectorAll !== 'function') return;
+      let items = [];
+      try { items = [...state.root.querySelectorAll('[data-rt-node],[data-rt-toggle]')].filter(Boolean); } catch { return; }
+      const idx = items.indexOf(item);
+      if (idx < 0) return;
+      const move = (n) => {
+        try { if (ev.preventDefault) ev.preventDefault(); } catch {}
+        items.forEach((el, i) => { try { el.setAttribute('tabindex', i === n ? '0' : '-1'); } catch {} });
+        const el = items[n];
+        if (el && el.focus) { try { el.focus(); } catch {} }
+      };
+      const key = ev.key;
+      if (key === 'ArrowDown') { move(Math.min(items.length - 1, idx + 1)); return; }
+      if (key === 'ArrowUp') { move(Math.max(0, idx - 1)); return; }
+      if (key === 'Home') { move(0); return; }
+      if (key === 'End') { move(items.length - 1); return; }
+      if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
+      let taskId = null;
+      let toggleEl = null;
+      try {
+        const group = item.closest('[data-rt-task]');
+        if (group && group.dataset) taskId = group.dataset.rtTask || null;
+        if (group && group.querySelector) toggleEl = group.querySelector('[data-rt-toggle]');
+        if (!toggleEl && item.dataset && item.dataset.rtToggle) {
+          toggleEl = item;
+          taskId = taskId || item.dataset.rtToggle;
+        }
+      } catch { return; }
+      if (!taskId || !toggleEl) return;
+      const shut = !!(getCollapsed() && getCollapsed()[taskId]);
+      if (key === 'ArrowLeft' && !shut) {
+        try { if (ev.preventDefault) ev.preventDefault(); } catch {}
+        onToggle(taskId);
+      } else if (key === 'ArrowRight' && shut) {
+        try { if (ev.preventDefault) ev.preventDefault(); } catch {}
+        onToggle(taskId);
       }
     }
 
     // Position the thin elbow connectors behind the cards. Geometry is
     // measured from the live DOM; when measurement is unavailable (tests,
     // hidden panels) the recorded edges still render as data elements and
-    // the paths keep a harmless placeholder.
+    // the paths keep a harmless placeholder. Edges route through the
+    // column gutters when the straight elbow would cross an unrelated card.
     function layoutConnectors() {
       if (!state.root || !state.root.querySelectorAll) return;
       let cards = [];
@@ -559,10 +750,20 @@
       try { box = state.root.getBoundingClientRect(); } catch {}
       if (!box || !(box.width > 0)) return;
       const pos = new Map();
+      const boxes = [];
       for (const c of cards) {
         try {
           const r = c.getBoundingClientRect();
-          if (r && r.width > 0) pos.set(c.dataset.rtNode, { x: r.left - box.left + r.width / 2, top: r.top - box.top, bottom: r.top - box.top + r.height });
+          if (r && r.width > 0) {
+            const entry = {
+              id: c.dataset.rtNode,
+              x: r.left - box.left + r.width / 2,
+              top: r.top - box.top,
+              bottom: r.top - box.top + r.height
+            };
+            pos.set(c.dataset.rtNode, entry);
+            boxes.push({ id: entry.id, left: r.left - box.left, top: entry.top, right: r.left - box.left + r.width, bottom: entry.bottom });
+          }
         } catch {}
       }
       const narrow = box.width <= 640;
@@ -572,22 +773,56 @@
         const a = pos.get(p.dataset.from);
         const b = pos.get(p.dataset.to);
         if (!a || !b) continue;
-        const x1 = Math.round(a.x);
-        const x2 = Math.round(b.x);
-        const y1 = Math.round(a.bottom);
-        const y2 = Math.round(b.top);
-        if (!(y2 > y1)) continue;
-        const mid = Math.round((y1 + y2) / 2);
-        const d = narrow
-          ? `M12 ${y1} L12 ${y2}`
-          : `M${x1} ${y1} L${x1} ${mid} L${x2} ${mid} L${x2} ${y2}`;
+        if (!(b.top > a.bottom)) continue;
+        const d = routeConnector(
+          { id: p.dataset.from, x: a.x, top: a.top, bottom: a.bottom },
+          { id: p.dataset.to, x: b.x, top: b.top, bottom: b.bottom },
+          boxes, { narrow, width: box.width });
         try { p.setAttribute('d', d); } catch {}
       }
+    }
+
+    // A repaint replaces the focused button, so remember the stable card or
+    // toggle id before replacing the markup and focus its newcomer after.
+    function captureFocus() {
+      try {
+        const ae = (typeof document !== 'undefined') ? document.activeElement : null;
+        if (!ae || !ae.dataset || !(ae.dataset.rtNode || ae.dataset.rtToggle || ae.dataset.rtGoto)) return null;
+        try { if (state.root && state.root.contains && !state.root.contains(ae)) return null; } catch {}
+        if (ae.dataset.rtNode) return '[data-rt-node="' + String(ae.dataset.rtNode).replace(/"/g, '') + '"]';
+        if (ae.dataset.rtToggle) return '[data-rt-toggle="' + String(ae.dataset.rtToggle).replace(/"/g, '') + '"]';
+        return '[data-rt-goto="' + String(ae.dataset.rtGoto).replace(/"/g, '') + '"]';
+      } catch { return null; }
+    }
+
+    function restoreFocus(sel) {
+      if (!sel) return;
+      try {
+        if (!state.root || !state.root.querySelector) return;
+        const el = state.root.querySelector(sel);
+        if (el && el.focus) el.focus({ preventScroll: true });
+      } catch {}
+    }
+
+    // The polite live region announces running/decisions totals, but only
+    // when they actually change — never on every repaint.
+    function updateLive() {
+      if (!state.root || !state.root.querySelector) return;
+      let live = null;
+      try { live = state.root.querySelector('[data-rt-live]'); } catch { return; }
+      if (!live) return;
+      const s = (state.tree && state.tree.summary) || {};
+      const key = String(s.running || 0) + '/' + String(s.openDecisions || 0);
+      if (state.lastLive === null) { state.lastLive = key; return; }
+      if (key === state.lastLive) return;
+      state.lastLive = key;
+      try { live.textContent = String(s.running || 0) + ' running, ' + String(s.openDecisions || 0) + ' need you'; } catch {}
     }
 
     function update(nextTree) {
       state.tree = nextTree === undefined ? getTree() : nextTree;
       if (!state.root) return;
+      const focusSel = captureFocus();
       try {
         state.root.innerHTML = renderTree(state.tree, snapshot());
       } catch (err) {
@@ -596,16 +831,21 @@
         } catch {}
         return;
       }
+      restoreFocus(focusSel);
+      updateLive();
       layoutConnectors();
     }
 
     function mount(root) {
       destroy();
       state.root = root;
+      state.lastLive = null;
       try { root.classList.add('rt-root'); } catch {}
       try {
         state.handler = (ev) => onClick(ev);
         root.addEventListener('click', state.handler);
+        state.keyHandler = (ev) => onKey(ev);
+        root.addEventListener('keydown', state.keyHandler);
       } catch {}
       update();
     }
@@ -618,7 +858,12 @@
       if (state.root && state.handler) {
         try { state.root.removeEventListener('click', state.handler); } catch {}
       }
+      if (state.root && state.keyHandler) {
+        try { state.root.removeEventListener('keydown', state.keyHandler); } catch {}
+      }
       state.handler = null;
+      state.keyHandler = null;
+      state.lastLive = null;
       state.root = null;
       state.tree = null;
     }

@@ -286,3 +286,306 @@ function fakeEl() {
   };
   return el;
 }
+
+/* RT2 fix round: each finding below ships a test that fails on the
+ * 70d7214 head and passes with the fix. Production browser behaviour is
+ * exercised through the real controller plus the real app.js functions
+ * (evaluated standalone from source, the same pattern the
+ * onProjectRoleChange comment documents). No browser is available here,
+ * so computed layout is asserted through the pure geometry helpers. */
+
+function extractFn(src, name) {
+  const start = src.indexOf('function ' + name + '(');
+  assert.ok(start >= 0, name + ' is a named production function');
+  let i = src.indexOf('{', start);
+  assert.ok(i >= 0, name + ' has a body');
+  let depth = 0;
+  for (; i < src.length; i++) {
+    const c = src[i];
+    if (c === '{') depth++;
+    else if (c === '}') {
+      depth--;
+      if (!depth) break;
+    }
+  }
+  assert.ok(depth === 0, name + ' body balances');
+  return src.slice(start, i + 1);
+}
+
+// NOTE: keep the eval() calls below direct (never hide them in a helper):
+// in a module, only a direct eval closes over the test's stub consts, so
+// the evaluated production function sees the stubbed globals.
+function fnExpr(fnSrc) {
+  return '(' + fnSrc.replace(/^function\s+[A-Za-z_$][\w$]*/, 'function') + ')';
+}
+
+// Balanced-<div> scan: returns the full element starting at `openIdx`.
+function divBlock(html, openIdx) {
+  const re = /<\/?div\b[^>]*>/g;
+  re.lastIndex = openIdx;
+  let depth = 0;
+  let m;
+  while ((m = re.exec(html))) {
+    depth += m[0][1] === '/' ? -1 : 1;
+    if (depth === 0) return html.slice(openIdx, re.lastIndex);
+  }
+  assert.fail('unbalanced div block');
+  return '';
+}
+
+function hiddenKidsBlock(collapsedHtml) {
+  const openIdx = collapsedHtml.indexOf('<div class="rt-kids" hidden>');
+  assert.ok(openIdx >= 0, 'collapsed markup keeps a hidden kids container');
+  return divBlock(collapsedHtml, openIdx);
+}
+
+// B1: one native activation (click, Space, Enter all deliver a single click
+// on a native button) travels through BOTH production handlers — the mount
+// click handler and the Architecture document click handler — and must flip
+// the collapse exactly once. The mount owns in-mount clicks (like
+// Atomic/Neural own theirs); the document handler defers to it.
+test('B1: one activation through both production handlers toggles exactly once', () => {
+  const collapsed = {};
+  let mountCalls = 0;
+  let docCalls = 0;
+  const tree = fixtureTree();
+  const ctl = V.createController({
+    getTree: () => tree,
+    onSelect: () => {},
+    getSelected: () => null,
+    getCollapsed: () => collapsed,
+    onToggle: (id) => { mountCalls++; collapsed[id] = !collapsed[id]; }
+  });
+  const mountEl = fakeEl();
+  ctl.mount(mountEl);
+  const mountClick = mountEl.handlers.click;
+  assert.equal(typeof mountClick, 'function', 'mount owns a click handler');
+
+  const runtreeToggle = (id) => { docCalls++; collapsed[id] = !collapsed[id]; };
+  const RUNTREE_CTRL = null;
+  const RUNTREE = { tree: null };
+  const runtreeSelectNode = () => { assert.fail('no card select on a toggle click'); };
+  const runtreeDocumentClick = eval(fnExpr(extractFn(app, 'runtreeDocumentClick')));
+
+  const toggleBtn = {
+    dataset: { rtToggle: 'task-a' },
+    closest: (sel) => {
+      if (sel === '[data-rt-toggle]') return toggleBtn;
+      if (sel === '#arch-runtree') return mountEl;
+      return null;
+    }
+  };
+  const stopped = [];
+  const nativeClick = () => ({ target: toggleBtn, stopPropagation: () => stopped.push(1) });
+
+  // One activation: mount first (innermost), then the bubbled document pass.
+  for (const kind of ['click', 'Space', 'Enter']) {
+    const before = mountCalls + docCalls;
+    mountClick(nativeClick());
+    assert.equal(runtreeDocumentClick(toggleBtn), false, kind + ': document defers to the mount');
+    assert.equal(mountCalls + docCalls - before, 1, kind + ': exactly one toggle, got mount=' + mountCalls + ' doc=' + docCalls);
+  }
+  assert.equal(mountCalls, 3, 'all three activations owned by the mount');
+  assert.equal(docCalls, 0, 'document handler never double-fires');
+  ctl.destroy();
+
+  // Collapsing once flips the toggle; the next activation expands it again.
+  const once = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.ok(once.includes('aria-expanded="true"'), 'open branch reports expanded');
+  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
+  assert.ok(shut.includes('aria-expanded="false"'), 'one collapse flips to collapsed');
+});
+
+// B2: the author display:flex rule beats the [hidden] attribute, and the
+// review card is appended outside the collapsible container while
+// hiddenCountFor counts it. Both must be fixed together: real display:none
+// for hidden kids, and the review inside the same container that is
+// counted. Hidden content is out of layout and out of the tab order, so no
+// counted card may sit outside the hidden block.
+test('B2: collapsed cards hide inside the counted container', () => {
+  assert.match(css, /\.rt-kids\[hidden\]\s*\{[^}]*display\s*:\s*none/, 'hidden kids leave layout');
+  const tree = fixtureTree();
+  const count = V.hiddenCountFor(tree, 'task-a');
+  assert.equal(count, 2, 'toggle counts the child attempt plus the review');
+  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
+  const label = shut.match(/aria-label="Expand branch[^"]*(\d+) child attempts"/);
+  assert.ok(label, 'toggle names its child count');
+  assert.equal(Number(label[1]), count, 'toggle count equals hidden cards');
+  const block = hiddenKidsBlock(shut);
+  const inBlock = block.match(/data-rt-node="[^"]+"/g) || [];
+  assert.equal(inBlock.length, count, 'every counted card sits inside the hidden container');
+  assert.ok(block.includes('data-rt-node="task-c#1"'), 'child attempt hides with the branch');
+  assert.ok(block.includes('data-rt-node="task-r#1"'), 'review hides with the branch that counts it');
+});
+
+// B3: the recorded review edge task-a#2 -> task-r#1 crosses task-c#1 at
+// desktop width. Connectors must route through the column gutters (or
+// around any card the straight elbow would cross). Boxes below mirror the
+// fixture at 1200px: two 240px columns, 16px gutter, 120px cards.
+test('B3: recorded connectors detour around unrelated cards', () => {
+  assert.equal(typeof V.routeConnector, 'function', 'pure edge router exists');
+  assert.equal(typeof V.sampleEdgePath, 'function', 'path sampler exists');
+  const boxes = [
+    { id: 'task-a#1', left: 24, top: 80, right: 264, bottom: 200 },
+    { id: 'task-a#2', left: 24, top: 208, right: 264, bottom: 328 },
+    { id: 'task-c#1', left: 24, top: 336, right: 264, bottom: 456 },
+    { id: 'task-r#1', left: 24, top: 464, right: 264, bottom: 584 },
+    { id: 'task-b#1', left: 280, top: 80, right: 520, bottom: 200 }
+  ];
+  const from = { id: 'task-a#2', x: 144, bottom: 328 };
+  const to = { id: 'task-r#1', x: 144, top: 464 };
+  const d = V.routeConnector(from, to, boxes, { width: 1200 });
+  assert.ok(/^M-?\d+ -?\d+/.test(d), 'router returns a path, got ' + d);
+  const pts = V.sampleEdgePath(d, 4);
+  assert.ok(pts.length > 2, 'path samples densely');
+  for (const p of pts) {
+    for (const b of boxes) {
+      if (b.id === from.id || b.id === to.id) continue;
+      const inside = p.x > b.left + 1 && p.x < b.right - 1 && p.y > b.top + 1 && p.y < b.bottom - 1;
+      assert.ok(!inside, 'path stays out of ' + b.id + ' at (' + Math.round(p.x) + ',' + Math.round(p.y) + ')');
+    }
+  }
+  // An edge with a clear lane keeps the simple two-bend elbow.
+  const clear = V.routeConnector(
+    { id: 'task-b#1', x: 400, bottom: 200 },
+    { id: 'task-z', x: 400, top: 320 },
+    boxes, { width: 1200 });
+  assert.equal(clear, 'M400 200 L400 260 L400 260 L400 320', 'clear lane keeps the straight elbow');
+});
+
+// B4: the objective header must read the selected project's applied
+// orchestrator profile (fleet.json policy + role profiles) instead of
+// always rendering "orchestrator not recorded".
+test('B4: header shows the applied orchestrator profile, fallback stays honest', () => {
+  const runtreeResolveOrchestrator = eval(fnExpr(extractFn(app, 'runtreeResolveOrchestrator')));
+  const project = { name: 'demo-app', fleet: { policy: { orchestrator: 'default' } } };
+  const roleProfiles = { orchestrator: { profiles: { default: { agent: 'claude', model: 'claude-opus-4-5' } }, default: 'default' } };
+  assert.deepEqual(
+    runtreeResolveOrchestrator(project, roleProfiles),
+    { agent: 'claude', model: 'claude-opus-4-5' },
+    'applied profile resolves to its agent and model');
+  assert.equal(runtreeResolveOrchestrator(project, null), null, 'no profiles means no orchestrator');
+  assert.deepEqual(runtreeResolveOrchestrator({ name: 'demo-app', fleet: { policy: {} } }, roleProfiles),
+    { agent: 'claude', model: 'claude-opus-4-5' }, 'empty policy falls back to the default profile');
+  const tree = fixtureTree();
+  const headed = V.renderObjective({ ...tree, orchestrator: { agent: 'claude', model: 'claude-opus-4-5' } });
+  assert.match(headed, /orchestrator: claude/, 'header names the applied orchestrator');
+  const bare = V.renderObjective({ ...tree, orchestrator: null });
+  assert.match(bare, /orchestrator not recorded/, 'honest fallback without a profile');
+  assert.match(app, /buildRunTree\(\{[^}]*orchestrator/, 'runtreeBuild passes the resolved orchestrator');
+});
+
+// S1: a repaint replaces the focused button, dropping focus to BODY and
+// detaching the inspector's saved opener. Focus must return to the same
+// stable card id; a detached opener must re-point at the live card so
+// drawer close lands back on it.
+test('S1: repaint restores focus and refreshes a detached opener', () => {
+  const tree = fixtureTree();
+  const focused = [];
+  const btnFor = (id) => ({ dataset: { rtNode: id }, focus: () => focused.push(id) });
+  const buttons = [btnFor('task-a#1'), btnFor('task-a#2'), btnFor('task-b#1')];
+  const root = fakeEl();
+  root.querySelectorAll = (sel) => (sel === '[data-rt-node]' ? buttons : []);
+  root.querySelector = (sel) => {
+    if (sel === '[data-rt-live]') return null;
+    const m = /\[data-rt-node="([^"]+)"\]/.exec(sel);
+    return m ? buttons.find((b) => b.dataset.rtNode === m[1]) || null : null;
+  };
+  root.contains = (el) => buttons.includes(el);
+  const ctl = V.createController({
+    getTree: () => tree,
+    onSelect: () => {},
+    getSelected: () => 'task-a#2',
+    getCollapsed: () => ({}),
+    onToggle: () => {}
+  });
+  ctl.mount(root);
+  const savedDoc = globalThis.document;
+  globalThis.document = { activeElement: buttons[1] };
+  try {
+    ctl.update(fixtureTree({ now: '2026-12-15T10:12:00.000Z' }));
+  } finally {
+    if (savedDoc === undefined) delete globalThis.document;
+    else globalThis.document = savedDoc;
+  }
+  assert.deepEqual(focused, ['task-a#2'], 'same card id focused after repaint');
+  ctl.destroy();
+
+  // Drawer side: a repaint detaches ARCH_UI.drawerOpener; the sync must
+  // re-point it at the live card for the same run-attempt selection.
+  const fresh = { dataset: { rtNode: 'task-a#2' } };
+  const ARCH_UI = { selection: { kind: 'run-attempt', id: 'task-a#2' }, drawerOpener: { isConnected: false } };
+  const RUNTREE_CTRL = { setSelected: () => {}, state: {} };
+  const document = { querySelector: (sel) => (sel.includes('task-a#2') ? fresh : null) };
+  const runtreeSyncSelection = eval(fnExpr(extractFn(app, 'runtreeSyncSelection')));
+  runtreeSyncSelection();
+  assert.equal(ARCH_UI.drawerOpener, fresh, 'detached opener re-points at the live card');
+});
+
+// S2: handoff tree semantics — role=tree/treeitem with level and selection,
+// a single roving tab stop, Arrow/Home/End movement, and a polite live
+// region that only announces running/decisions changes.
+test('S2: tree semantics, roving keys and a quiet live region', () => {
+  const tree = fixtureTree();
+  const out = V.renderTree(tree, { selectedId: 'task-a#2', collapsed: {} });
+  assert.match(out, /role="tree"/, 'columns read as a tree');
+  assert.match(out, /role="treeitem"/, 'cards read as tree items');
+  assert.match(out, /aria-level="1"/, 'branch depth is exposed');
+  assert.match(out, /aria-selected="true"/, 'selection is exposed, not colour alone');
+  assert.match(out, /aria-live="polite"/, 'summary changes are announced politely');
+  assert.match(out, /data-rt-live/, 'live region exists');
+  assert.equal((out.match(/tabindex="0"/g) || []).length, 1, 'exactly one roving tab stop');
+
+  const order = ['task-a#1', 'task-a#2', 'task-b#1'];
+  const buttons = order.map((id) => ({
+    dataset: { rtNode: id },
+    tabIndex: id === 'task-a#2' ? '0' : '-1',
+    focused: false,
+    setAttribute: function (k, v) { if (k === 'tabindex') this.tabIndex = v; },
+    focus: function () { this.focused = true; },
+    closest: function (sel) { return sel === '[data-rt-node],[data-rt-toggle]' ? this : null; }
+  }));
+  const live = { textContent: '' };
+  let writes = 0;
+  Object.defineProperty(live, 'textContent', {
+    get: function () { return this._text || ''; },
+    set: function (v) { writes++; this._text = v; }
+  });
+  const root = fakeEl();
+  root.querySelectorAll = (sel) => (sel === '[data-rt-node],[data-rt-toggle]' || sel === '[data-rt-node]' ? buttons : []);
+  root.querySelector = (sel) => (sel === '[data-rt-live]' ? live : null);
+  const ctl = V.createController({
+    getTree: () => tree,
+    onSelect: () => {},
+    getSelected: () => 'task-a#2',
+    getCollapsed: () => ({}),
+    onToggle: () => {}
+  });
+  ctl.mount(root);
+  assert.equal(typeof root.handlers.keydown, 'function', 'tree owns arrow keys');
+  const press = (key, target) => {
+    let prevented = false;
+    root.handlers.keydown({ key, target, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+  assert.ok(press('ArrowDown', buttons[1]), 'ArrowDown handled');
+  assert.ok(buttons[2].focused, 'ArrowDown moves to the next card');
+  assert.equal(buttons[2].tabIndex, '0', 'roving stop follows focus');
+  assert.equal(buttons[1].tabIndex, '-1', 'old stop leaves the tab order');
+  buttons.forEach((b) => { b.focused = false; });
+  assert.ok(press('Home', buttons[2]), 'Home handled');
+  assert.ok(buttons[0].focused, 'Home jumps to the first card');
+  buttons.forEach((b) => { b.focused = false; });
+  assert.ok(press('End', buttons[0]), 'End handled');
+  assert.ok(buttons[2].focused, 'End jumps to the last card');
+  assert.ok(!press('x', buttons[2]), 'other keys are ignored');
+
+  // Live region: mount baselines silently; only real changes announce.
+  assert.equal(writes, 0, 'mount does not announce the baseline');
+  ctl.update({ ...tree, summary: { ...tree.summary, running: 2 } });
+  assert.equal(writes, 1, 'changed totals announce once');
+  assert.match(live.textContent, /2 running/, 'announcement carries the running total');
+  ctl.update({ ...tree, summary: { ...tree.summary, running: 2 } });
+  assert.equal(writes, 1, 'identical totals stay quiet');
+  ctl.destroy();
+});
