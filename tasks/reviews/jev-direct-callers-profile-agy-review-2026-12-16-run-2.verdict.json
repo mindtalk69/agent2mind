@@ -1,0 +1,36 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "jev-direct-callers-profile",
+  "base": "8add1aa57fd9057e8a4e459a9883ed58489908ec",
+  "head": "129cd3b95c8cc362acef4f1041448fb00cc11ef0",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessor.mjs",
+      "line": 77,
+      "summary": "profileJevOptions applies profile.options when jev is only in fallback (matching assessProfile) and falls back to hosted defaults when !profile.ok, without dedicated unit tests for those two branches.",
+      "details": "In profileJevOptions (src/assessor.mjs:77-81), `!profile.ok || (profile.provider !== 'jev' && !profile.fallback.includes('jev'))` returns `undefined`. When JEV is listed only in `fallback` without `options` (e.g. `{ provider: 'mai-decision', fallback: ['jev'] }`), `jevOptions({})` returns `undefined` (hosted endpoint, `jev-latest`). When JEV is in `fallback` WITH `options: { provider: 'sumopod', model: 'jev-1.14.0' }`, it applies those options — matching `assessProfile` (line 114), which also passes `profile.options` to `assessJevRoute` for fallback `'jev'`, while `mai-decision`/`h2o-lightning` ignore `profile.options` and `jevOptions` ignores `endpoint`/`keyFile` unless `options.provider` is set. Direct callers have no non-JEV fallback path, so honoring configured JEV options on a fallback-to-JEV profile is consistent and avoids hitting the 402 hosted TypeSafe endpoint. Neither the `fallback.includes('jev')` branch nor `!profile.ok` (unknown `defaultDecisionProfile`) has a dedicated unit test in the diff."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 1736,
+      "summary": "Provider-bind JEV failure summary uses result.error rather than result.detail, preserving the existing API-failure shape.",
+      "details": "At src/server.mjs:1736-1737, `jev.detail` evaluates `result.reasons?.join('; ') || result.hint || result.error || 'No suitability verdict'`, so an unavailable configured provider returns `{ outcome: 'unavailable', detail: 'provider_not_found', via: 'jev' }` rather than surfacing `result.detail` (`JEV provider \"unknown\" is not registered`). This matches the existing failure shape for API errors and keeps the route contract unchanged."
+    }
+  ],
+  "checks": [
+    "node --check src/server.mjs && node --check mcp/capabilities.mjs -> passed",
+    "node --test test/jev.test.mjs test/mcp.test.mjs test/roles-routes.test.mjs -> 54 passed, 0 failed",
+    "bash -lc 'npm test' -> 2838 passed, 0 failed, 0 skipped",
+    "git diff --check 8add1aa..129cd3b -> passed",
+    "Temp-copy ablation restoring 8add1aa per file: mcp/capabilities.mjs failed 4 MCP subtests; src/assessor.mjs failed MCP recommendation + 5 MCP subtests + test/roles-routes.test.mjs import; src/jev.mjs failed test/jev.test.mjs#3 + MCP unavailable subtest + lane assignment subtest; src/role-gate.mjs failed role Apply subtest; src/server.mjs failed lane assignment and provider bind subtests; restoring all 5 files failed 10 of 54 targeted tests"
+  ],
+  "unverified": [
+    "Live SumoPod or hosted TypeSafe JEV API call (all checks used stubbed globalThis.fetch or loopback HTTP fixtures with synthetic keys)"
+  ],
+  "notes": "Read-only review of 8add1aa..129cd3b on agent/codex/jev-direct-callers-profile against tasks/jev-direct-callers-profile.md. All five direct checkDecision callers (mcp/capabilities.mjs jev_check_decision and report_capability; src/server.mjs /api/capabilities/validate-assignment and /api/providers/:id/compatible-agents; src/role-gate.mjs gateRoleApply default check) pass profileJevOptions(loadRoles()) per call, so Settings updates apply without restart. Grep across src/, mcp/, bin/, and scripts/ found no other runtime direct callers (src/assessor.mjs already builds jevOptions/layaOptions, and scripts/jev-input-probe.mjs is a manual --live probe script). Unavailable providers return early in src/jev.mjs:90 before hosted-key lookup or fetch, and redactKey covers results, errors, coordination events, and report_capability output. Diff scope matches the brief with no weakened or removed tests."
+}
