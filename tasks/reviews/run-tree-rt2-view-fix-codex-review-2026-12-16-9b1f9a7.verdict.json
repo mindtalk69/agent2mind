@@ -1,0 +1,49 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6",
+  "task": "run-tree-rt2-view-fix",
+  "base": "905c66c009a20fe46bc6751551923096f522faf3",
+  "head": "9b1f9a7c1665d59ac0a2e942b360789267aaede5",
+  "findings": [
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "public/run-tree-view.js",
+      "line": 751,
+      "summary": "The desktop review and parent connectors cross the failed attempt at the dashboard's normal 1200 px zoom.",
+      "details": "Open the supplied five-attempt fixture in Run Tree at a 1200 px viewport and repaint with the 63% dashboard camera scale. All three rendered path records match the model edges. Sampling each path every 0.25 SVG units with getPointAtLength and getScreenCTM placed 185 samples of task-a#2 → task-r#1 and 121 samples of task-a#2 → task-c#1 inside the unrelated task-a#1 card. The retry path had zero hits. All three paths clear unrelated cards at 100% zoom on the same viewport. The 680 px layout measures 428.4 px after the camera transform, so the width check selects x=12 rail paths while desktop CSS keeps the SVG visible. The measured offsets are already scaled and are then scaled again with the SVG. Measure in SVG-local coordinates and use the same breakpoint as the CSS. Cover the normal desktop transform in the connector regression."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/run-tree-view.js",
+      "line": 792,
+      "summary": "Repaint and inspector close lose focus for an attempt ID with literal quotes.",
+      "details": "Regular fixture IDs passed the elapsed repaint and drawer-close probes. An attempt ID containing a literal double quote round-tripped through the card's data attribute and opened the inspector. Focusing that card and invoking runtreeAfterPaint sent focus to BODY. Both captureFocus and the detached-opener lookup at public/app.js:5663 strip the quote before querying, which changes the stored ID. Use an exact data attribute match for both lookups."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "public/run-tree-view.js",
+      "line": 699,
+      "summary": "Keyboard navigation can move the only tree tab stop to a hidden card.",
+      "details": "In Chromium, focus task-a#2 and press ArrowLeft, then ArrowDown twice. The first ArrowDown focuses the task-a toggle. The second leaves focus there but assigns tabindex=0 to hidden task-c#1 and -1 to every visible tree control. Tab then exits the tree. The navigation list includes hidden descendants. On a separate expanded-tree check, End focused task-b#1 and made it the tab stop. An elapsed repaint kept focus on task-b#1 while moving tabindex=0 back to selected task-a#2. Exclude collapsed descendants and retain the current roving item across repaint. The branch toggle exposes aria-expanded, while the parent treeitem has no expansion state. The polite status receives new totals on change, but update replaces the status element on every repaint and fills the new element in the same update. Keep the live element connected and update its text when the totals change."
+    }
+  ],
+  "checks": [
+    "Reviewed 905c66c..9b1f9a7. Git diff --check passed. The six paths are public/app.js, public/index.html, public/run-tree-view.js, public/style.css, tasks/reports/run-tree-rt2.md and test/run-tree-view.test.mjs. public/run-tree-model.js and src/ are unchanged.",
+    "Both node --check commands and the requested four-file node --test command passed with 93 tests and 0 failures. bash -lc 'npm test' passed 2,852 tests with 0 failures and 0 skips. The review checkout differs from 9b1f9a7 only by the review brief. The test run used loopback access for local fixture servers. No separate lint script is defined.",
+    "Ran the 14 head Run Tree tests against the preceding 01a0615 dashboard sources in a scratch copy. The eight original tests passed and exactly the six B1–B4 and S1–S2 fix tests failed.",
+    "Browser checks used headless Chromium 159.0.8154.6 with the exact head's HTML, CSS and browser scripts, including the production Architecture document listener, controller mount and inspector. Synthetic project state, derived coordination and LIVE.applySnapshot supplied the records.",
+    "B1 and B2 passed. Native click, focused Space and focused Enter each produced one trusted click per activation, with aria-expanded changing from true to false and back on the next activation. Each collapse showed +2. task-c#1 and review task-r#1 were inside .rt-kids[hidden] with computed display:none, no client rectangles and no programmatic focus. Both cards returned on expansion and the summary stayed identical.",
+    "B3 failed at the normal desktop scale. The additional 100% zoom check cleared all three paths. Parallel task cards were side by side at 1200 px. At 640 px and 375 px the columns stacked, the SVG computed to display:none, the nested rail stayed 2 px wide and the document fit the viewport.",
+    "B4 passed. With the selected project's applied pricing-owner profile and a different pending strategy profile, the header displayed 'orchestrator: agy (gemini-owner)'. An available default displayed 'orchestrator: claude (default-owner)'. With no role profiles it displayed 'orchestrator not recorded'.",
+    "S1 passed for the original IDs. An elapsed repaint changed task-c#1 from 04:00 to 05:01 and kept focus on its replacement card. Enter opened task-a#1 in the inspector and Escape after repaint returned focus to its current card. Space opened task-a#2 and the close button returned focus to it. A quoted attempt ID exposed the additional lookup failure in S1.",
+    "S2 partially passed. Chromium exposed a Run attempts tree and five treeitems with one initial tab stop. ArrowUp, ArrowDown, Home and End worked on the expanded fixture. Left and Right collapsed and expanded the branch. The polite status started empty, stayed empty on an elapsed-only update, and received '0 running, 1 need you' and '0 running, 0 need you' on the corresponding totals changes. An unchanged repaint cleared the text by replacing the status element. The worker report explicitly omits aria-setsize and aria-posinset, keeps summary tiles Tab-reachable outside the roving order, and limits Left and Right to collapse and expand without navigation to the parent or first child.",
+    "Regression checks passed for a single Run Tree switcher button, collapse-independent summary, and escaping in cards, inspector and both render-error paths. Literal image-tag text produced no image elements. Cards, Characters, Atomic and Neural matched the previous dashboard in the switcher, pressed state and expected visible panels for the same one-lane fixture."
+  ],
+  "unverified": [
+    "The browser used a synthetic store populated through production snapshot handlers. Production network refresh, other browsers and layout beyond the tested fixture, widths and camera scales were outside the probes.",
+    "Verified the live region's attributes, text and DOM replacement in Chromium. Actual screen-reader speech, theme contrast and sticky behavior with many columns were not measured."
+  ]
+}
