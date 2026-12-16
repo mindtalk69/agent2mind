@@ -9,11 +9,11 @@ In `public/run-tree-view.js`, `renderTree(tree, ui)`: when `!tree || !tree.objec
 `<section class="rt" data-rt-root aria-label="Run Tree"></section>` with no heading, no explanatory text and no warning spans. The mount and
 controller must still work with that empty root (live updates fill it when an objective appears; selection and expanded branches survive).
 Keep `tree.warnings` in the model output unchanged (data, tested); the view just does not print them in the empty state.
-Leave "Run Tree failed to render" (error state) and "No tasks recorded" (objective present, no columns) as they are.
+Also remove the "No tasks recorded" box shown when an objective exists but has 0 attempts (operator screenshot 2026-12-16, objective `tokens-css`, "0 attempts"): render the objective card and the summary strip only, with no placeholder box under them. Leave "Run Tree failed to render" (error state) as it is.
 Remove the now-unused `.rt-empty` rules only if nothing else uses them (grep first); do not touch other views.
 
 ## Acceptance
-- A view test: empty tree and `{ warnings: [...] }` without objective both render the empty root with none of the three strings; a later render with an
+- A view test: empty tree and `{ warnings: [...] }` without objective both render the empty root with none of the three strings; an objective with 0 attempts renders no "No tasks recorded" text; a later render with an
   objective fills the same root. It must fail on main.
 - No assertion elsewhere depended on the old text (grep found none); `bash -lc 'npm test'` 0 failures.
 - Files: `public/run-tree-view.js`, `public/style.css` (only if `.rt-empty` becomes unused), `test/run-tree-view.test.mjs`.
