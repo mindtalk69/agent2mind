@@ -30,8 +30,7 @@ The operator's recording of the demo was received 2026-12-16; its findings are i
 4. Header strip totals add an agents (attempts) count; "Needs you" and "Failed" become buttons opening a read-only
    dialog: the gate question for needs-you, the recorded failure reason for failed, with a link to select that card
    in the inspector. NO approve/reject/retry actions. Esc closes, first control focused, `aria-expanded` on the buttons.
-5. **Motion, read from the operator's recording (18 s, 1280x720)**; contact sheets are in `tasks/reference/`
-   (`agent-tree-demo-frames-1-9.png`, `-10-18.png`, `-fold-motion.png`; the mp4 is `.orca/drops/run_tree.mp4`):
+5. **Motion, read from the operator's recording (18 s, 1280x720)**; the third-party demo frames are not kept in the repo (licensing); the description below is the reference:
    - **Spawn:** cards for new agents appear one by one (fade in, connector grows to them); costs and elapsed tick live.
    - **Failure and retry:** a failed attempt stays, the retry appears below it as a new card (two Tester cards under Coder).
    - **Needs you:** an amber "Needs you" chip on the waiting card.

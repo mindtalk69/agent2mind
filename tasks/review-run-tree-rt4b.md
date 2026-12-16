@@ -4,7 +4,7 @@ Type: review. You write only a verdict file under tasks/reviews/; do not edit im
 Range: `3c1ae6e..6d486a0` on branch `agent/muse/run-tree-rt4b-fix2` (muse wrote it; briefs: tasks/run-tree-rt4b-agent-tree-style.md, -fix.md, -fix2.md; report tasks/reports/run-tree-rt4b.md).
 Files: tasks/reviews/run-tree-rt4b-agy-review-2026-12-16.verdict.json
 Tooling: headless Chromium with playwright-core (see tasks/reports/run-tree-rt3/ and tasks/reports/run-tree-rt4b-repro/ for the harness, a synthetic /api/state server and a
-LIVE.applySnapshot driver). Reference frames: tasks/reference/*.png. Operator rule: only worker attempt cards spawn, settle and fold; the orchestrator, Hermes, the decision step
+LIVE.applySnapshot driver). Visual reference frames are not in the repo (third-party product demo); the motion is described in words in tasks/run-tree-rt4b-agent-tree-style.md requirement 5. Operator rule: only worker attempt cards spawn, settle and fold; the orchestrator, Hermes, the decision step
 (JEV/MS Decision) and reviewer cards never fold, fade or leave.
 
 ## Check in the real browser, desktop 1200 px, camera scales 1 and 0.63, and 390 px
