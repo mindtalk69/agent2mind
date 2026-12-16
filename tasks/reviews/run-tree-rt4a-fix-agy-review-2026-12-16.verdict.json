@@ -1,0 +1,41 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "run-tree-rt4a-fix",
+  "base": "420e8c5aab8ba98fc575e8cbff7fb21f8371de7e",
+  "head": "53e51c7e3b4a14c5cfb7c0fe0b51c9436622fe6f",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/server.mjs",
+      "line": 379,
+      "summary": "Combined 10 s project refresh misses the 700 ms median target (916.3 ms median, 1,115.2 ms max on live logs).",
+      "details": "Isolated single-process warm benchmarks on read-only copies of the live logs (1,517,352,194 B private, 836,461,841 B shared, 18 projects; cold index build 23,020.8 ms) measured across 9 runs per mode:\n- main (420e8c5, 2 projects): median 418.8 ms (range 376.4-584.9 ms)\n- original RT4a (a19ca9c, 18 projects): median 1,613.2 ms (range 1,525.3-1,745.1 ms)\n- RT4a fix fleet-only (inside 10 s project TTL): median 392.2 ms (range 328.1-456.7 ms) — faster than main.\n- RT4a fix fullRefresh (refreshFleet && refreshProjects, includeFleet: true): median 916.3 ms (range 864.9-1,115.2 ms; 43% faster than a19ca9c, 216.3 ms above the 700 ms target; breakdown over 5 runs: readCoordinationByProject 912.4 ms reading 9,347,201 B, deriveCoordination 15.9 ms, liveCoordinationView 2.2 ms).\n- RT4a fix projOnly (!refreshFleet && refreshProjects, includeFleet: false): median 658.8 ms (range 613.7-841.9 ms).\n\nStacking analysis: collectCoordinationEntry() does NOT run two separate index scans when the 10 s project TTL expires alongside a signature change — readCoordinationByProject({ limit, includeFleet: refreshFleet }) performs a single traversal per index and shares payload reads. However, because noisy project appends change coordinationSignature() every ~1 s, virtually every 10 s project expiry triggers fullRefresh (~916 ms) rather than projOnly (~659 ms).\n\nAcceptability: Because createLiveFeed.schedule() (src/live-state.mjs:916-921) waits for await feedApi.refresh() before scheduling the next 1,000 ms setTimeout, polls cannot pile up; 9 of 10 polls run in ~392 ms and one poll per 10 s pauses synchronously for ~0.92 s (vs 1.61 s on every single poll previously). That is acceptable to merge RT4a now, with a follow-up recommended to move multi-project rebuilds off the HTTP event loop (stale-while-revalidate/worker) or add per-project dirty tracking if the log continues growing."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/coordination.mjs",
+      "line": 321,
+      "summary": "Differential equivalence, N1 closure, test failures on main/a19ca9c, and diff scope all hold.",
+      "details": "1. Equivalence: Synthetic differential checks against main (420e8c5) passed 840 cases covering equal at/id ties across cutoff boundaries (including Unicode canonical equivalence 'e\\u0301' vs 'é'), limits [undefined, 0, -5, 0.5, 1, 1.5, 3, 7, 15, 500, 2000, 5000, Infinity, NaN], since, correlationId, shared/file overlap, duplicate IDs changing project/projectless scope, and entries without id. On read-only copies of the live logs, head readCoordination and readCoordinationByProject matched main readCoordination (exact SHA-256 JSON equality) across fleet limits [1, 50, 100, 500, 1000, 2000], all 18 projects at limits 50 and 1000, and sample since/correlationId filters.\n2. Prior N1 closed: listCoordinationProjects (src/coordination.mjs:354-362) now checks entry.id and forwards warnings.\n3. Scope & callers: 420e8c5..53e51c7 touches only src/coordination.mjs, src/server.mjs, test/coordination-index.test.mjs, test/coordination-live-cache.test.mjs, and tasks/reports/run-tree-rt4a.md; external readCoordination callers (src/assessment.mjs:1201, src/cli.mjs:361, src/coordination.mjs:277,934) are unaffected (no src/mcp/capabilities.mjs exists; src/mcp-guard.mjs and src/mcp-register.mjs do not call readCoordination)."
+    }
+  ],
+  "checks": [
+    "git diff --stat 420e8c5..53e51c7 and git diff --check 420e8c5..53e51c7 -> 5 files changed (src/coordination.mjs, src/server.mjs, tasks/reports/run-tree-rt4a.md, test/coordination-index.test.mjs, test/coordination-live-cache.test.mjs), 0 whitespace errors",
+    "node --check src/server.mjs && node --check src/coordination.mjs -> passed (exit 0)",
+    "node --test test/coordination-index.test.mjs test/coordination.test.mjs test/coordination-live-cache.test.mjs -> 26/26 passed",
+    "bash -lc 'npm test' -> 2861/2861 passed (0 failed, 0 skipped)",
+    "Head test/coordination-index.test.mjs and test/coordination-live-cache.test.mjs run in clean archive of main (420e8c5) -> 4 failed as expected (exit 1): missing listCoordinationProjects, missing readCoordinationByProject, and both live-cache project assertions",
+    "Head test/coordination-index.test.mjs and test/coordination-live-cache.test.mjs run in clean archive of a19ca9c -> 4 failed as expected (exit 1): listCoordinationProjects returned ['invalid', 'p1', 'p2', 'p3'], missing readCoordinationByProject, index-scan spy saw 4 traversals per log instead of 1, and projects updated before per-project TTL",
+    "Synthetic differential equivalence (cur vs main 420e8c5) -> 840/840 cases matched",
+    "Live-log differential equivalence on read-only copies (1,517,352,194 B private, 836,461,841 B shared, 18 projects) -> cur readCoordination and readCoordinationByProject matched main (420e8c5) readCoordination with exact SHA-256 JSON equality across fleet limits [1, 50, 100, 500, 1000, 2000], all 18 projects at limits 50 and 1000, and sample correlationId/since filters",
+    "Isolated warm-index benchmark on read-only live-log copies (9 runs each): main median 418.8 ms (376.4-584.9 ms); a19ca9c median 1,613.2 ms (1,525.3-1,745.1 ms); fix fleetOnly median 392.2 ms (328.1-456.7 ms); fix fullRefresh median 916.3 ms (864.9-1,115.2 ms); fix projOnly median 658.8 ms (613.7-841.9 ms)"
+  ],
+  "unverified": [
+    "Live-log fleet readCoordination with limit: Infinity (exceeded Node default 4 GB V8 heap when materializing all events on the 2.35 GB logs; limit: Infinity is verified on the synthetic differential fixture)",
+    "End-to-end HTTP/SSE response latency on a live dashboard server attached to the 1.5 GB log under active appends"
+  ],
+  "notes": "Accepting RT4a fix 1 (53e51c7). All correctness, equivalence, N1, test-isolation, and scope checks pass. The 10 s combined rebuild misses the 700 ms median target (916.3 ms median), which the author accurately reported, but fleet-only polls inside the TTL match/beat main (392.2 ms vs 418.8 ms) and the 10 s single-pass rebuild does not stack or pile up on the sequential 1 s poll."
+}
