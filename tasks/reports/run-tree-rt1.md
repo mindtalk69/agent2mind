@@ -87,3 +87,12 @@ Verified by running `test/run-tree-model.test.mjs` against `HEAD` (`602b1bf`), `
 
 - **Ambiguous bare Orca IDs across multiple runs without `runId`**: When `normalizeGates` emits a bare `taskId` (it drops `runId`) and the objective includes tasks with that same bare ID in more than one Orca run, or a non-Orca task depends on a bare ID present in multiple runs, the owning run cannot be derived; `buildRunTree` refuses to guess, attaches no edge/gate, and emits a warning.
 - **Unlinked `dispatch.acknowledged` without `taskId` alongside queued plan tasks**: When `dispatch.acknowledged` records `data.branch` without `taskId` (or matching `correlationId`), the live worktree task links to the objective and counts in `summary.running`, but cannot be proven to replace a specific queued row in `plan.tasks[]`.
+
+## Known limits accepted at merge (orchestrator, operator-approved 2026-12-16)
+
+Codex rejected the fix-3 head (`b541f04`, verdict `tasks/reviews/run-tree-rt1-model-fix3-codex-review-2026-12-16-b541f04.verdict.json`) on two order-dependence cases that need contradictory snapshots of the SAME attempt. Everything else in B1 to B6 was confirmed with mutations. The model merged with these two documented, not fixed:
+
+1. **Conflicting `dependsOn` across tied snapshots.** When snapshots of one attempt tie on every sort key and list different `dependsOn`, the model unions the lists (an extra parent edge) instead of taking the canonical snapshot's list. Output is still identical in every row order; only the extra edge is wrong.
+2. **Objective and project fallback read tied rows in input order.** With no objective title in plan or coordination, two tied rows that differ only in objective (or project) can change `objective.title`/`project` and, in the branch-only dispatch case, whether a running dispatch counts (`summary.running` 1 or 0).
+
+Neither occurs with consistent records (one snapshot per attempt, or snapshots that agree). If the dashboard ever shows two tied, disagreeing snapshots of one attempt, treat the totals as unreliable and fix the producer. A follow-up round can close both (canonical-first for `dependsOn`, canonical resolution for objective and project).
