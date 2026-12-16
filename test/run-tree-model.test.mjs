@@ -199,6 +199,9 @@ test('shared fixture builds exact objective, orchestrator, nodes, edges and summ
     endedAt: '2026-12-15T10:02:00.000Z',
     elapsedMs: 120000,
     cost: null,
+    gateQuestion: null,
+    failReason: 'pricing tier assertion failed',
+    branchCost: { recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: 4, partial: true },
     parentId: 'plan-demo-pricing',
     retryOf: null,
     reviewOf: null
@@ -222,6 +225,9 @@ test('shared fixture builds exact objective, orchestrator, nodes, edges and summ
     endedAt: '2026-12-15T10:05:30.000Z',
     elapsedMs: 180000,
     cost: null,
+    gateQuestion: null,
+    failReason: null,
+    branchCost: { recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: 3, partial: true },
     parentId: 'plan-demo-pricing',
     retryOf: 'task-a#1',
     reviewOf: null
@@ -245,6 +251,9 @@ test('shared fixture builds exact objective, orchestrator, nodes, edges and summ
     endedAt: null,
     elapsedMs: 540000,
     cost: null,
+    gateQuestion: 'Approve checkout API schema change?',
+    failReason: null,
+    branchCost: { recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: 1, partial: true },
     parentId: 'plan-demo-pricing',
     retryOf: null,
     reviewOf: null
@@ -268,6 +277,9 @@ test('shared fixture builds exact objective, orchestrator, nodes, edges and summ
     endedAt: null,
     elapsedMs: 240000,
     cost: null,
+    gateQuestion: null,
+    failReason: null,
+    branchCost: { recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: 1, partial: true },
     parentId: 'task-a#2',
     retryOf: null,
     reviewOf: null
@@ -291,6 +303,9 @@ test('shared fixture builds exact objective, orchestrator, nodes, edges and summ
     endedAt: null,
     elapsedMs: 180000,
     cost: null,
+    gateQuestion: null,
+    failReason: null,
+    branchCost: { recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: 1, partial: true },
     parentId: null,
     retryOf: null,
     reviewOf: 'task-a#2'
@@ -1361,4 +1376,105 @@ test('B6: tied snapshots of the same attempt produce identical output across all
     }
   });
   assert.ok(baseline.warnings.some((w) => w.includes('job#2') && /conflicting/i.test(w)));
+});
+
+test('RT4b: branchCost rolls recorded branch totals up to parents; leaves carry their own', () => {
+  const { input, opts } = buildRunTreeFixture();
+  input.tasks['task-a'].costUsd = 0.10;
+  input.tasks['task-a'].attempts[0].costUsd = 0.05;
+  input.tasks['task-c'].costUsd = 0.04;
+  // task-b and task-r record no cost: their branches stay partial.
+  const tree = buildRunTree(input, opts);
+  const byId = Object.fromEntries(tree.nodes.map((n) => [n.id, n]));
+
+  // A retry chain rolls together with its descendants: #1 + #2 + task-c + review.
+  assert.deepEqual(byId['task-a#1'].branchCost, {
+    recordedUsd: 0.19, attemptsWithCost: 3, attemptsTotal: 4, partial: true
+  });
+  // #2 sees itself, the child and the review — not its failed predecessor.
+  assert.deepEqual(byId['task-a#2'].branchCost, {
+    recordedUsd: 0.14, attemptsWithCost: 2, attemptsTotal: 3, partial: true
+  });
+  assert.deepEqual(byId['task-c#1'].branchCost, {
+    recordedUsd: 0.04, attemptsWithCost: 1, attemptsTotal: 1, partial: false
+  });
+  assert.deepEqual(byId['task-b#1'].branchCost, {
+    recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: 1, partial: true
+  });
+  assert.deepEqual(byId['task-r#1'].branchCost, {
+    recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: 1, partial: true
+  });
+  // The header summary still counts every recorded attempt exactly once.
+  assert.deepEqual(tree.summary.cost, {
+    recordedUsd: 0.19, attemptsWithCost: 3, attemptsTotal: 5, partial: true
+  });
+});
+
+test('RT4b: branchCost is not partial when every branch member records a cost', () => {
+  const { input, opts } = buildRunTreeFixture();
+  for (const task of Object.values(input.tasks)) {
+    task.costUsd = 0.02;
+    for (const attempt of (task.attempts || [])) attempt.costUsd = 0.01;
+  }
+  const tree = buildRunTree(input, opts);
+  const byId = Object.fromEntries(tree.nodes.map((n) => [n.id, n]));
+  assert.equal(byId['task-a#1'].branchCost.partial, false);
+  assert.equal(byId['task-a#1'].branchCost.recordedUsd, 0.07);
+  assert.equal(byId['task-a#1'].branchCost.attemptsWithCost, 4);
+  assert.equal(byId['task-a#1'].branchCost.attemptsTotal, 4);
+  assert.equal(byId['task-a#2'].branchCost.partial, false);
+  assert.equal(byId['task-a#2'].branchCost.recordedUsd, 0.06);
+});
+
+test('RT4b: gateQuestion carries the open gate question; failReason carries the recorded failure reason', () => {
+  const { input, opts } = buildRunTreeFixture();
+  const tree = buildRunTree(input, opts);
+  const byId = Object.fromEntries(tree.nodes.map((n) => [n.id, n]));
+  assert.equal(byId['task-b#1'].gateQuestion, 'Approve checkout API schema change?');
+  assert.equal(byId['task-a#1'].gateQuestion, null);
+  assert.equal(byId['task-a#2'].gateQuestion, null);
+  assert.equal(byId['task-a#1'].failReason, 'pricing tier assertion failed');
+  assert.equal(byId['task-a#2'].failReason, null);
+  assert.equal(byId['task-c#1'].failReason, null);
+});
+
+test('RT4b: orchestration reflects recorded Hermes and JEV, else not observed without guessing', () => {
+  const { input, opts } = buildRunTreeFixture();
+  input.coordination.hermes = {
+    observed: true, state: 'running', stateLabel: 'Dispatched', tone: 'cyan',
+    active: true, detail: 'Fix the pricing page', handoffId: 'h-1', requires: []
+  };
+  input.coordination.jev = {
+    observed: true, state: 'completed', stateLabel: 'JEV returned: accept', tone: 'mint',
+    active: false, detail: 'verdict accept · probability 0.82', requires: []
+  };
+  const observed = buildRunTree(input, opts);
+  assert.deepEqual(observed.orchestration, {
+    hermes: {
+      observed: true, kind: 'hermes', state: 'running', stateLabel: 'Dispatched',
+      tone: 'cyan', active: true, detail: 'Fix the pricing page'
+    },
+    decision: {
+      observed: true, kind: 'jev', state: 'completed', stateLabel: 'JEV returned: accept',
+      tone: 'mint', active: false, detail: 'verdict accept · probability 0.82'
+    }
+  });
+
+  const { input: bareInput, opts: bareOpts } = buildRunTreeFixture();
+  const bare = buildRunTree(bareInput, bareOpts);
+  assert.deepEqual(bare.orchestration, {
+    hermes: {
+      observed: false, kind: 'hermes', state: 'unknown', stateLabel: 'Not observed',
+      tone: 'idle', active: false, detail: null
+    },
+    decision: {
+      observed: false, kind: null, state: 'unknown', stateLabel: 'Not observed',
+      tone: 'idle', active: false, detail: null
+    }
+  });
+  // Existing outputs keep their shape: orchestrator, nodes, edges, summary all present.
+  assert.ok(bare.orchestrator, 'orchestrator still present');
+  assert.equal(bare.nodes.length, 5);
+  assert.equal(bare.edges.length, 3);
+  assert.ok(bare.summary, 'summary still present');
 });

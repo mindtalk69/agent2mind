@@ -4913,8 +4913,9 @@ html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(
 @media (prefers-reduced-motion:reduce){.neural-node.is-working .neural-core,.neural-node.is-working .neural-ring,.neural-ripple{animation:none}}
 
 /* ---------- Run Tree ------------------------------------------------------ */
-/* Read-only attempt tree: one objective card, side-by-side branch columns,
-   thin blue elbow connectors for recorded edges only. Theme tokens only. */
+/* Read-only attempt tree: orchestrator root card plus Hermes/decision panels,
+   side-by-side branch columns from 560px, thin blue elbow connectors for
+   recorded edges only. Theme tokens only. */
 .rt-root{display:flex;flex-direction:column;min-height:100%}
 #arch-runtree{display:flex;flex-direction:column;min-height:420px}
 #arch-world[data-fleet-view="runtree"] .agent-grid,#arch-world[data-fleet-view="runtree"] .map-edges{display:none}
@@ -4927,24 +4928,46 @@ html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(
 .rt-tile b{font:700 18px var(--mono)}
 .rt-tile:hover{border-color:var(--line-strong)}
 .rt-tile:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
-.rt-objective{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line-strong);border-radius:var(--radius);background:var(--surface-glass-strong);padding:12px 14px;box-shadow:var(--shadow-panel)}
+.rt-tile[aria-expanded="true"]{border-color:var(--selection-line)}
+.rt-objective{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);background:var(--surface-glass-strong);padding:12px 14px;box-shadow:var(--shadow-panel)}
 .rt-obj-eyebrow{font:600 10.5px var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--violet)}
 .rt-objective b{font-size:15px}
 .rt-obj-meta{font:11px var(--mono);color:var(--dim)}
+/* Orchestration row: three equal permanent cards — orchestrator (root),
+   Hermes (assistant), decision step (JEV / MS Decision). Never fold. */
+.rt-orch-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:stretch}
+.rt-orch{position:relative;display:flex;flex-direction:column;gap:3px;min-height:96px;width:100%;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-glass);color:var(--ink);padding:9px 12px 8px 14px;font:13px var(--font);overflow:hidden}
+.rt-orch .rt-badge{font:700 10.5px var(--font);white-space:nowrap;color:var(--dim);border:1px solid var(--line-soft);border-radius:var(--radius-xs);padding:1px 7px}
+.rt-orch-root{border-color:var(--line-strong);box-shadow:var(--shadow-panel)}
+.rt-orch-root .rt-rail{background:var(--violet)}
+.rt-orch-root .rt-badge{color:var(--violet);border-color:var(--orchestrator)}
+.rt-orch-hermes .rt-rail{background:var(--hermes-fg)}
+.rt-orch-hermes .rt-badge{color:var(--hermes-fg);border-color:var(--hermes-fg)}
+.rt-orch-decision .rt-rail{background:var(--jev-fg)}
+.rt-orch-decision .rt-badge{color:var(--jev-fg);border-color:var(--jev-fg)}
 .rt-cols{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(240px,1fr);gap:16px;overflow-x:auto;padding:18px 4px 8px;align-items:start}
 .rt-col{position:relative;display:flex;flex-direction:column;gap:8px;min-width:0}
 .rt-edges{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:0}
-.rt-edge{fill:none;stroke:var(--selection);stroke-width:1;opacity:.75}
+.rt-edge{fill:none;stroke:var(--selection);stroke-width:1;opacity:.75;stroke-linecap:round;stroke-linejoin:round}
 .rt-edge.edge-retry{stroke-dasharray:5 4}
 .rt-edge.edge-review{stroke:var(--mint)}
+.rt-edge.is-muted{opacity:.3}
+.rt-edge.is-fading{animation:rtSettle var(--dur-slow) var(--ease-out) both}
 .rt-task{position:relative;display:flex;flex-direction:column;gap:8px;min-width:0;z-index:1}
 .rt-kids{display:flex;flex-direction:column;gap:8px;margin-inline-start:10px;padding-inline-start:10px;border-inline-start:1px solid var(--line-soft)}
 .rt-kids[hidden]{display:none}
-.rt-card{position:relative;appearance:none;text-align:start;display:flex;flex-direction:column;gap:3px;min-height:96px;width:100%;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-glass);color:var(--ink);padding:9px 12px 8px 14px;font:13px var(--font);cursor:pointer;overflow:hidden;transition:border-color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
+.rt-kids.is-settling>.rt-task,.rt-kids.is-settling>.rt-reviews{animation:rtSettle var(--dur-slow) var(--ease-out) both}
+@keyframes rtSettle{from{opacity:1}to{opacity:0}}
+.rt-card{position:relative;appearance:none;text-align:start;display:flex;flex-direction:column;gap:3px;min-height:96px;width:100%;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface-glass);color:var(--ink);padding:9px 12px 8px 14px;font:13px var(--font);cursor:pointer;overflow:hidden;transition:border-color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
 .rt-card:hover{border-color:var(--line-strong);transform:translateY(-1px)}
 .rt-card:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
 .rt-card.is-selected{border-color:var(--selection-line);box-shadow:0 0 0 1px var(--selection-line),0 0 18px var(--glow-selection)}
 .rt-card.is-failed{border-style:dashed}
+.rt-card.is-muted{opacity:.55}
+.rt-card.is-muted .rt-edge{opacity:.3}
+.rt-card.has-kids::after{content:"";position:absolute;left:50%;bottom:-1px;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;background:var(--selection);opacity:.8;pointer-events:none}
+.rt-card.is-spawn{animation:rtSpawn var(--dur-slow) var(--ease-out) both;animation-delay:calc(var(--i,1)*60ms)}
+@keyframes rtSpawn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 .rt-rail{position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--faint)}
 .rt-card.tone-cyan .rt-rail{background:var(--cyan)}
 .rt-card.tone-violet .rt-rail{background:var(--violet)}
@@ -4954,9 +4977,12 @@ html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(
 .rt-card.tone-cyan .rt-rail{animation:rtPulse 2.4s ease-in-out infinite}
 @keyframes rtPulse{0%,100%{opacity:.7}50%{opacity:1}}
 .rt-row1{display:flex;align-items:center;justify-content:space-between;gap:8px}
+/* Orchestration cards keep the status chip off the agent name: the row
+   wraps so the chip takes its own row instead of overlapping it. */
+.rt-orch .rt-row1{flex-wrap:wrap;row-gap:4px}
 .rt-agent{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:12px;min-width:0}
 .rt-agent i{font-style:normal;font-weight:800;font-size:11px;width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-raised,#223);border:1px solid var(--line-soft);flex:0 0 auto}
-.rt-badge{font:700 10.5px var(--font);white-space:nowrap;color:var(--dim)}
+.rt-badge{font:700 10.5px var(--font);white-space:nowrap;color:var(--dim);border:1px solid var(--line-soft);border-radius:var(--radius-xs);padding:1px 7px}
 .rt-card.tone-cyan .rt-badge{color:var(--cyan)}
 .rt-card.tone-violet .rt-badge{color:var(--violet)}
 .rt-card.tone-mint .rt-badge{color:var(--mint)}
@@ -4964,13 +4990,15 @@ html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(
 .rt-card.tone-coral .rt-badge{color:var(--coral)}
 .rt-model{font:11px var(--mono);color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rt-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35}
+.rt-tool{color:var(--faint);margin-right:6px;font-size:11px}
 .rt-tag{align-self:flex-start;font:700 10px var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--reviewer-fg,var(--violet));border:1px solid var(--line-soft);border-radius:var(--radius-xs);padding:1px 6px}
 .rt-retry{align-self:flex-start;font:11px var(--mono);color:var(--dim)}
 .rt-needs{display:flex;align-items:center;gap:6px;border:1px solid var(--amber);border-radius:var(--radius-xs);padding:3px 8px;font-size:11px;color:var(--amber);animation:rtGlow 3s ease-in-out infinite}
 .rt-needs b{font-weight:800;letter-spacing:.05em}
 @keyframes rtGlow{0%,100%{box-shadow:0 0 0 transparent}50%{box-shadow:0 0 12px var(--glow-warning,rgba(245,190,98,.35))}}
-.rt-foot{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--line-soft);padding-top:5px;margin-top:2px;font:11px var(--mono);color:var(--dim)}
-.rt-toggle{appearance:none;align-self:flex-start;min-width:44px;min-height:32px;border:1px solid var(--line);background:var(--surface-raised);color:var(--ink);border-radius:var(--radius-sm);font:700 12px var(--mono);cursor:pointer}
+.rt-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line-soft);padding-top:5px;margin-top:2px;font:11px var(--mono);color:var(--dim)}
+.rt-foot b{font-weight:700;color:var(--ink)}
+.rt-toggle{appearance:none;align-self:flex-end;min-width:44px;min-height:32px;border:1px solid var(--line);background:var(--surface-raised);color:var(--ink);border-radius:var(--radius-sm);font:700 12px var(--mono);cursor:pointer}
 .rt-toggle:hover{border-color:var(--line-strong)}
 .rt-toggle:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
 .rt-orphan{align-self:flex-start;font:10.5px var(--mono);color:var(--faint)}
@@ -4979,7 +5007,28 @@ html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(
 .rt-empty{display:flex;flex-direction:column;gap:4px;border:1px dashed var(--line);border-radius:var(--radius);padding:20px;color:var(--dim)}
 .rt-empty b{color:var(--ink)}
 .rt-empty span{font:11px var(--mono)}
-@media (max-width:640px){
+/* Read-only header dialog: the recorded gate question or failure reason,
+   one inspector link per card. No actions. */
+.rt-dialog{border:1px solid var(--line-strong);border-radius:var(--radius-sm);background:var(--surface-glass-strong);box-shadow:var(--shadow-panel);padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.rt-dlg-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rt-dlg-head b{font-size:14px}
+.rt-dlg-close{appearance:none;border:1px solid var(--line);background:var(--surface-raised);color:var(--ink);border-radius:var(--radius-sm);font:700 12px var(--font);padding:6px 12px;cursor:pointer;min-height:32px}
+.rt-dlg-close:hover{border-color:var(--line-strong)}
+.rt-dlg-close:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
+.rt-dlg-body{display:flex;flex-direction:column;gap:8px}
+.rt-dlg-item{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;border:1px solid var(--line-soft);border-radius:var(--radius-xs);padding:8px 10px}
+.rt-dlg-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.rt-dlg-text b{font-size:12px}
+.rt-dlg-text span{font-size:12px;color:var(--dim)}
+.rt-dlg-text p{font-size:12px;margin:2px 0 0}
+.rt-dlg-inspect{appearance:none;flex:0 0 auto;border:1px solid var(--line);background:var(--surface-raised);color:var(--ink);border-radius:var(--radius-sm);font:600 12px var(--font);padding:6px 10px;cursor:pointer;min-height:32px}
+.rt-dlg-inspect:hover{border-color:var(--line-strong)}
+.rt-dlg-inspect:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
+.rt-dlg-empty{font-size:12px;color:var(--dim)}
+.rt-dlg-note{font:11px var(--mono);color:var(--faint);margin:0}
+/* Narrow: one indented column with a left rail, connectors off. */
+@media (max-width:559px){
+  .rt-orch-row{grid-template-columns:minmax(0,1fr)}
   .rt-cols{grid-auto-flow:row;grid-auto-columns:unset;grid-template-columns:minmax(0,1fr);overflow-x:visible}
   .rt-col{min-width:0}
   .rt-card{width:100%}
@@ -4989,11 +5038,13 @@ html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(
   .rt-toggle{min-height:40px}
   .rt-tile{min-height:44px}
   .rt-foot{flex-wrap:wrap}
+  .rt-dialog{padding:10px}
 }
 @media (prefers-reduced-motion:reduce){
   .rt-card.tone-cyan .rt-rail,.rt-needs{animation:none}
   .rt-card{transition:none}
   .rt-card:hover{transform:none}
+  .rt-card.is-spawn,.rt-kids.is-settling>.rt-task,.rt-kids.is-settling>.rt-reviews,.rt-edge.is-fading{animation:none}
 }
 
 /* ---------- operator notices (bell, popover, badges, alert ring) ------------------ */

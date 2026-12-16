@@ -82,6 +82,113 @@
     return withCost < total ? `${money} partial (${withCost} of ${total} attempts)` : `${money} (${withCost} of ${total} attempts)`;
   }
 
+  // Branch footer for one card: a leaf shows its own cost, a parent shows
+  // the recorded branch total (own + descendants) with a partial label when
+  // any branch member has no recorded cost. Never $0 for missing data. The
+  // "branch" wording belongs only on a card that has rendered children
+  // (child attempts or attached reviews); a leaf never says "branch".
+  function branchCostLabel(node, hasKids) {
+    const branch = node && node.branchCost;
+    const members = branch ? (Number(branch.attemptsTotal) || 0) : 1;
+    const kids = hasKids == null ? members > 1 : !!hasKids;
+    if (!branch || !kids) {
+      return node && node.cost != null ? '$' + Number(node.cost).toFixed(2) : 'not recorded';
+    }
+    const withCost = Number(branch.attemptsWithCost) || 0;
+    if (!withCost) return 'branch not recorded';
+    const money = '$' + Number(branch.recordedUsd || 0).toFixed(2);
+    return branch.partial ? `${money} branch partial (${withCost} of ${members})` : `${money} branch total`;
+  }
+
+  // Rendered children of one attempt card: child attempts via recorded
+  // parentId plus reviews attached to this node. Retry predecessors and
+  // successors render as sibling cards, never as children.
+  function nodeHasKids(tree, node) {
+    if (!node) return false;
+    const nodes = (tree && tree.nodes) || [];
+    for (const m of nodes) {
+      if (!m || m.id === node.id) continue;
+      if (m.parentId === node.id) return true;
+      const ref = m.reviewOf;
+      if (ref == null) continue;
+      const target = (ref && typeof ref === 'object') ? (ref.attemptId || ref.id) : ref;
+      if (target === node.id || (node.attemptId && target === node.attemptId)) return true;
+    }
+    return false;
+  }
+
+  function branchHasKids(node) {
+    const branch = node && node.branchCost;
+    return !!branch && (Number(branch.attemptsTotal) || 0) > 1;
+  }
+
+  // First-level task ids: one per branch column, used by the root fold-all control.
+  function rootTaskIds(tree) {
+    const laid = columnsFor(tree);
+    const out = [];
+    for (const col of laid.columns) {
+      if (col.tasks && col.tasks.length && !out.includes(col.tasks[0])) out.push(col.tasks[0]);
+    }
+    return out;
+  }
+
+  // A task settles when every worker attempt in its rendered branch (own
+  // attempts, child tasks) reached a settled state — done, accepted or
+  // cancelled. Review tasks never settle away and never count as branch
+  // members: only worker attempt cards move, the orchestration panels and
+  // every reviewer stay on screen.
+  var SETTLED_OK = { done: true, accepted: true, cancelled: true };
+
+  function branchMemberIds(tree, taskId) {
+    const laid = columnsFor(tree);
+    const inSubtree = new Set([taskId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const n of (tree.nodes || [])) {
+        if (!n || n.reviewOf || inSubtree.has(n.taskId)) continue;
+        const parent = n.parentId && laid.byId.get(n.parentId);
+        if (parent && inSubtree.has(parent.taskId)) { inSubtree.add(n.taskId); grew = true; }
+      }
+    }
+    const ids = [];
+    for (const n of (tree.nodes || [])) {
+      if (!n || n.reviewOf) continue;
+      if (inSubtree.has(n.taskId)) ids.push(n.id);
+    }
+    return ids;
+  }
+
+  // Pure settle detection for the controller: tasks whose worker branch
+  // turned fully settled between two recorded trees. A branch containing a
+  // failed (or open, queued, needs-you) worker never settles; review tasks
+  // are never branch members, so reviewers neither fold nor block a fold.
+  function settleCandidates(prevTree, nextTree) {
+    if (!prevTree || !nextTree) return [];
+    const prevById = new Map((prevTree.nodes || []).filter(Boolean).map((n) => [n.id, n]));
+    const nextById = new Map((nextTree.nodes || []).filter(Boolean).map((n) => [n.id, n]));
+    const laid = columnsFor(nextTree);
+    const reviewTaskIds = new Set();
+    for (const [taskId, list] of laid.byTask) {
+      if (list.length && list.every((n) => n.reviewOf)) reviewTaskIds.add(taskId);
+    }
+    const out = [];
+    for (const taskId of laid.byTask.keys()) {
+      if (reviewTaskIds.has(taskId)) continue;
+      const members = branchMemberIds(nextTree, taskId);
+      if (members.length <= (laid.byTask.get(taskId) || []).length) continue; // no descendants
+      const statesNext = members.map((id) => nextById.get(id)).filter(Boolean);
+      if (statesNext.length !== members.length) continue;
+      if (!statesNext.every((n) => SETTLED_OK[n.status])) continue;
+      const statesPrev = members.map((id) => prevById.get(id)).filter(Boolean);
+      if (!statesPrev.length || statesPrev.length !== statesNext.length) continue;
+      if (statesPrev.every((n) => SETTLED_OK[n.status])) continue; // already settled
+      if (statesNext.some((n) => n.status === 'failed' || n.needsOperator)) continue;
+      out.push(taskId);
+    }
+    return out;
+  }
+
   function nodeById(tree, id) {
     const nodes = (tree && tree.nodes) || [];
     for (const n of nodes) if (n && n.id === id) return n;
@@ -217,10 +324,11 @@
       columns.push({ key: '__reviews__', kind: 'reviews', tasks: [], reviews: unclaimedReviews });
     }
 
-    // Reviews hide with the branch that counts them: attach each review to
-    // the task holding its target node, so hiding and counting share the
-    // same membership. Reviews without a recorded target stay in their
-    // column and render outside any collapsible container.
+    // Reviews stay visible while worker branches fold, so they are never
+    // part of the fold membership: this map only records which task holds
+    // each review's target node (for cost roll-ups and inspector links).
+    // Every review renders at column level outside all collapsible
+    // containers — including a reviewer whose target is a folded worker.
     const reviewsByTask = new Map();
     const attachedReviewIds = new Set();
     const taskOfAttempt = (attemptRef) => {
@@ -244,9 +352,9 @@
     return { columns, byTask, byId, reviewsByTask, attachedReviewIds };
   }
 
-  // Descendant attempt count for a task's collapse toggle: every node hidden
-  // when this task's branch collapses (child tasks plus reviews attached to
-  // the task itself or to anything in its subtree).
+  // Descendant attempt count for a task's collapse toggle: every worker node
+  // hidden when this task's branch collapses (child tasks only — reviewers
+  // stay on screen and never count toward the `+N` toggle).
   function hiddenCountFor(tree, taskId) {
     const laid = columnsFor(tree);
     const inSubtree = new Set();
@@ -254,27 +362,26 @@
       if (inSubtree.has(tid)) return;
       inSubtree.add(tid);
       for (const n of (laid.byTask.get(tid) || [])) {
+        if (n && n.reviewOf) continue;
         for (const m of (tree.nodes || [])) {
-          if (m && m.parentId === n.id && m.taskId !== tid && laid.byTask.has(m.taskId)) visit(m.taskId);
+          if (m && !m.reviewOf && m.parentId === n.id && m.taskId !== tid && laid.byTask.has(m.taskId)) visit(m.taskId);
         }
       }
     };
     visit(taskId);
     inSubtree.delete(taskId);
     let count = 0;
-    for (const tid of inSubtree) count += (laid.byTask.get(tid) || []).length;
-    const targets = new Set();
-    for (const tid of [taskId, ...inSubtree]) {
-      for (const n of (laid.byTask.get(tid) || [])) { targets.add(n.id); targets.add(n.attemptId); }
-    }
-    for (const n of (tree.nodes || [])) {
-      if (n && n.reviewOf && targets.has(n.reviewOf)) count += 1;
+    for (const tid of inSubtree) {
+      for (const n of (laid.byTask.get(tid) || [])) {
+        if (n && !n.reviewOf) count += 1;
+      }
     }
     return count;
   }
 
   // Visible nodes in display order with depth, honouring collapsed branches.
-  // Reviews show when their target node shows.
+  // Reviewers always stay visible: they render in their column's review strip
+  // outside every collapsible container, even when their target folds.
   function visibleNodes(tree, collapsed) {
     const laid = columnsFor(tree);
     const shut = new Set(Object.keys(collapsed || {}).filter((k) => collapsed[k]));
@@ -305,8 +412,8 @@
         for (const n of (laid.byTask.get(tid) || [])) { out.push({ node: n, depth }); shown.add(n.id); }
       }
       for (const r of (col.reviews || [])) {
-        const targetShown = shown.has(r.reviewOf) || (tree.nodes || []).some((n) => n && n.attemptId === r.reviewOf && shown.has(n.id));
-        if (targetShown) { out.push({ node: r, depth: 1 }); shown.add(r.id); }
+        out.push({ node: r, depth: 1 });
+        shown.add(r.id);
       }
     }
     return out;
@@ -314,6 +421,7 @@
 
   function firstMatch(tree, kind) {
     const nodes = (tree && tree.nodes) || [];
+    if (kind === 'agents') return nodes[0] || null;
     if (kind === 'running') return nodes.find((n) => n && n.status === 'running') || null;
     if (kind === 'decisions') return nodes.find((n) => n && n.needsOperator) || null;
     if (kind === 'failed') return nodes.find((n) => n && (n.status === 'failed')) || null;
@@ -340,6 +448,8 @@
     const tabbable = !!(opts && opts.tabbable);
     const expanded = opts && opts.expanded;
     const tone = toneClass(node.tone);
+    const muted = node.status === 'queued' || node.status === 'cancelled';
+    const spawnIndex = opts && typeof opts.spawnIndex === 'number' ? opts.spawnIndex : null;
     const retryPrev = node.retryOf ? nodeById(tree, node.retryOf) : null;
     const retryChip = node.retryOf
       ? `<span class="rt-retry">retry of attempt ${retryPrev ? esc(String(retryPrev.attempt)) : esc(shortId(node.retryOf))}</span>`
@@ -349,18 +459,36 @@
       : '';
     const reviewTag = node.stage === 'review' ? '<span class="rt-tag">review</span>' : '';
     const initial = esc(String(node.agent || '?').charAt(0).toUpperCase());
-    return `<button type="button" class="rt-card tone-${tone}${node.status === 'failed' ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"` +
+    return `<button type="button" class="rt-card tone-${tone}` +
+      `${node.status === 'failed' ? ' is-failed' : ''}${muted ? ' is-muted' : ''}${selected ? ' is-selected' : ''}` +
+      `${nodeHasKids(tree, node) ? ' has-kids' : ''}${spawnIndex != null ? ' is-spawn' : ''}"` +
       ` data-rt-node="${esc(node.id)}" role="treeitem" aria-level="${level}" aria-selected="${selected ? 'true' : 'false'}" tabindex="${tabbable ? '0' : '-1'}"` +
       `${expanded == null ? '' : ` aria-expanded="${expanded ? 'true' : 'false'}"`}` +
+      `${spawnIndex != null ? ` style="--i:${spawnIndex}"` : ''}` +
       ` aria-label="${esc(cardLabel(node))}" title="${esc(node.taskId)} · ${esc(node.attemptId)}">` +
       `<span class="rt-rail" aria-hidden="true"></span>` +
       `<span class="rt-row1"><span class="rt-agent"><i aria-hidden="true">${initial}</i>${esc(node.agent || 'unassigned')}</span>` +
       `<span class="rt-badge">${esc(statusGlyph(node.status))} ${esc(node.statusLabel || node.status || 'unknown')}</span></span>` +
       `<span class="rt-model">${esc(node.model || 'no model')}</span>` +
-      `<span class="rt-title">${esc(node.title || node.id)}</span>` +
+      `<span class="rt-title"><span class="rt-tool" aria-hidden="true">${node.stage === 'review' ? '◐' : '⚙'}</span>${esc(node.title || node.id)}</span>` +
       `${reviewTag}${retryChip}${needsLine}` +
-      `<span class="rt-foot"><span>elapsed ${esc(formatElapsed(node.elapsedMs))}</span><span>${node.cost == null ? 'cost not recorded' : 'cost ' + esc(formatCost(node.cost))}</span></span>` +
+      `<span class="rt-foot"><span>cost <b>${esc(branchCostLabel(node, nodeHasKids(tree, node)))}</b></span><span>${esc(formatElapsed(node.elapsedMs))}</span></span>` +
       `</button>`;
+  }
+
+  // Fold labels read like the reference: "2 v" while open, "+2 >" while
+  // shut. The accessible name carries the same count ("Show 2 sub-agents").
+  // The owner is the latest attempt — the agent the cards show — never the
+  // first (retry-predecessor) attempt.
+  function foldLabel(taskId, list, descendantCount, collapsed) {
+    const latest = list && list.length ? list[list.length - 1] : null;
+    const owner = (latest && (latest.agent || latest.title)) || taskId;
+    const verb = collapsed ? 'Show' : 'Hide';
+    const unit = descendantCount === 1 ? 'sub-agent' : 'sub-agents';
+    return {
+      text: collapsed ? `+${descendantCount} >` : `${descendantCount} v`,
+      label: `${verb} ${descendantCount} ${unit} of ${owner}`
+    };
   }
 
   function renderTaskGroup(tree, laid, taskId, depth, ui, orphans) {
@@ -371,59 +499,172 @@
         if (m && m.parentId === n.id && m.taskId !== taskId && laid.byTask.has(m.taskId) && !kids.includes(m.taskId)) kids.push(m.taskId);
       }
     }
-    // The reviews counted by hiddenCountFor render inside this same
-    // collapsible container, so hiding and counting never disagree.
-    const attached = (laid.reviewsByTask && laid.reviewsByTask.get(taskId)) || [];
-    const shut = kids.length || attached.length;
+    // Only worker children hide inside the collapsible container below, so
+    // hiding and counting never disagree. Attached reviews render at the
+    // column level (see renderTree) and stay visible while the branch folds —
+    // including a reviewer whose target is itself a folded worker.
+    const shut = kids.length;
     const collapsed = !!(ui && ui.collapsed && ui.collapsed[taskId]);
+    const settling = !!(ui && ui.settling && ui.settling.includes(taskId));
     const descendantCount = shut ? hiddenCountFor(tree, taskId) : 0;
     const branchOwners = new Set();
     if (shut) {
       for (const n of list) {
         const ownsChild = (tree.nodes || []).some((m) =>
-          m && kids.includes(m.taskId) && m.parentId === n.id);
-        const ownsReview = attached.some((r) =>
-          r && (r.parentId === n.id || r.reviewOf === n.id ||
-            (r.reviewOf && r.reviewOf.attemptId === n.id)));
-        if (ownsChild || ownsReview) branchOwners.add(n.id);
+          m && !m.reviewOf && kids.includes(m.taskId) && m.parentId === n.id);
+        if (ownsChild) branchOwners.add(n.id);
       }
     }
+    // Spawn stagger comes from renderTree (display order); one increment per
+    // new card so siblings share the sequence instead of restarting it.
+    const spawnFor = (node) => {
+      if (!ui || !ui.spawnIndexById || !node) return null;
+      const n = ui.spawnIndexById.get(node.id);
+      return typeof n === 'number' ? n : null;
+    };
     const toggle = shut
-      ? `<button type="button" class="rt-toggle" tabindex="-1" data-rt-toggle="${esc(taskId)}" aria-expanded="${collapsed ? 'false' : 'true'}"` +
-        ` aria-label="${collapsed ? 'Expand' : 'Collapse'} branch ${esc(list[0] ? (list[0].title || taskId) : taskId)}, ${descendantCount} child attempts">${collapsed ? `+${descendantCount}` : '–'}</button>`
+      ? (() => {
+        const fl = foldLabel(taskId, list, descendantCount, collapsed);
+        // fl.text is built from a count plus static marks only — no record text.
+        return `<button type="button" class="rt-toggle" tabindex="-1" data-rt-toggle="${esc(taskId)}" aria-expanded="${collapsed ? 'false' : 'true'}"` +
+          ` aria-label="${esc(fl.label)}">${fl.text}</button>`;
+      })()
       : '';
     const orphanNote = orphans.has(taskId) ? '<span class="rt-orphan">parent not recorded</span>' : '';
     let html = `<div class="rt-task" data-rt-task="${esc(taskId)}">${orphanNote}`;
     for (const n of list) html += renderCard(n, tree, ui, {
       level: depth + 1,
       tabbable: ui && ui.tabId === n.id,
-      expanded: branchOwners.has(n.id) ? !collapsed : null
+      expanded: branchOwners.has(n.id) ? !collapsed : null,
+      spawnIndex: spawnFor(n)
     });
     html += toggle;
     if (shut) {
-      html += `<div class="rt-kids"${collapsed ? ' hidden' : ''}>`;
+      html += `<div class="rt-kids${settling ? ' is-settling' : ''}"${collapsed && !settling ? ' hidden' : ''}>`;
       for (const k of kids) html += renderTaskGroup(tree, laid, k, depth + 1, ui, orphans);
-      for (const r of attached) {
-        html += `<div class="rt-reviews" data-rt-review="${esc(r.id)}"><span class="rt-reviews-label">reviews ${esc(shortId(r.reviewOf))}</span>` +
-          renderCard(r, tree, ui, { level: depth + 2, tabbable: ui && ui.tabId === r.id }) + '</div>';
-      }
       html += '</div>';
     }
     return html + '</div>';
   }
 
-  function renderSummary(tree) {
+  function renderSummary(tree, ui) {
     const s = (tree && tree.summary) || { running: 0, openDecisions: 0, failed: 0, cost: null };
     const cost = s.cost || { recordedUsd: 0, attemptsWithCost: 0, attemptsTotal: (tree.nodes || []).length, partial: true };
-    const tile = (kind, value, label, extra) =>
+    const dialogOpen = ui && ui.dialog;
+    const gotoTile = (kind, value, label, extra) =>
       `<button type="button" class="rt-tile" data-rt-goto="${kind}" aria-label="${esc(label)}: ${esc(value)} — show first">` +
       `<b>${esc(value)}</b><span>${esc(label)}${extra ? ` · ${esc(extra)}` : ''}</span></button>`;
+    // Needs-you and Failed are read-only dialog buttons: they name the open
+    // gate question or the recorded failure reason. No approve, reject,
+    // retry or any other action lives here — Hermes owns dispatch.
+    const dialogTile = (kind, count, label) =>
+      `<button type="button" class="rt-tile" data-rt-dialog="${kind}" aria-haspopup="dialog"` +
+      ` aria-expanded="${dialogOpen === kind ? 'true' : 'false'}" aria-label="${esc(label)}: ${esc(count)} — open details">` +
+      `<b>${esc(count)}</b><span>${esc(label)}</span></button>`;
+    const attempts = (tree.nodes || []).length;
     return `<div class="rt-summary" role="group" aria-label="Run summary">` +
-      tile('running', String(s.running || 0), 'Running', null) +
-      tile('decisions', String(s.openDecisions || 0), 'Needs you', null) +
-      tile('failed', String(s.failed || 0), 'Failed', null) +
-      tile('cost', cost.attemptsWithCost ? '$' + Number(cost.recordedUsd || 0).toFixed(2) : 'not recorded',
+      gotoTile('agents', String(attempts), 'Agents', attempts === 1 ? '1 attempt' : `${attempts} attempts`) +
+      gotoTile('running', String(s.running || 0), 'Running', null) +
+      dialogTile('decisions', String(s.openDecisions || 0), 'Needs you') +
+      dialogTile('failed', String(s.failed || 0), 'Failed') +
+      gotoTile('cost', cost.attemptsWithCost ? '$' + Number(cost.recordedUsd || 0).toFixed(2) : 'not recorded',
         'Cost', costSummaryLabel(cost)) +
+      `</div>`;
+  }
+
+  // Permanent orchestration row: the orchestrator root card plus the Hermes
+  // (assistant) and decision-step (JEV / MS Decision) panels. These never
+  // fold, fade or leave — only worker attempt cards settle. Everything shown
+  // comes from the recorded tree; unobserved panels read "Not observed".
+  function orchPanelHtml(panel, name, cls) {
+    const observed = !!(panel && panel.observed);
+    const tone = toneClass(panel && panel.tone);
+    const label = (panel && panel.stateLabel) || 'Not observed';
+    const detail = (panel && panel.detail) || null;
+    const initial = esc(String(name).charAt(0).toUpperCase());
+    return `<article class="rt-orch ${cls} tone-${tone}" data-rt-orch="${cls}" aria-label="${esc(name)}: ${esc(label)}">` +
+      `<span class="rt-rail" aria-hidden="true"></span>` +
+      `<span class="rt-row1"><span class="rt-agent"><i aria-hidden="true">${initial}</i>${esc(name)}</span>` +
+      `<span class="rt-badge">${observed ? esc(label) : 'Not observed'}</span></span>` +
+      `<span class="rt-model">${observed ? esc((panel && panel.state) || '') : 'no record'}</span>` +
+      `<span class="rt-title">${observed && detail ? esc(detail) : 'Not observed'}</span>` +
+      `</article>`;
+  }
+
+  function renderOrchRow(tree, ui) {
+    const o = (tree && tree.objective) || null;
+    const orch = (tree && tree.orchestrator) || null;
+    const panels = (tree && tree.orchestration) || {};
+    const agent = (orch && orch.agent) || 'Orchestrator';
+    const model = (orch && orch.model) || 'not recorded';
+    const title = (o && o.title) || (o && o.id) || 'Recorded objective';
+    const total = tree && tree.summary && tree.summary.cost
+      ? costSummaryLabel(tree.summary.cost) : 'not recorded';
+    const kids = rootTaskIds(tree);
+    const collapsedMap = (ui && ui.collapsed) || {};
+    const allShut = kids.length > 0 && kids.every((id) => collapsedMap[id]);
+    const rootState = (o && o.state) || 'Orchestrating';
+    const initial = esc(String(agent).charAt(0).toUpperCase());
+    const decision = panels.decision || null;
+    // One label for the role — the recorded source (JEV / MS Decision /
+    // Decision) moves into the detail line, never the panel name.
+    const decisionName = 'Decision step';
+    const decisionSource = !decision || !decision.observed ? null
+      : decision.kind === 'ms-decision' ? 'MS Decision'
+      : decision.kind === 'decision' ? 'Decision' : 'JEV';
+    const decisionPanel = {
+      ...(decision || {}),
+      detail: !decision || !decision.observed ? null
+        : decision.detail ? `${decisionSource} · ${decision.detail}` : decisionSource
+    };
+    return `<div class="rt-orch-row" data-rt-orch-row aria-label="Orchestration">` +
+      `<article class="rt-orch rt-orch-root tone-violet" data-rt-orch="orchestrator" aria-label="Orchestrator ${esc(agent)}">` +
+      `<span class="rt-rail" aria-hidden="true"></span>` +
+      `<span class="rt-row1"><span class="rt-agent"><i aria-hidden="true">${initial}</i>${esc(agent)}</span>` +
+      `<span class="rt-badge">${esc('◈')} ${esc(rootState)}</span></span>` +
+      `<span class="rt-model">${esc(model)}</span>` +
+      `<span class="rt-title"><span class="rt-tool" aria-hidden="true">◈</span>${esc(title)}</span>` +
+      `<span class="rt-foot"><span>cost <b>${esc(total)}</b></span>` +
+      (kids.length
+        ? `<button type="button" class="rt-toggle rt-root-toggle" data-rt-toggle-all="1"` +
+          ` aria-label="${allShut ? `Show all ${kids.length} branches` : `Fold all ${kids.length} branches`}">` +
+          `${allShut ? `+${kids.length} >` : `${kids.length} v`}</button>`
+        : '<span>no branches</span>') + `</span>` +
+      `</article>` +
+      orchPanelHtml(panels.hermes, 'Hermes', 'rt-orch-hermes') +
+      orchPanelHtml(decisionPanel, decisionName, 'rt-orch-decision') +
+      `</div>`;
+  }
+
+  // Read-only detail dialog for the header tiles: the recorded gate question
+  // for needs-you, the recorded failure reason for failed, each with a link
+  // that selects the card in the inspector. No actions.
+  function dialogNodes(tree, kind) {
+    const nodes = (tree && tree.nodes) || [];
+    if (kind === 'decisions') return nodes.filter((n) => n && n.needsOperator);
+    if (kind === 'failed') return nodes.filter((n) => n && n.status === 'failed');
+    return [];
+  }
+
+  function renderDialog(tree, kind) {
+    if (kind !== 'decisions' && kind !== 'failed') return '';
+    const items = dialogNodes(tree, kind);
+    const title = kind === 'decisions' ? `Needs you (${items.length})` : `Failed (${items.length})`;
+    const rows = items.map((n) => {
+      const text = kind === 'decisions'
+        ? (n.gateQuestion || 'Question not recorded')
+        : (n.failReason || 'Reason not recorded');
+      return `<div class="rt-dlg-item" data-rt-dlg-item="${esc(n.id)}">` +
+        `<div class="rt-dlg-text"><b>${esc(n.agent || 'unassigned')}${n.model ? ` · ${esc(n.model)}` : ''}</b>` +
+        `<span>${esc(n.title || n.id)}</span><p>${esc(text)}</p></div>` +
+        `<button type="button" class="rt-dlg-inspect" data-rt-inspect="${esc(n.id)}">Show in inspector</button>` +
+        `</div>`;
+    }).join('') || '<p class="rt-dlg-empty">Nothing recorded.</p>';
+    return `<div class="rt-dialog" data-rt-dialog-open="${kind}" role="dialog" aria-modal="true" aria-label="${esc(title)}">` +
+      `<div class="rt-dlg-head"><b>${esc(title)}</b>` +
+      `<button type="button" class="rt-dlg-close" data-rt-dialog-close="1">Close</button></div>` +
+      `<div class="rt-dlg-body">${rows}</div>` +
+      `<p class="rt-dlg-note">Read-only: task assignment and record edits belong to Hermes.</p>` +
       `</div>`;
   }
 
@@ -440,13 +681,36 @@
       `</div>`;
   }
 
-  function renderEdges(tree) {
+  function renderEdges(tree, ui) {
     const edges = (tree && tree.edges) || [];
-    const paths = edges.map((e) =>
-      `<path data-rt-edge data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-kind="${esc(e.kind)}" ` +
-      `class="rt-edge edge-${esc(e.kind)}" d="M0 0 L0 1"><title>${esc(e.from)} → ${esc(e.to)} (${esc(e.kind)})</title></path>`
-    ).join('');
-    return `<svg class="rt-edges" aria-hidden="true" focusable="false">${paths}</svg>`;
+    const byId = new Map(((tree && tree.nodes) || []).filter(Boolean).map((n) => [n.id, n]));
+    const settling = (ui && ui.settling) || [];
+    // A settling edge belongs to a branch whose worker cards are fading out:
+    // the parent side of every edge that lands inside a settling branch.
+    // Review edges never fade — reviewers stay on screen.
+    const settlingTargets = new Set();
+    if (settling.length) {
+      const laid = columnsFor(tree);
+      const byTask = laid.byTask;
+      for (const taskId of settling) {
+        const members = new Set(branchMemberIds(tree, taskId));
+        const roots = new Set((byTask.get(taskId) || []).map((n) => n.id));
+        for (const id of members) {
+          if (!roots.has(id)) settlingTargets.add(id);
+        }
+      }
+    }
+    const paths = edges.map((e) => {
+      const a = byId.get(e.from);
+      const b = byId.get(e.to);
+      const muted = (a && (a.status === 'queued' || a.status === 'cancelled'))
+        || (b && (b.status === 'queued' || b.status === 'cancelled'));
+      const fading = settlingTargets.has(e.to);
+      return `<path data-rt-edge data-from="${esc(e.from)}" data-to="${esc(e.to)}" data-kind="${esc(e.kind)}" ` +
+        `class="rt-edge edge-${esc(e.kind)}${muted ? ' is-muted' : ''}${fading ? ' is-fading' : ''}" d="M0 0 L0 1">` +
+        `<title>${esc(e.from)} → ${esc(e.to)} (${esc(e.kind)})</title></path>`;
+    }).join('');
+    return `<svg class="rt-edges${settling.length ? ' is-settling' : ''}" aria-hidden="true" focusable="false">${paths}</svg>`;
   }
 
   // Full tree HTML. `ui` is { selectedId, collapsed } — owned by the caller,
@@ -454,10 +718,12 @@
   // roving tab stop (`ui.tabId`, defaulting to the selection or the first
   // visible card) is resolved here; arrow keys move it in the controller.
   function renderTree(tree, ui) {
+    // No recorded objective: an empty root stays mounted so live updates can
+    // fill it later. Warnings stay in the model output; the view prints none
+    // here. With an objective and zero attempts the objective card and the
+    // summary strip still render — only the branch columns stay empty.
     if (!tree || !tree.objective) {
-      const warnings = ((tree && tree.warnings) || []).map((w) => `<span>${esc(w)}</span>`).join('');
-      return `<section class="rt" data-rt-root aria-label="Run Tree"><div class="rt-empty">` +
-        `<b>No objective recorded</b><span>Run Tree follows the recorded plans, coordination and tasks; nothing is recorded for this scope yet.</span>${warnings}</div></section>`;
+      return `<section class="rt" data-rt-root aria-label="Run Tree"></section>`;
     }
     const laid = columnsFor(tree);
     const orphans = orphanTaskIds(tree);
@@ -465,24 +731,44 @@
     const order = visibleNodes(tree, collapsedMap).map((e) => e.node && e.node.id).filter(Boolean);
     const selectedId = ui && ui.selectedId;
     const tabId = (selectedId && order.includes(selectedId)) ? selectedId : (order[0] || null);
-    const view = { selectedId, collapsed: collapsedMap, tabId };
+    // Spawn stagger: new cards (ids absent from the previous tree) fade in one
+    // by one in display order. renderTree stays pure: the caller passes the
+    // previous id set, or nothing on first paint (no animation).
+    let spawnIndexById = null;
+    if (ui && ui.spawnIds && typeof ui.spawnIds.has === 'function') {
+      spawnIndexById = new Map();
+      let n = 0;
+      for (const id of order) {
+        if (ui.spawnIds.has(id)) { n += 1; spawnIndexById.set(id, n); }
+      }
+      if (!n) spawnIndexById = null;
+    }
+    const view = { selectedId, collapsed: collapsedMap, tabId, dialog: ui && ui.dialog, settling: ui && ui.settling, spawnIndexById };
+    const spawnFor = (node) => {
+      if (!spawnIndexById || !node) return null;
+      const n = spawnIndexById.get(node.id);
+      return typeof n === 'number' ? n : null;
+    };
     const cols = laid.columns.map((col) => {
       // col.tasks starts at the subtree root; children nest via recursion.
-      // Reviews with a recorded target already render inside their target's
-      // collapsible container; only target-less leftovers render here.
+      // Every review renders here at column level, outside all collapsible
+      // containers, so reviewers stay visible, selectable and in the roving
+      // tab order while worker branches fold — including a reviewer whose
+      // target is itself a folded worker. The label keeps the recorded link.
       let inner = col.tasks.length ? renderTaskGroup(tree, laid, col.tasks[0], 0, view, orphans) : '';
       for (const r of (col.reviews || [])) {
-        if (laid.attachedReviewIds && laid.attachedReviewIds.has(r.id)) continue;
         inner += `<div class="rt-reviews" data-rt-reviews><span class="rt-reviews-label">reviews ${esc(shortId(r.reviewOf))}</span>` +
-          renderCard(r, tree, view, { level: 1, tabbable: view.tabId === r.id }) + '</div>';
+          renderCard(r, tree, view, { level: 1, tabbable: view.tabId === r.id, spawnIndex: spawnFor(r) }) + '</div>';
       }
       const title = col.key === '__reviews__' ? 'Reviews' : ((laid.byTask.get(col.key) || [])[0] || {}).title || col.key;
       return `<div class="rt-col" role="group" data-rt-col="${esc(col.key)}" aria-label="Branch: ${esc(title)}${col.kind === 'orphan' ? ' (parent not recorded)' : ''}">${inner}</div>`;
     }).join('');
+    const dialogKind = ui && (ui.dialog === 'decisions' || ui.dialog === 'failed') ? ui.dialog : null;
     return `<section class="rt" data-rt-root aria-label="Run Tree">` +
-      `${renderSummary(tree)}${renderObjective(tree)}` +
-      `<div class="rt-cols" role="tree" aria-label="Run attempts">${cols || '<div class="rt-empty"><b>No tasks recorded</b></div>'}</div>` +
-      `${renderEdges(tree)}` +
+      `${renderSummary(tree, view)}${renderObjective(tree)}${renderOrchRow(tree, view)}` +
+      `<div class="rt-cols" role="tree" aria-label="Run attempts">${cols}</div>` +
+      `${renderEdges(tree, view)}` +
+      `${dialogKind ? renderDialog(tree, dialogKind) : ''}` +
       `<div class="rt-live sr-only" data-rt-live aria-live="polite" role="status"></div></section>`;
   }
 
@@ -627,6 +913,8 @@
 
   var api = {
     esc, toneClass, statusGlyph, formatElapsed, formatCost, costSummaryLabel,
+    branchCostLabel, nodeHasKids, branchHasKids, rootTaskIds, branchMemberIds, settleCandidates,
+    foldLabel, dialogNodes, renderDialog, renderOrchRow, orchPanelHtml,
     nodeById, nodesForTask, orphanTaskIds, columnsFor, hiddenCountFor,
     visibleNodes, firstMatch, renderTree, renderSummary, renderObjective,
     renderEdges, attemptInspector, cardLabel, createController,
@@ -635,6 +923,13 @@
 
   /* ---------- DOM controller ------------------------------------------------ */
 
+  function reducedMotion() {
+    try {
+      return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch { return false; }
+  }
+
   function createController(opts) {
     opts = opts || {};
     const getTree = opts.getTree || (() => null);
@@ -642,11 +937,41 @@
     const getSelected = opts.getSelected || (() => null);
     const getCollapsed = opts.getCollapsed || (() => ({}));
     const onToggle = opts.onToggle || (() => {});
+    const settleMs = typeof opts.settleMs === 'number' && opts.settleMs >= 0 ? opts.settleMs : 450;
 
-    const state = { root: null, tree: null, handler: null, tabItem: null };
+    const state = {
+      root: null, tree: null, handler: null, keyHandler: null, tabItem: null,
+      dialog: null, settling: [], settleTimer: null, pinOpen: new Set(), lastDialog: null
+    };
+
+    function clearSettleTimer() {
+      if (state.settleTimer != null) {
+        try { clearTimeout(state.settleTimer); } catch {}
+        state.settleTimer = null;
+      }
+    }
 
     function snapshot() {
-      return { selectedId: getSelected(), collapsed: getCollapsed() || {} };
+      // Spawn tracks cards the new tree added since the previous paint: they
+      // fade in one by one. First paint has no previous tree — no animation.
+      const prevIds = state.prevTree && state.prevTree.nodes
+        ? new Set(state.prevTree.nodes.filter(Boolean).map((n) => n.id))
+        : null;
+      const nextIds = state.tree && state.tree.nodes
+        ? state.tree.nodes.filter(Boolean).map((n) => n.id)
+        : null;
+      let spawnIds = null;
+      if (prevIds && nextIds) {
+        const fresh = nextIds.filter((id) => !prevIds.has(id));
+        if (fresh.length) spawnIds = new Set(fresh);
+      }
+      return {
+        selectedId: getSelected(),
+        collapsed: getCollapsed() || {},
+        dialog: state.dialog,
+        settling: state.settling.slice(),
+        spawnIds
+      };
     }
 
     function paintSelection() {
@@ -665,22 +990,87 @@
       const data = (el && el.dataset) || {};
       if (data.rtNode != null) return { type: 'node', id: data.rtNode };
       if (data.rtToggle != null) return { type: 'toggle', id: data.rtToggle };
+      if (data.rtToggleAll != null) return { type: 'toggle-all', id: '__all__' };
+      if (data.rtDialog != null) return { type: 'dialog', id: data.rtDialog };
       return null;
     }
+
+    // Roving tab stop inside the tree: cards and branch toggles only. The
+    // header dialog tiles and the root fold-all control stay ordinary
+    // tabbable buttons outside the roving order, so Tab reaches them in
+    // DOM order before the single tree stop.
+    var FOCUS_SEL = '[data-rt-node],[data-rt-toggle]';
 
     function navigationItems() {
       if (!state.root || typeof state.root.querySelectorAll !== 'function') return [];
       try {
-        return [...state.root.querySelectorAll('[data-rt-node],[data-rt-toggle]')].filter((el) => {
+        return [...state.root.querySelectorAll(FOCUS_SEL)].filter((el) => {
           try { return !(el.closest && el.closest('[hidden]')); } catch { return true; }
         });
       } catch { return []; }
     }
 
+    function focusCloseButton() {
+      try {
+        const btn = state.root && state.root.querySelector
+          ? state.root.querySelector('[data-rt-dialog-close]')
+          : null;
+        if (btn && btn.focus) btn.focus();
+      } catch {}
+    }
+
+    function openDialog(kind, opener) {
+      if (kind !== 'decisions' && kind !== 'failed') return;
+      state.dialog = kind;
+      // The invoking tile stays an ordinary tab stop outside the roving
+      // order: never move the tree's single tabindex="0" onto it.
+      const openerItem = itemIdentity(opener);
+      if (openerItem && (openerItem.type === 'node' || openerItem.type === 'toggle')) {
+        state.tabItem = openerItem;
+      }
+      paint();
+      syncRovingItem();
+      focusCloseButton();
+    }
+
+    function closeDialog(refocusTile) {
+      const kind = state.dialog;
+      state.dialog = null;
+      state.lastDialog = kind;
+      paint();
+      syncRovingItem();
+      if (refocusTile && kind) {
+        try {
+          const tile = state.root && state.root.querySelector
+            ? state.root.querySelector(`[data-rt-dialog="${kind}"]`)
+            : null;
+          if (tile && tile.focus) tile.focus({ preventScroll: true });
+        } catch {}
+      }
+    }
+
+    function toggleAll() {
+      const roots = state.tree ? rootTaskIds(state.tree) : [];
+      if (!roots.length) return;
+      const collapsed = getCollapsed() || {};
+      const allShut = roots.every((id) => collapsed[id]);
+      for (const id of roots) {
+        const isShut = !!collapsed[id];
+        if (allShut && isShut) {
+          // Expanding by hand pins the branch open against auto-settle.
+          state.pinOpen.add(id);
+          onToggle(id);
+        } else if (!allShut && !isShut) {
+          state.pinOpen.delete(id);
+          onToggle(id);
+        }
+      }
+    }
+
     function syncRovingItem() {
       if (!state.root || typeof state.root.querySelectorAll !== 'function') return;
       let all = [];
-      try { all = [...state.root.querySelectorAll('[data-rt-node],[data-rt-toggle]')].filter(Boolean); } catch { return; }
+      try { all = [...state.root.querySelectorAll(FOCUS_SEL)].filter(Boolean); } catch { return; }
       const visible = navigationItems();
       const matches = (el, identity) => {
         const item = itemIdentity(el);
@@ -728,11 +1118,35 @@
       const stop = () => {
         try { if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation(); } catch {}
       };
+      const closer = target.closest('[data-rt-dialog-close]');
+      if (closer) { stop(); closeDialog(true); return; }
+      const inspect = target.closest('[data-rt-inspect]');
+      if (inspect && inspect.dataset) {
+        const node = nodeById(state.tree, inspect.dataset.rtInspect);
+        if (node) { stop(); closeDialog(false); selectNode(node, null); }
+        return;
+      }
+      const dlg = target.closest('[data-rt-dialog]');
+      if (dlg && dlg.dataset) { stop(); openDialog(dlg.dataset.rtDialog, dlg); return; }
+      const all = target.closest('[data-rt-toggle-all]');
+      if (all) {
+        stop();
+        // Fold-all stays an ordinary tab stop: the roving stop does not move.
+        toggleAll();
+        return;
+      }
       const toggle = target.closest('[data-rt-toggle]');
       if (toggle && toggle.dataset) {
         stop();
         state.tabItem = itemIdentity(toggle);
         syncRovingItem();
+        // Opening by hand pins the branch open so a later settle pass will
+        // not fold away what the operator chose to read.
+        if (getCollapsed() && getCollapsed()[toggle.dataset.rtToggle]) {
+          state.pinOpen.add(toggle.dataset.rtToggle);
+        } else {
+          state.pinOpen.delete(toggle.dataset.rtToggle);
+        }
         onToggle(toggle.dataset.rtToggle);
         return;
       }
@@ -753,6 +1167,17 @@
     function onKey(ev) {
       const t = ev && ev.target;
       if (!t || typeof t.closest !== 'function') return;
+      // Esc closes the read-only dialog and returns focus to its tile.
+      if (ev.key === 'Escape' && state.dialog) {
+        try {
+          if (t.closest('[data-rt-dialog-open]')) {
+            try { if (ev.preventDefault) ev.preventDefault(); } catch {}
+            try { if (ev.stopPropagation) ev.stopPropagation(); } catch {}
+            closeDialog(true);
+            return;
+          }
+        } catch {}
+      }
       let item = null;
       try { item = t.closest('[data-rt-node],[data-rt-toggle]'); } catch { return; }
       if (!item || !state.root || typeof state.root.querySelectorAll !== 'function') return;
@@ -847,7 +1272,7 @@
           }
         } catch {}
       }
-      const narrow = localWidth <= 640;
+      const narrow = localWidth < 560;
       let paths = [];
       try { paths = [...svg.querySelectorAll('[data-rt-edge]')]; } catch {}
       for (const p of paths) {
@@ -863,15 +1288,24 @@
       }
     }
 
-    // A repaint replaces the focused button, so remember the stable card or
-    // toggle id before replacing the markup and focus its newcomer after.
+    // A repaint replaces the focused button, so remember the stable card,
+    // toggle, tile or dialog control id before replacing the markup and
+    // focus its newcomer after.
     function captureFocus() {
       try {
         const ae = (typeof document !== 'undefined') ? document.activeElement : null;
-        if (!ae || !ae.dataset || !(ae.dataset.rtNode || ae.dataset.rtToggle || ae.dataset.rtGoto)) return null;
+        if (!ae || !ae.dataset) return null;
+        const has = ae.dataset.rtNode || ae.dataset.rtToggle || ae.dataset.rtToggleAll
+          || ae.dataset.rtGoto || ae.dataset.rtDialog || ae.dataset.rtDialogClose != null
+          || ae.dataset.rtInspect || ae.dataset.rtDlgInspect;
+        if (!has) return null;
         try { if (state.root && state.root.contains && !state.root.contains(ae)) return null; } catch {}
         if (ae.dataset.rtNode) return { attr: 'data-rt-node', id: ae.dataset.rtNode };
         if (ae.dataset.rtToggle) return { attr: 'data-rt-toggle', id: ae.dataset.rtToggle };
+        if (ae.dataset.rtToggleAll != null) return { attr: 'data-rt-toggle-all', id: '' };
+        if (ae.dataset.rtDialog) return { attr: 'data-rt-dialog', id: ae.dataset.rtDialog };
+        if (ae.dataset.rtDialogClose != null) return { attr: 'data-rt-dialog-close', id: '__close__' };
+        if (ae.dataset.rtInspect) return { attr: 'data-rt-inspect', id: ae.dataset.rtInspect };
         return { attr: 'data-rt-goto', id: ae.dataset.rtGoto };
       } catch { return null; }
     }
@@ -880,8 +1314,12 @@
       if (!identity) return;
       try {
         if (!state.root || !state.root.querySelectorAll) return;
-        const el = [...state.root.querySelectorAll('[data-rt-node],[data-rt-toggle],[data-rt-goto]')]
-          .find((candidate) => candidate.getAttribute(identity.attr) === identity.id);
+        const el = [...state.root.querySelectorAll('[data-rt-node],[data-rt-toggle],[data-rt-toggle-all],[data-rt-goto],[data-rt-dialog],[data-rt-dialog-close],[data-rt-inspect]')]
+          .find((candidate) => {
+            if (identity.attr === 'data-rt-toggle-all') return candidate.hasAttribute && candidate.hasAttribute(identity.attr);
+            if (identity.attr === 'data-rt-dialog-close') return candidate.hasAttribute && candidate.hasAttribute(identity.attr);
+            return candidate.getAttribute(identity.attr) === identity.id;
+          });
         if (el && el.focus) el.focus({ preventScroll: true });
       } catch {}
     }
@@ -901,8 +1339,9 @@
       try { live.textContent = String(s.running || 0) + ' running, ' + String(s.openDecisions || 0) + ' need you'; } catch {}
     }
 
-    function update(nextTree) {
-      state.tree = nextTree === undefined ? getTree() : nextTree;
+    // Render the current tree into the mount: focus capture, markup paint,
+    // roving tab stop, focus restore, live region, connectors.
+    function paint() {
       if (!state.root) return;
       const focusSel = captureFocus();
       try {
@@ -917,6 +1356,84 @@
       restoreFocus(focusSel);
       updateLive();
       layoutConnectors();
+    }
+
+    // Settle animation, from the operator's recording: when a worker with
+    // sub-agents turns Done and all its descendants are Done, its branch
+    // folds on its own — cards fade out over ~450 ms ease-out while the
+    // connector retracts, then they leave layout. Reduced motion takes the
+    // same end state with no animation. A branch containing a Failed attempt
+    // stays open, and so does anything the operator pinned open by hand.
+    function update(nextTree) {
+      const incoming = nextTree === undefined ? getTree() : nextTree;
+      if (!state.root) {
+        // Pre-mount data: hold it without advancing the settle diff, so the
+        // first painted transition still compares against this tree.
+        state.tree = incoming;
+        return;
+      }
+      const prevTree = state.tree;
+      state.prevTree = prevTree || null;
+      state.tree = incoming;
+      // A live tick may land mid-fade: keep branches already settling so the
+      // intermediate update does not cancel their fold. Membership is
+      // re-checked against the new tree below; only still-settled open
+      // branches survive.
+      const inFlight = (state.settling || []).slice();
+      clearSettleTimer();
+      // A pin lapses when new open work arrives in that branch: a later
+      // settle pass may fold it again once it finishes.
+      const collapsed = getCollapsed() || {};
+      if (state.tree) {
+        for (const id of [...state.pinOpen]) {
+          const members = branchMemberIds(state.tree, id);
+          const nodes = members
+            .map((mid) => (state.tree.nodes || []).find((n) => n && n.id === mid))
+            .filter(Boolean);
+          if (!nodes.length || !nodes.every((n) => SETTLED_OK[n.status])) state.pinOpen.delete(id);
+        }
+      }
+      if (prevTree && state.tree) {
+        const open = (id) => !collapsed[id] && !state.pinOpen.has(id);
+        // Branches already fading stay fading while their new tree is still
+        // fully settled: the intermediate tick carries no new transition, so
+        // the prev/next diff alone would name nothing and the branch would
+        // snap back open.
+        const stillSettled = inFlight.filter((id) => {
+          if (!open(id)) return false;
+          const members = branchMemberIds(state.tree, id);
+          if (!members.length) return false;
+          const byId = new Map((state.tree.nodes || []).filter(Boolean).map((n) => [n.id, n]));
+          const nodes = members.map((mid) => byId.get(mid)).filter(Boolean);
+          return nodes.length === members.length
+            && nodes.every((n) => SETTLED_OK[n.status])
+            && !nodes.some((n) => n.status === 'failed' || n.needsOperator);
+        });
+        const fresh = settleCandidates(prevTree, state.tree).filter(open);
+        const pending = [...new Set([...stillSettled, ...fresh])];
+        if (pending.length && state.root) {
+          if (reducedMotion()) {
+            for (const id of pending) {
+              try { onToggle(id); } catch {}
+            }
+            paint();
+            return;
+          }
+          state.settling = pending;
+          paint();
+          state.settleTimer = setTimeout(() => {
+            state.settleTimer = null;
+            state.settling = [];
+            for (const id of pending) {
+              try { onToggle(id); } catch {}
+            }
+            paint();
+          }, settleMs);
+          return;
+        }
+      }
+      state.settling = [];
+      paint();
     }
 
     function mount(root) {
@@ -934,11 +1451,40 @@
       update();
     }
 
+    // Re-point a live controller at a fresh mount element after the host
+    // repaint replaced it (the Architecture view rebuilds #arch-world on
+    // every render). The previous tree, pins, dialog and settling state
+    // survive, so the next update still diffs against the last painted
+    // tree and the settle fold can fire. Unlike mount, this never paints:
+    // the caller updates right after.
+    function remount(root) {
+      if (state.root && state.handler) {
+        try { state.root.removeEventListener('click', state.handler); } catch {}
+      }
+      if (state.root && state.keyHandler) {
+        try { state.root.removeEventListener('keydown', state.keyHandler); } catch {}
+      }
+      state.root = root || null;
+      state.handler = null;
+      state.keyHandler = null;
+      state.lastLive = null;
+      if (state.root) {
+        try { state.root.classList.add('rt-root'); } catch {}
+        try {
+          state.handler = (ev) => onClick(ev);
+          state.root.addEventListener('click', state.handler);
+          state.keyHandler = (ev) => onKey(ev);
+          state.root.addEventListener('keydown', state.keyHandler);
+        } catch {}
+      }
+    }
+
     function setSelected() {
       paintSelection();
     }
 
     function destroy() {
+      clearSettleTimer();
       if (state.root && state.handler) {
         try { state.root.removeEventListener('click', state.handler); } catch {}
       }
@@ -950,9 +1496,13 @@
       state.lastLive = null;
       state.root = null;
       state.tree = null;
+      state.prevTree = null;
+      state.dialog = null;
+      state.settling = [];
+      state.pinOpen = new Set();
     }
 
-    return { mount, update, destroy, setSelected, goto: gotoKind, select: selectNode, state };
+    return { mount, remount, update, destroy, setSelected, goto: gotoKind, select: selectNode, toggleAll, state };
   }
 
   api.createController = createController;

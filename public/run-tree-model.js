@@ -125,6 +125,60 @@
     return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null;
   }
 
+  function extractReason(record) {
+    if (!record || typeof record !== 'object') return null;
+    const raw = record.reason != null ? record.reason : record.detail;
+    const text = oneLine(raw);
+    return text ? text : null;
+  }
+
+  // Normalize one coordination panel (Hermes, or the JEV / MS Decision step)
+  // from the recorded coordination summary. Anything absent or unobserved
+  // stays "not observed" — the model never guesses a state.
+  function normalizeOrchPanel(raw, kind) {
+    const fallback = {
+      observed: false,
+      kind: kind || null,
+      state: 'unknown',
+      stateLabel: 'Not observed',
+      tone: 'idle',
+      active: false,
+      detail: null
+    };
+    if (!raw || typeof raw !== 'object') return fallback;
+    if (raw.observed !== true) return fallback;
+    const tone = typeof raw.tone === 'string' && raw.tone ? raw.tone : 'idle';
+    return {
+      observed: true,
+      kind: kind || null,
+      state: typeof raw.state === 'string' && raw.state ? raw.state : 'unknown',
+      stateLabel: typeof raw.stateLabel === 'string' && raw.stateLabel
+        ? raw.stateLabel
+        : (typeof raw.state === 'string' && raw.state ? raw.state : 'Observed'),
+      tone,
+      active: raw.active === true,
+      detail: typeof raw.detail === 'string' && raw.detail ? raw.detail : null
+    };
+  }
+
+  // Permanent orchestration panels, fed from the same coordination input as
+  // the rest of the tree. Hermes plus the decision step (JEV, else an
+  // MS Decision / decision record when the coordination summary carries one).
+  function buildOrchestration(coordination) {
+    const coord = coordination && typeof coordination === 'object' ? coordination : null;
+    const hermesRaw = coord && coord.hermes && typeof coord.hermes === 'object' ? coord.hermes : null;
+    const decisionRaw = coord && ['jev', 'msDecision', 'decision'].map((k) => coord[k])
+      .find((v) => v && typeof v === 'object') || null;
+    const decisionKind = decisionRaw && coord
+      ? (coord.jev === decisionRaw ? 'jev'
+        : coord.msDecision === decisionRaw ? 'ms-decision' : 'decision')
+      : null;
+    return {
+      hermes: normalizeOrchPanel(hermesRaw, 'hermes'),
+      decision: normalizeOrchPanel(decisionRaw, decisionKind)
+    };
+  }
+
   function branchToWorktree(branch) {
     const s = String(branch || '').trim();
     return s ? s.replace(/[^A-Za-z0-9._-]/g, '-') : null;
@@ -613,6 +667,7 @@
           endedAt: a.endedAt || null,
           updatedAt: a.updatedAt || a.endedAt || a.startedAt || null,
           cost: extractCost(a),
+          reason: extractReason(a),
           fromTopLevel: false,
           snapshotCanonical: canonicalStringify(a)
         });
@@ -638,6 +693,7 @@
         endedAt: task.endedAt || null,
         updatedAt: task.updatedAt || task.endedAt || task.startedAt || task.assignedAt || null,
         cost: extractCost(task),
+        reason: extractReason(task),
         fromTopLevel: true,
         snapshotCanonical: canonicalStringify(task)
       });
@@ -683,6 +739,7 @@
       const accepted = sorted.some((c) => c.accepted)
         || (isCurrent && Boolean(planTask && planTask.state === 'accepted'));
       const reviewState = pickFirst((c) => c.reviewState);
+      const reason = pickFirst((c) => c.reason);
       const startedAt = earliestIso(sorted.map((c) => c.startedAt)) || pickFirst((c) => c.startedAt);
       const latestEndedMs = latestMs(sorted.map((c) => c.endedAt));
       const endedAt = latestEndedMs != null ? new Date(latestEndedMs).toISOString() : pickFirst((c) => c.endedAt);
@@ -699,6 +756,7 @@
         planState,
         accepted,
         reviewState,
+        reason,
         startedAt,
         endedAt,
         cost,
@@ -731,6 +789,7 @@
         orchestrator: null,
         nodes: [],
         edges: [],
+        orchestration: buildOrchestration(null),
         summary: {
           running: 0,
           openDecisions: 0,
@@ -756,6 +815,7 @@
         orchestrator: null,
         nodes: [],
         edges: [],
+        orchestration: buildOrchestration(coordination),
         summary: {
           running: 0,
           openDecisions: 0,
@@ -1209,6 +1269,9 @@
           ? resolvedCostByAttemptId.get(att.attemptId)
           : att.cost;
 
+        const gateQuestion = matchedGates.length
+          ? (oneLine(matchedGates[0].question != null ? matchedGates[0].question : matchedGates[0].detail) || null)
+          : null;
         const node = {
           id: nodeId,
           taskId,
@@ -1226,6 +1289,9 @@
           endedAt,
           elapsedMs,
           cost: resolvedCost,
+          gateQuestion,
+          failReason: presentation.isFailed ? att.reason : null,
+          branchCost: null,
           parentId: null,
           retryOf: null,
           reviewOf: null
@@ -1386,6 +1452,51 @@
       }
     }
 
+    // Branch cost roll-up: each node carries its branch total (own cost plus
+    // every descendant counted exactly once). Descendants are the nodes the
+    // branch renders together: children via recorded parent edges, later
+    // attempts via retry edges, and reviews via recorded reviewOf targets.
+    // Recorded cost only; partial is true when any branch member has no
+    // recorded cost. A leaf's branch is itself.
+    const branchMembersOf = (rootId) => {
+      const seen = new Set([rootId]);
+      const stack = [rootId];
+      while (stack.length) {
+        const current = stack.pop();
+        const currentNode = nodeById.get(current);
+        const currentAttempt = currentNode ? currentNode.attemptId : null;
+        for (const candidate of nodes) {
+          if (!candidate || seen.has(candidate.id)) continue;
+          if (candidate.parentId === current
+            || candidate.retryOf === current
+            || (candidate.reviewOf != null
+              && (candidate.reviewOf === current || candidate.reviewOf === currentAttempt))) {
+            seen.add(candidate.id);
+            stack.push(candidate.id);
+          }
+        }
+      }
+      return [...seen].map((id) => nodeById.get(id)).filter(Boolean)
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    };
+    for (const node of nodes) {
+      const members = branchMembersOf(node.id);
+      let sum = 0;
+      let withCost = 0;
+      for (const member of members) {
+        if (member.cost != null) {
+          withCost += 1;
+          sum += member.cost;
+        }
+      }
+      node.branchCost = {
+        recordedUsd: Math.round(sum * 1e6) / 1e6,
+        attemptsWithCost: withCost,
+        attemptsTotal: members.length,
+        partial: withCost < members.length
+      };
+    }
+
     // Summary over ALL attempts of the objective (lifecycle and operator decision counted independently;
     // cost resolved per attemptId and summed deterministically in sorted attemptId order).
     let running = 0;
@@ -1449,6 +1560,7 @@
       orchestrator,
       nodes,
       edges,
+      orchestration: buildOrchestration(coordination),
       summary,
       warnings: dedupedWarnings
     };
