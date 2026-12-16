@@ -93,12 +93,13 @@ from source) through a stub world whose `repaint()` mirrors
 survive. Reduced-motion: folds at once, no animation markup. Both fail on the
 pre-fix head (fresh controller each render, `settling === []`) and pass after.
 
-Reviewer answer (per the operator rule): `task-r#1` is never itself a settle
-candidate — `settleCandidates` skips review tasks, so a reviewer's own branch
-never auto-folds and reviewers stay on screen. When task-a's branch folds,
-`task-r#1` hides only as part of the counted branch (same hidden container,
-per the earlier B2 fix: toggle `+2 >` counts child + review) and reopens with
-it; history, totals and selection are never deleted.
+Reviewer answer (corrected per the operator rule of 2026-12-16 — the fix-1
+paragraph above was wrong): only worker attempt cards move; the reviewer
+card itself must stay on screen when its owner's branch settles. Fix 1 only
+kept `task-r#1` out of `settleCandidates` as a *candidate*, but still folded
+it as a counted member of task-a's branch (toggle `+2 >`, reviewer inside the
+hidden container). The real-Chromium end state this produced —
+visible `["task-a#2"]`, toggle `+2 >` — violates the rule. See Fix 2 below.
 
 ### S1 — fixed
 
@@ -126,6 +127,76 @@ it; history, totals and selection are never deleted.
 
 The narrow breakpoint moved 640 → 559px to follow the 560px reference; the
 two existing assertions updated for it stay as they are.
+
+## Fix 2 (2026-12-16): reviewers stay visible when a branch settles
+
+Operator rule (B1, blocking): only worker attempt cards move; the
+orchestration panels stay, "including assistant + decision + reviewer".
+For the repro scenario (owner task-a#2 accepted, worker task-c#1 done,
+reviewer task-r#1 done with `reviewOf` task-a#2) the required end state is:
+visible `task-a#2` and `task-r#1`, toggle `+1 >` (worker children only),
+reviewer selectable, focusable and in the roving tab order, still linked
+("reviews task-a#2"); summary totals, history and the open inspector
+selection unchanged; reduced motion reaches the same end state at once. A
+reviewer whose target is a folded worker (review of task-c#1) stays visible
+in the owner's review strip instead of hiding with the child.
+
+Root cause: `branchMemberIds` and `hiddenCountFor` counted reviews as branch
+members, and `renderTaskGroup` rendered the attached reviews inside the
+collapsible `.rt-kids` container — so the settle fold hid the reviewer with
+the workers it reviews.
+
+Fix (`public/run-tree-view.js` only; no model, style or app change needed):
+
+- `branchMemberIds` returns worker nodes only (`!n.reviewOf` in both the
+  subtree walk and the membership pass); review tasks are never members, so
+  reviewers neither fold nor block a fold. `settleCandidates` and the
+  settling-edge fade inherit this through the same helper.
+- `hiddenCountFor` counts worker descendants only; the `+N` toggle and its
+  accessible name (`Show N sub-agents of …`) exclude reviewers.
+- `renderTaskGroup` folds worker children only (`shut = kids.length`);
+  `branchOwners`/`aria-expanded` track worker ownership only.
+- Every review renders at column level in `renderTree` (outside all
+  collapsible containers) with its recorded `reviews <target>` link, so a
+  reviewer of a folded worker stays in the owner's review strip.
+- `visibleNodes` always lists column reviews, keeping the reviewer in the
+  roving tab order (and out of `[hidden]`, hence focusable) while folded
+  workers leave it. `spawnIndexById` now also covers column-level reviews.
+- `nodeHasKids`/cost roll-ups untouched: a review owner still reads as a
+  branch for cost wording; only folding ignores reviews.
+
+No `public/app.js` change: `runtreeAfterRender`/`remount`/controller flow
+already diffs and folds correctly; no `public/style.css` change: `.rt-kids`
+`display:none`, `.rt-reviews` strip and `prefers-reduced-motion` rules
+already cover the column-level strip. No `public/run-tree-model.js` change:
+`branchCost` (recorded-cost roll-up) still counts reviews — only folding
+ignores them.
+
+Verification:
+
+- New tests (`test/run-tree-view.test.mjs`): pure unit
+  (`branchMemberIds` excludes the reviewer, `hiddenCountFor` is 1,
+  reviewer outside the hidden kids block, `visibleNodes` keeps it),
+  review-of-folded-child variant (visible in the owner strip,
+  `reviews task-c#1`, roving order
+  `task-a#1, task-a#2, task-r#1, task-b#1`), and two app-wiring tests
+  through `runtreeAfterRender` (animated: settling `['task-a']`, auto-fold,
+  reviewer rendered/focusable/in-roving-list/selectable with inspector
+  link, summary from the tree; reduced-motion: same end state at once).
+  All four fail on the pre-fix head (plus the four updated assertions
+  below — 8 failures total), all pass after.
+- Changed assertions (fix-2 only): the collapsing test (`Show 2`/`+2 >`/
+  `2 v` → `Show 1`/`+1 >`/`1 v`), B2 (`count` 2 → 1, review asserted
+  *outside* the hidden block with its link kept), S2 roving (reviewer no
+  longer `insideCollapsed`; ArrowDown reaches the reviewer, then the last
+  card), fix-B1 app-wiring pair (`2 v`/`+2 >` → task-toggle `1 v`/`+1 >`,
+  review asserted outside the hidden container — via a new `taskToggleText`
+  helper that reads the branch's own `data-rt-toggle`, not the root
+  fold-all control).
+- Targeted: `node --test test/run-tree-view.test.mjs
+  test/run-tree-model.test.mjs` — 60/60 pass.
+- Full: `bash -lc 'npm test'` — 2880/2880 pass, 0 failures (fix 2 adds
+  4 tests).
 
 ## Left for the reviewer (not run here)
 

@@ -150,9 +150,9 @@ test('collapsing a branch keeps summary totals identical; reopen restores histor
   const before = V.renderTree(tree, { selectedId: null, collapsed: {} });
   const collapsed = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
   assert.ok(collapsed.includes('aria-expanded="false"'), 'toggle reports the collapsed state');
-  assert.ok(collapsed.includes('aria-label="Show 2 sub-agents of agy"'), 'accessible name carries the child count and the current owner, not the retry predecessor');
-  assert.ok(collapsed.includes('+2 >'), 'folded toggle reads like the reference');
-  assert.ok(before.includes('2 v'), 'open toggle reads like the reference');
+  assert.ok(collapsed.includes('aria-label="Show 1 sub-agents of agy"'), 'accessible name carries the worker count and the current owner, not the retry predecessor');
+  assert.ok(collapsed.includes('+1 >'), 'folded toggle reads like the reference');
+  assert.ok(before.includes('1 v'), 'open toggle reads like the reference');
   assert.ok(collapsed.includes('class="rt-kids" hidden'), 'descendants hide behind the hidden container');
   assert.ok(collapsed.includes('data-rt-node="task-a#1"'), 'branch root attempts stay');
   assert.ok(collapsed.includes('data-rt-node="task-a#2"'), 'branch root attempts stay');
@@ -341,6 +341,14 @@ function hiddenKidsBlock(collapsedHtml) {
   return divBlock(collapsedHtml, openIdx);
 }
 
+// Text of one branch's own fold toggle (not the root fold-all control,
+// which carries data-rt-toggle-all and its own count).
+function taskToggleText(html, taskId) {
+  const m = html.match(new RegExp(`data-rt-toggle="${taskId}"[^>]*>([^<]*)<`));
+  assert.ok(m, `branch toggle for ${taskId} renders`);
+  return m[1];
+}
+
 // B1: one native activation (click, Space, Enter all deliver a single click
 // on a native button) travels through BOTH production handlers — the mount
 // click handler and the Architecture document click handler — and must flip
@@ -398,26 +406,27 @@ test('B1: one activation through both production handlers toggles exactly once',
   assert.ok(shut.includes('aria-expanded="false"'), 'one collapse flips to collapsed');
 });
 
-// B2: the author display:flex rule beats the [hidden] attribute, and the
-// review card is appended outside the collapsible container while
-// hiddenCountFor counts it. Both must be fixed together: real display:none
-// for hidden kids, and the review inside the same container that is
-// counted. Hidden content is out of layout and out of the tab order, so no
-// counted card may sit outside the hidden block.
+// B2: the author display:flex rule beats the [hidden] attribute, and every
+// counted card must sit inside the hidden container. Reviewers are never
+// counted and never hide: they render at column level outside every
+// collapsible container, so no counted card may sit outside the hidden
+// block and no reviewer may sit inside it.
 test('B2: collapsed cards hide inside the counted container', () => {
   assert.match(css, /\.rt-kids\[hidden\]\s*\{[^}]*display\s*:\s*none/, 'hidden kids leave layout');
   const tree = fixtureTree();
   const count = V.hiddenCountFor(tree, 'task-a');
-  assert.equal(count, 2, 'toggle counts the child attempt plus the review');
+  assert.equal(count, 1, 'toggle counts worker children only, never reviewers');
   const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
   const label = shut.match(/aria-label="Show (\d+) sub-agents of [^"]+"/);
-  assert.ok(label, 'toggle names its child count');
+  assert.ok(label, 'toggle names its worker count');
   assert.equal(Number(label[1]), count, 'toggle count equals hidden cards');
   const block = hiddenKidsBlock(shut);
   const inBlock = block.match(/data-rt-node="[^"]+"/g) || [];
   assert.equal(inBlock.length, count, 'every counted card sits inside the hidden container');
   assert.ok(block.includes('data-rt-node="task-c#1"'), 'child attempt hides with the branch');
-  assert.ok(block.includes('data-rt-node="task-r#1"'), 'review hides with the branch that counts it');
+  assert.ok(!block.includes('data-rt-node="task-r#1"'), 'reviewer never hides with the branch');
+  assert.ok(shut.includes('data-rt-node="task-r#1"'), 'reviewer stays rendered while the branch folds');
+  assert.ok(shut.includes('reviews task-a#2'), 'reviewer keeps its recorded target link');
 });
 
 // B3: the recorded review edge task-a#2 -> task-r#1 crosses task-c#1 at
@@ -738,7 +747,7 @@ test('S2: collapsed descendants stay out of roving navigation and repaint keeps 
     makeItem({ rtNode: 'task-a#2' }),
     makeItem({ rtToggle: 'task-a' }),
     makeItem({ rtNode: 'task-c#1' }, true),
-    makeItem({ rtNode: 'task-r#1' }, true),
+    makeItem({ rtNode: 'task-r#1' }),
     makeItem({ rtNode: 'task-b#1' })
   ];
   const root = fakeEl();
@@ -782,8 +791,11 @@ test('S2: collapsed descendants stay out of roving navigation and repaint keeps 
   assert.equal(items[2].tabIndex, '0', 'first ArrowDown reaches the visible toggle');
   assertSingleVisibleStop('after first ArrowDown');
   press('ArrowDown', items[2]);
-  assert.equal(items[5].tabIndex, '0', 'second ArrowDown skips hidden child and review');
+  assert.equal(items[4].tabIndex, '0', 'second ArrowDown reaches the reviewer, which stays visible');
   assertSingleVisibleStop('after second ArrowDown');
+  press('ArrowDown', items[4]);
+  assert.equal(items[5].tabIndex, '0', 'third ArrowDown skips only the hidden child');
+  assertSingleVisibleStop('after third ArrowDown');
   press('End', items[2]);
   assert.equal(items[5].tabIndex, '0', 'End reaches the last visible card');
   ctl.update(fixtureTree({ now: '2026-12-15T10:12:00.000Z' }));
@@ -1127,7 +1139,7 @@ test('RT4b fix B1: settle folds through runtreeAfterRender across an Architectur
     w.ctrl.state.tree.nodes.map((n) => n.id + '=' + n.status).sort(),
     ['task-a#2=running', 'task-c#1=done', 'task-r#1=done'],
     'repro snapshot 1 statuses');
-  assert.ok(w.ctrl.state.root.innerHTML.includes('2 v'), 'branch open while the owner runs');
+  assert.equal(taskToggleText(w.ctrl.state.root.innerHTML, 'task-a'), '1 v', 'branch open while the owner runs');
   const first = w.ctrl;
   // renderArchitecture() rebuilds #arch-world between the snapshots.
   w.repaint();
@@ -1140,15 +1152,15 @@ test('RT4b fix B1: settle folds through runtreeAfterRender across an Architectur
     'repro snapshot 2 statuses');
   assert.deepEqual(w.ctrl.state.settling, ['task-a'], 'the app diff names the finished branch');
   assert.ok(w.ctrl.state.root.innerHTML.includes('is-settling'), 'cards fade while the connector retracts');
-  assert.ok(w.ctrl.state.root.innerHTML.includes('2 v'), 'toggle still open during the fade');
+  assert.equal(taskToggleText(w.ctrl.state.root.innerHTML, 'task-a'), '1 v', 'toggle still open during the fade');
   await sleep(700);
   assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'branch folds on its own after the fade');
   const html = w.ctrl.state.root.innerHTML;
-  assert.ok(html.includes('+2 >'), 'folded toggle reads like the reference');
+  assert.equal(taskToggleText(html, 'task-a'), '+1 >', 'folded toggle counts workers only');
   assert.ok(html.includes('data-rt-node="task-r#1"'), 'reviewer card stays in the tree');
   const block = hiddenKidsBlock(html);
   assert.ok(block.includes('data-rt-node="task-c#1"'), 'child hides with the folded branch');
-  assert.ok(block.includes('data-rt-node="task-r#1"'), 'review hides with the branch that counts it');
+  assert.ok(!block.includes('data-rt-node="task-r#1"'), 'reviewer stays outside the hidden container');
   const sum = (h) => h.slice(h.indexOf('rt-summary'), h.indexOf('rt-objective'));
   assert.equal(sum(html), sum(V.renderTree(w.ctrl.state.tree, { selectedId: null, collapsed: {} })), 'summary totals never come from the visible DOM');
   w.ctrl.destroy();
@@ -1166,8 +1178,106 @@ test('RT4b fix B1: settle folds at once through the app wiring under reduced mot
     w.render();
     assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'same end state, folded at once');
     assert.ok(!w.ctrl.state.root.innerHTML.includes('is-settling'), 'no animation markup under reduced motion');
-    assert.ok(w.ctrl.state.root.innerHTML.includes('+2 >'), 'folded toggle reads like the reference');
+    assert.equal(taskToggleText(w.ctrl.state.root.innerHTML, 'task-a'), '+1 >', 'folded toggle counts workers only');
     assert.ok(w.ctrl.state.root.innerHTML.includes('data-rt-node="task-r#1"'), 'reviewer card stays in the tree');
+    w.ctrl.destroy();
+  } finally {
+    if (savedWindow === undefined) delete globalThis.window;
+    else globalThis.window = savedWindow;
+  }
+});
+
+/* RT4b fix 2 (operator rule, 2026-12-16): only worker attempt cards move.
+ * The reviewer stays visible, selectable, focusable and in the roving tab
+ * order while its owner's branch folds, and the `+N` toggle counts workers
+ * only. A reviewer whose target is itself a folded worker stays visible in
+ * the owner's review strip instead of hiding with the child. */
+
+test('RT4b fix2: fold membership and the +N count are workers only', () => {
+  const tree = fixtureTree();
+  assert.deepEqual(
+    V.branchMemberIds(tree, 'task-a').sort(),
+    ['task-a#1', 'task-a#2', 'task-c#1'],
+    'branch members exclude the reviewer');
+  assert.equal(V.hiddenCountFor(tree, 'task-a'), 1, 'the +N count excludes the reviewer');
+  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
+  assert.equal(taskToggleText(shut, 'task-a'), '+1 >', 'folded toggle counts the worker child only');
+  assert.ok(shut.includes('aria-label="Show 1 sub-agents of agy"'), 'accessible name counts the worker child only');
+  const block = hiddenKidsBlock(shut);
+  assert.ok(block.includes('data-rt-node="task-c#1"'), 'worker child hides with the branch');
+  assert.ok(!block.includes('data-rt-node="task-r#1"'), 'reviewer never hides with the branch');
+  assert.ok(shut.includes('data-rt-node="task-r#1"'), 'reviewer stays rendered while the branch folds');
+  assert.ok(shut.includes('reviews task-a#2'), 'reviewer keeps its recorded target link');
+  const visible = V.visibleNodes(tree, { 'task-a': true }).map((e) => e.node.id);
+  assert.ok(visible.includes('task-r#1'), 'reviewer stays in the roving order while the branch folds');
+  assert.ok(!visible.includes('task-c#1'), 'the folded worker leaves the roving order');
+});
+
+test('RT4b fix2: a reviewer of a folded worker stays visible in the owner strip', () => {
+  const input = fixtureInput();
+  input.tasks['task-r'].reviewOf = { taskId: 'task-c', attemptId: 'task-c#1' };
+  const tree = M.buildRunTree(input, { objectiveId: 'plan-demo-pricing', now: NOW });
+  assert.equal(V.hiddenCountFor(tree, 'task-a'), 1, 'the +N count still excludes the reviewer');
+  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
+  assert.equal(taskToggleText(shut, 'task-a'), '+1 >', 'folded toggle still counts the worker child only');
+  assert.ok(shut.includes('data-rt-node="task-r#1"'), 'reviewer of the folded child stays rendered');
+  assert.ok(shut.includes('reviews task-c#1'), 'reviewer keeps its link to the folded child');
+  assert.ok(!hiddenKidsBlock(shut).includes('data-rt-node="task-r#1"'), 'reviewer stays outside the hidden container');
+  const visible = V.visibleNodes(tree, { 'task-a': true }).map((e) => e.node.id);
+  assert.deepEqual(visible, ['task-a#1', 'task-a#2', 'task-r#1', 'task-b#1'], 'reviewer keeps its roving stop');
+});
+
+test('RT4b fix2: settle through the app wiring leaves the reviewer rendered, focusable and selectable', async () => {
+  const w = rt4bFixWiring();
+  w.harness.snap = rt4bFixSnap(true);
+  w.render();
+  w.repaint();
+  w.harness.snap = rt4bFixSnap(false);
+  w.render();
+  assert.deepEqual(w.ctrl.state.settling, ['task-a'], 'the app diff still names the finished worker branch');
+  await sleep(700);
+  assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'branch folds on its own after the fade');
+  const html = w.ctrl.state.root.innerHTML;
+  const tree = w.ctrl.state.tree;
+  const collapsed = w.ARCH_UI.runtree.collapsed;
+  assert.ok(html.includes('data-rt-node="task-a#2"'), 'owner attempt stays visible');
+  assert.ok(html.includes('data-rt-node="task-r#1"'), 'reviewer stays rendered after the settle pass');
+  assert.ok(!hiddenKidsBlock(html).includes('data-rt-node="task-r#1"'), 'reviewer stays outside the hidden container');
+  assert.equal(taskToggleText(html, 'task-a'), '+1 >', 'toggle counts the worker child only');
+  assert.equal(V.hiddenCountFor(tree, 'task-a'), 1, 'count excludes the reviewer through the same wiring');
+  const order = V.visibleNodes(tree, collapsed).map((e) => e.node.id);
+  assert.ok(order.includes('task-a#2') && order.includes('task-r#1'), 'owner and reviewer share the roving list, got ' + order.join(','));
+  assert.ok(!order.includes('task-c#1'), 'the folded worker leaves the roving list');
+  const reviewerBtn = new RegExp('<button[^>]*data-rt-node="task-r#1"[^>]*>');
+  const btnMatch = html.match(reviewerBtn);
+  assert.ok(btnMatch, 'reviewer renders as a card button');
+  assert.match(btnMatch[0], /tabindex="-?\d"/, 'reviewer card stays focusable');
+  const reviewer = V.nodeById(tree, 'task-r#1');
+  assert.ok(reviewer, 'reviewer stays selectable from the recorded tree');
+  const evidence = V.attemptInspector(reviewer, tree);
+  assert.ok(evidence.includes('reviews') && evidence.includes('task-a#2'), 'inspector still links the reviewer to its target');
+  const sum = (h) => h.slice(h.indexOf('rt-summary'), h.indexOf('rt-objective'));
+  assert.equal(sum(html), sum(V.renderTree(tree, { selectedId: null, collapsed: {} })), 'summary totals never come from the visible DOM');
+  w.ctrl.destroy();
+});
+
+test('RT4b fix2: settle at once through the app wiring under reduced motion', () => {
+  const savedWindow = globalThis.window;
+  globalThis.window = { matchMedia: () => ({ matches: true }) };
+  try {
+    const w = rt4bFixWiring({ reducedMotion: true });
+    w.harness.snap = rt4bFixSnap(true);
+    w.render();
+    w.repaint();
+    w.harness.snap = rt4bFixSnap(false);
+    w.render();
+    assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'same end state, folded at once');
+    const html = w.ctrl.state.root.innerHTML;
+    assert.ok(!html.includes('is-settling'), 'no animation markup under reduced motion');
+    assert.ok(html.includes('data-rt-node="task-a#2"'), 'owner attempt stays visible');
+    assert.ok(html.includes('data-rt-node="task-r#1"'), 'reviewer stays visible with no animation');
+    assert.ok(!hiddenKidsBlock(html).includes('data-rt-node="task-r#1"'), 'reviewer stays outside the hidden container');
+    assert.equal(taskToggleText(html, 'task-a'), '+1 >', 'toggle counts the worker child only');
     w.ctrl.destroy();
   } finally {
     if (savedWindow === undefined) delete globalThis.window;

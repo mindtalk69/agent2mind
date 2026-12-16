@@ -132,9 +132,11 @@
     return out;
   }
 
-  // A task settles when every attempt in its rendered branch (own attempts,
-  // child tasks, attached reviews) reached a settled state — done, accepted
-  // or cancelled. Review tasks never settle away: reviewers stay on screen.
+  // A task settles when every worker attempt in its rendered branch (own
+  // attempts, child tasks) reached a settled state — done, accepted or
+  // cancelled. Review tasks never settle away and never count as branch
+  // members: only worker attempt cards move, the orchestration panels and
+  // every reviewer stay on screen.
   var SETTLED_OK = { done: true, accepted: true, cancelled: true };
 
   function branchMemberIds(tree, taskId) {
@@ -144,27 +146,23 @@
     while (grew) {
       grew = false;
       for (const n of (tree.nodes || [])) {
-        if (!n || inSubtree.has(n.taskId)) continue;
+        if (!n || n.reviewOf || inSubtree.has(n.taskId)) continue;
         const parent = n.parentId && laid.byId.get(n.parentId);
         if (parent && inSubtree.has(parent.taskId)) { inSubtree.add(n.taskId); grew = true; }
       }
     }
-    const targets = new Set();
-    for (const tid of inSubtree) {
-      for (const n of (laid.byTask.get(tid) || [])) { targets.add(n.id); targets.add(n.attemptId); }
-    }
     const ids = [];
     for (const n of (tree.nodes || [])) {
-      if (!n) continue;
+      if (!n || n.reviewOf) continue;
       if (inSubtree.has(n.taskId)) ids.push(n.id);
-      else if (n.reviewOf && targets.has(n.reviewOf)) ids.push(n.id);
     }
     return ids;
   }
 
-  // Pure settle detection for the controller: tasks whose branch turned fully
-  // settled between two recorded trees. A branch containing a failed (or
-  // open, queued, needs-you) attempt never settles; review tasks never fold.
+  // Pure settle detection for the controller: tasks whose worker branch
+  // turned fully settled between two recorded trees. A branch containing a
+  // failed (or open, queued, needs-you) worker never settles; review tasks
+  // are never branch members, so reviewers neither fold nor block a fold.
   function settleCandidates(prevTree, nextTree) {
     if (!prevTree || !nextTree) return [];
     const prevById = new Map((prevTree.nodes || []).filter(Boolean).map((n) => [n.id, n]));
@@ -326,10 +324,11 @@
       columns.push({ key: '__reviews__', kind: 'reviews', tasks: [], reviews: unclaimedReviews });
     }
 
-    // Reviews hide with the branch that counts them: attach each review to
-    // the task holding its target node, so hiding and counting share the
-    // same membership. Reviews without a recorded target stay in their
-    // column and render outside any collapsible container.
+    // Reviews stay visible while worker branches fold, so they are never
+    // part of the fold membership: this map only records which task holds
+    // each review's target node (for cost roll-ups and inspector links).
+    // Every review renders at column level outside all collapsible
+    // containers — including a reviewer whose target is a folded worker.
     const reviewsByTask = new Map();
     const attachedReviewIds = new Set();
     const taskOfAttempt = (attemptRef) => {
@@ -353,9 +352,9 @@
     return { columns, byTask, byId, reviewsByTask, attachedReviewIds };
   }
 
-  // Descendant attempt count for a task's collapse toggle: every node hidden
-  // when this task's branch collapses (child tasks plus reviews attached to
-  // the task itself or to anything in its subtree).
+  // Descendant attempt count for a task's collapse toggle: every worker node
+  // hidden when this task's branch collapses (child tasks only — reviewers
+  // stay on screen and never count toward the `+N` toggle).
   function hiddenCountFor(tree, taskId) {
     const laid = columnsFor(tree);
     const inSubtree = new Set();
@@ -363,27 +362,26 @@
       if (inSubtree.has(tid)) return;
       inSubtree.add(tid);
       for (const n of (laid.byTask.get(tid) || [])) {
+        if (n && n.reviewOf) continue;
         for (const m of (tree.nodes || [])) {
-          if (m && m.parentId === n.id && m.taskId !== tid && laid.byTask.has(m.taskId)) visit(m.taskId);
+          if (m && !m.reviewOf && m.parentId === n.id && m.taskId !== tid && laid.byTask.has(m.taskId)) visit(m.taskId);
         }
       }
     };
     visit(taskId);
     inSubtree.delete(taskId);
     let count = 0;
-    for (const tid of inSubtree) count += (laid.byTask.get(tid) || []).length;
-    const targets = new Set();
-    for (const tid of [taskId, ...inSubtree]) {
-      for (const n of (laid.byTask.get(tid) || [])) { targets.add(n.id); targets.add(n.attemptId); }
-    }
-    for (const n of (tree.nodes || [])) {
-      if (n && n.reviewOf && targets.has(n.reviewOf)) count += 1;
+    for (const tid of inSubtree) {
+      for (const n of (laid.byTask.get(tid) || [])) {
+        if (n && !n.reviewOf) count += 1;
+      }
     }
     return count;
   }
 
   // Visible nodes in display order with depth, honouring collapsed branches.
-  // Reviews show when their target node shows.
+  // Reviewers always stay visible: they render in their column's review strip
+  // outside every collapsible container, even when their target folds.
   function visibleNodes(tree, collapsed) {
     const laid = columnsFor(tree);
     const shut = new Set(Object.keys(collapsed || {}).filter((k) => collapsed[k]));
@@ -414,8 +412,8 @@
         for (const n of (laid.byTask.get(tid) || [])) { out.push({ node: n, depth }); shown.add(n.id); }
       }
       for (const r of (col.reviews || [])) {
-        const targetShown = shown.has(r.reviewOf) || (tree.nodes || []).some((n) => n && n.attemptId === r.reviewOf && shown.has(n.id));
-        if (targetShown) { out.push({ node: r, depth: 1 }); shown.add(r.id); }
+        out.push({ node: r, depth: 1 });
+        shown.add(r.id);
       }
     }
     return out;
@@ -500,10 +498,11 @@
         if (m && m.parentId === n.id && m.taskId !== taskId && laid.byTask.has(m.taskId) && !kids.includes(m.taskId)) kids.push(m.taskId);
       }
     }
-    // The reviews counted by hiddenCountFor render inside this same
-    // collapsible container, so hiding and counting never disagree.
-    const attached = (laid.reviewsByTask && laid.reviewsByTask.get(taskId)) || [];
-    const shut = kids.length || attached.length;
+    // Only worker children hide inside the collapsible container below, so
+    // hiding and counting never disagree. Attached reviews render at the
+    // column level (see renderTree) and stay visible while the branch folds —
+    // including a reviewer whose target is itself a folded worker.
+    const shut = kids.length;
     const collapsed = !!(ui && ui.collapsed && ui.collapsed[taskId]);
     const settling = !!(ui && ui.settling && ui.settling.includes(taskId));
     const descendantCount = shut ? hiddenCountFor(tree, taskId) : 0;
@@ -511,11 +510,8 @@
     if (shut) {
       for (const n of list) {
         const ownsChild = (tree.nodes || []).some((m) =>
-          m && kids.includes(m.taskId) && m.parentId === n.id);
-        const ownsReview = attached.some((r) =>
-          r && (r.parentId === n.id || r.reviewOf === n.id ||
-            (r.reviewOf && r.reviewOf.attemptId === n.id)));
-        if (ownsChild || ownsReview) branchOwners.add(n.id);
+          m && !m.reviewOf && kids.includes(m.taskId) && m.parentId === n.id);
+        if (ownsChild) branchOwners.add(n.id);
       }
     }
     // Spawn stagger comes from renderTree (display order); one increment per
@@ -545,10 +541,6 @@
     if (shut) {
       html += `<div class="rt-kids${settling ? ' is-settling' : ''}"${collapsed && !settling ? ' hidden' : ''}>`;
       for (const k of kids) html += renderTaskGroup(tree, laid, k, depth + 1, ui, orphans);
-      for (const r of attached) {
-        html += `<div class="rt-reviews" data-rt-review="${esc(r.id)}"><span class="rt-reviews-label">reviews ${esc(shortId(r.reviewOf))}</span>` +
-          renderCard(r, tree, ui, { level: depth + 2, tabbable: ui && ui.tabId === r.id, spawnIndex: spawnFor(r) }) + '</div>';
-      }
       html += '</div>';
     }
     return html + '</div>';
@@ -692,8 +684,9 @@
     const edges = (tree && tree.edges) || [];
     const byId = new Map(((tree && tree.nodes) || []).filter(Boolean).map((n) => [n.id, n]));
     const settling = (ui && ui.settling) || [];
-    // A settling edge belongs to a branch whose cards are fading out: the
-    // parent side of every edge that lands inside a settling branch.
+    // A settling edge belongs to a branch whose worker cards are fading out:
+    // the parent side of every edge that lands inside a settling branch.
+    // Review edges never fade — reviewers stay on screen.
     const settlingTargets = new Set();
     if (settling.length) {
       const laid = columnsFor(tree);
@@ -748,15 +741,21 @@
       if (!n) spawnIndexById = null;
     }
     const view = { selectedId, collapsed: collapsedMap, tabId, dialog: ui && ui.dialog, settling: ui && ui.settling, spawnIndexById };
+    const spawnFor = (node) => {
+      if (!spawnIndexById || !node) return null;
+      const n = spawnIndexById.get(node.id);
+      return typeof n === 'number' ? n : null;
+    };
     const cols = laid.columns.map((col) => {
       // col.tasks starts at the subtree root; children nest via recursion.
-      // Reviews with a recorded target already render inside their target's
-      // collapsible container; only target-less leftovers render here.
+      // Every review renders here at column level, outside all collapsible
+      // containers, so reviewers stay visible, selectable and in the roving
+      // tab order while worker branches fold — including a reviewer whose
+      // target is itself a folded worker. The label keeps the recorded link.
       let inner = col.tasks.length ? renderTaskGroup(tree, laid, col.tasks[0], 0, view, orphans) : '';
       for (const r of (col.reviews || [])) {
-        if (laid.attachedReviewIds && laid.attachedReviewIds.has(r.id)) continue;
         inner += `<div class="rt-reviews" data-rt-reviews><span class="rt-reviews-label">reviews ${esc(shortId(r.reviewOf))}</span>` +
-          renderCard(r, tree, view, { level: 1, tabbable: view.tabId === r.id }) + '</div>';
+          renderCard(r, tree, view, { level: 1, tabbable: view.tabId === r.id, spawnIndex: spawnFor(r) }) + '</div>';
       }
       const title = col.key === '__reviews__' ? 'Reviews' : ((laid.byTask.get(col.key) || [])[0] || {}).title || col.key;
       return `<div class="rt-col" role="group" data-rt-col="${esc(col.key)}" aria-label="Branch: ${esc(title)}${col.kind === 'orphan' ? ' (parent not recorded)' : ''}">${inner}</div>`;
