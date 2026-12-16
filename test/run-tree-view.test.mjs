@@ -31,7 +31,8 @@ function fixtureInput() {
         attempts: [{
           n: 1, id: 'task-a#1', agent: 'codex', model: 'gpt-5.4',
           lifecycle: 'failed', state: 'failed',
-          startedAt: '2026-12-15T10:00:00.000Z', endedAt: '2026-12-15T10:02:00.000Z'
+          startedAt: '2026-12-15T10:00:00.000Z', endedAt: '2026-12-15T10:02:00.000Z',
+          reason: 'pricing tier assertion failed'
         }]
       },
       'task-b': {
@@ -149,8 +150,9 @@ test('collapsing a branch keeps summary totals identical; reopen restores histor
   const before = V.renderTree(tree, { selectedId: null, collapsed: {} });
   const collapsed = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
   assert.ok(collapsed.includes('aria-expanded="false"'), 'toggle reports the collapsed state');
-  assert.ok(/aria-label="Expand branch[^"]*2 child attempts"/.test(collapsed), 'accessible name carries the child count');
-  assert.ok(collapsed.includes('+2'), 'visible child count while collapsed');
+  assert.ok(/aria-label="Show 2 sub-agents of [^"]+"/.test(collapsed), 'accessible name carries the child count');
+  assert.ok(collapsed.includes('+2 >'), 'folded toggle reads like the reference');
+  assert.ok(before.includes('2 v'), 'open toggle reads like the reference');
   assert.ok(collapsed.includes('class="rt-kids" hidden'), 'descendants hide behind the hidden container');
   assert.ok(collapsed.includes('data-rt-node="task-a#1"'), 'branch root attempts stay');
   assert.ok(collapsed.includes('data-rt-node="task-a#2"'), 'branch root attempts stay');
@@ -214,7 +216,7 @@ test('record text is escaped and missing cost stays explicit', () => {
   const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
   assert.ok(!out.includes('<img'), 'markup in a title is escaped');
   assert.ok(out.includes('&lt;img'), 'escaped form renders instead');
-  assert.ok(out.includes('cost not recorded'), 'cards say cost not recorded');
+  assert.ok(out.includes('cost <b>not recorded</b>'), 'cards say cost not recorded, bold like the reference footer');
   assert.ok(out.includes('not recorded (0 of 5 attempts)'), 'summary partial label with zero coverage');
   assert.equal(V.costSummaryLabel(tree.summary.cost), 'not recorded (0 of 5 attempts)');
   assert.equal(V.formatElapsed(null), '—', 'missing elapsed is a dash, never 0:00');
@@ -243,7 +245,7 @@ test('the switcher accepts runtree and the other four views keep working', () =>
   }
   assert.match(css, /#arch-world\[data-fleet-view="runtree"\]/, 'runtree hides the agent grid');
   assert.match(css, /\.rt-card/, 'attempt cards styled');
-  assert.match(css, /@media \(max-width:640px\)/, 'narrow layout exists');
+  assert.match(css, /@media \(max-width:559px\)/, 'narrow layout stacks below 560px');
   assert.match(css, /prefers-reduced-motion/, 'reduced motion respected');
 });
 
@@ -408,7 +410,7 @@ test('B2: collapsed cards hide inside the counted container', () => {
   const count = V.hiddenCountFor(tree, 'task-a');
   assert.equal(count, 2, 'toggle counts the child attempt plus the review');
   const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
-  const label = shut.match(/aria-label="Expand branch[^"]*(\d+) child attempts"/);
+  const label = shut.match(/aria-label="Show (\d+) sub-agents of [^"]+"/);
   assert.ok(label, 'toggle names its child count');
   assert.equal(Number(label[1]), count, 'toggle count equals hidden cards');
   const block = hiddenKidsBlock(shut);
@@ -662,7 +664,7 @@ test('S2: tree semantics, roving keys and a quiet live region', () => {
     set: function (v) { writes++; this._text = v; }
   });
   const root = fakeEl();
-  root.querySelectorAll = (sel) => (sel === '[data-rt-node],[data-rt-toggle]' || sel === '[data-rt-node]' ? buttons : []);
+  root.querySelectorAll = (sel) => (sel === '[data-rt-node],[data-rt-toggle],[data-rt-dialog],[data-rt-toggle-all]' || sel === '[data-rt-node]' ? buttons : []);
   root.querySelector = (sel) => (sel === '[data-rt-live]' ? live : null);
   const ctl = V.createController({
     getTree: () => tree,
@@ -740,7 +742,7 @@ test('S2: collapsed descendants stay out of roving navigation and repaint keeps 
     makeItem({ rtNode: 'task-b#1' })
   ];
   const root = fakeEl();
-  root.querySelectorAll = (sel) => sel === '[data-rt-node],[data-rt-toggle]' ? items : [];
+  root.querySelectorAll = (sel) => sel === '[data-rt-node],[data-rt-toggle],[data-rt-dialog],[data-rt-toggle-all]' ? items : [];
   root.querySelector = () => null;
   let markup = '';
   Object.defineProperty(root, 'innerHTML', {
@@ -788,4 +790,284 @@ test('S2: collapsed descendants stay out of roving navigation and repaint keeps 
   assert.equal(items[5].tabIndex, '0', 'repaint retains the current roving item');
   assertSingleVisibleStop('after repaint');
   ctl.destroy();
+});
+
+/* RT4b: the tree follows the Agent Tree reference — orchestrator root card,
+   branch roll-ups, header dialog, settle animation, permanent orchestration
+   panels, equal widths. */
+
+function rt4bCostInput() {
+  const input = fixtureInput();
+  input.tasks['task-a'].costUsd = 0.10;
+  input.tasks['task-a'].attempts[0].costUsd = 0.05;
+  input.tasks['task-c'].costUsd = 0.04;
+  return input;
+}
+
+test('RT4b: parents show the branch total with a partial label; leaves show their own cost', () => {
+  const tree = M.buildRunTree(rt4bCostInput(), { objectiveId: 'plan-demo-pricing', now: NOW });
+  const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.ok(out.includes('$0.14 branch partial (2 of 3)'), 'parent card rolls up its branch with a partial label');
+  assert.ok(out.includes('cost <b>$0.04</b>'), 'leaf card shows its own cost');
+  assert.ok(out.includes('cost <b>not recorded</b>'), 'a leaf without cost stays explicit');
+  assert.ok(out.includes('$0.19 branch partial (3 of 4)'), 'the retry chain rolls into its first attempt');
+
+  const bare = V.renderTree(fixtureTree(), { selectedId: null, collapsed: {} });
+  assert.ok(bare.includes('cost <b>branch not recorded</b>'), 'a parent with no recorded costs says so');
+});
+
+test('RT4b: header gains an agents tile; Needs-you and Failed are dialog buttons', () => {
+  const tree = fixtureTree();
+  const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.ok(out.includes('data-rt-goto="agents"'), 'agents tile jumps to the first attempt');
+  assert.ok(out.includes('Agents · 5 attempts'), 'agents tile is labelled with its count');
+  assert.ok(out.includes('5 attempts'), 'agents tile counts attempts');
+  assert.ok(out.includes('data-rt-dialog="decisions"'), 'Needs you opens a dialog');
+  assert.ok(out.includes('data-rt-dialog="failed"'), 'Failed opens a dialog');
+  assert.ok(out.includes('aria-haspopup="dialog"'), 'dialog buttons advertise the dialog');
+  assert.ok(out.includes('aria-expanded="false"'), 'dialog buttons report their state');
+  assert.ok(!out.includes('data-rt-goto="decisions"'), 'Needs you no longer jumps');
+  assert.ok(!out.includes('data-rt-goto="failed"'), 'Failed no longer jumps');
+});
+
+test('RT4b: dialogs carry the recorded question or reason and no action buttons', () => {
+  const tree = fixtureTree();
+  const needs = V.renderDialog(tree, 'decisions');
+  assert.ok(needs.includes('role="dialog"'), 'dialog role');
+  assert.ok(needs.includes('Approve checkout API schema change?'), 'recorded gate question');
+  assert.ok(needs.includes('Show in inspector'), 'inspector link per card');
+  const failed = V.renderDialog(tree, 'failed');
+  assert.ok(failed.includes('pricing tier assertion failed'), 'recorded failure reason');
+  for (const html of [needs, failed]) {
+    const buttons = [...html.matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1]);
+    assert.ok(buttons.length > 0, 'dialog offers controls');
+    for (const label of buttons) {
+      assert.ok(['Close', 'Show in inspector'].includes(label), `dialog button is read-only, got "${label}"`);
+    }
+  }
+  assert.equal(V.renderDialog(tree, 'running'), '', 'other kinds render nothing');
+});
+
+test('RT4b: dialog opens, Esc closes it, and the inspector link selects the card', () => {
+  const selected = [];
+  const focused = [];
+  const tree = fixtureTree();
+  const collapsed = {};
+  const ctl = V.createController({
+    getTree: () => tree,
+    onSelect: (node) => selected.push(node.id),
+    getSelected: () => null,
+    getCollapsed: () => collapsed,
+    onToggle: () => {}
+  });
+  const root = fakeEl();
+  root.querySelector = (sel) => {
+    if (sel === '[data-rt-dialog-close]') return { focus: () => focused.push('close') };
+    if (sel === '[data-rt-dialog="decisions"]') return { focus: () => focused.push('tile') };
+    return null;
+  };
+  ctl.mount(root);
+  const tile = { dataset: { rtDialog: 'decisions' }, focus: () => focused.push('tile') };
+  const click = (target) => root.handlers.click({
+    target: { closest: (s) => (s === '[data-rt-dialog]' ? tile : null) },
+    stopPropagation: () => {}
+  });
+  tile.closest = (s) => (s === '[data-rt-dialog]' ? tile : null);
+  click(tile);
+  assert.ok(root.innerHTML.includes('data-rt-dialog-open="decisions"'), 'dialog opens');
+  assert.ok(root.innerHTML.includes('aria-expanded="true"'), 'tile reports the open dialog');
+  assert.deepEqual(focused, ['close'], 'first control focused on open');
+
+  const inspectBtn = { dataset: { rtInspect: 'task-b#1' } };
+  root.handlers.click({
+    target: { closest: (s) => (s === '[data-rt-inspect]' ? inspectBtn : null) },
+    stopPropagation: () => {}
+  });
+  assert.deepEqual(selected, ['task-b#1'], 'inspector link selects the card');
+  assert.ok(!root.innerHTML.includes('data-rt-dialog-open'), 'dialog closes after choosing');
+
+  click(tile);
+  assert.ok(root.innerHTML.includes('data-rt-dialog-open="decisions"'), 'dialog reopens');
+  root.handlers.keydown({
+    key: 'Escape',
+    target: { closest: (s) => (s === '[data-rt-dialog-open]' ? {} : null) },
+    preventDefault: () => {}, stopPropagation: () => {}
+  });
+  assert.ok(!root.innerHTML.includes('data-rt-dialog-open'), 'Esc closes the dialog');
+  assert.deepEqual(focused.slice(-1), ['tile'], 'focus returns to the invoking tile');
+  ctl.destroy();
+});
+
+function settleInput(childLifecycle, childState) {
+  const at = (t) => `2026-12-15T${t}.000Z`;
+  const tasks = {
+    'task-p': {
+      id: 'task-p', objectiveId: 'o-settle', project: 'demo-app', label: 'Parent work',
+      agent: 'codex', model: 'gpt-5.4', lifecycle: 'completed', state: 'completed', accepted: true,
+      attempt: 1, attemptId: 'task-p#1', startedAt: at('10:00:00'), endedAt: at('10:04:00'),
+      dependsOn: [], attempts: []
+    },
+    'task-k': {
+      id: 'task-k', objectiveId: 'o-settle', project: 'demo-app', label: 'Child work',
+      agent: 'pi', model: 'm', lifecycle: childLifecycle, state: childState,
+      attempt: 1, attemptId: 'task-k#1', startedAt: at('10:01:00'),
+      endedAt: childLifecycle === 'completed' ? at('10:05:00') : null,
+      dependsOn: ['task-p'], attempts: []
+    }
+  };
+  return {
+    tasks,
+    coordination: { handoffs: [{ id: 'h', objectiveId: 'o-settle', project: 'demo-app', objective: 'Settle loop', lastAt: at('10:06:00') }], recent: [] },
+    gates: [],
+    plans: [{
+      id: 'o-settle', revision: 1, project: 'demo-app', objective: 'Settle loop', state: 'executing',
+      orchestrator: { agent: 'claude', model: 'claude-opus-4-5' }, updatedAt: at('10:06:00'),
+      tasks: [
+        { id: 'task-p', state: 'accepted', dependsOn: [] },
+        { id: 'task-k', state: childState, dependsOn: ['task-p'] }
+      ]
+    }]
+  };
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('RT4b: settle folds a finished branch on its own; totals, history and selection survive', async () => {
+  const running = M.buildRunTree(settleInput('running', 'running'), { objectiveId: 'o-settle', now: '2026-12-15T10:06:00.000Z' });
+  const done = M.buildRunTree(settleInput('completed', 'completed'), { objectiveId: 'o-settle', now: '2026-12-15T10:06:00.000Z' });
+  assert.deepEqual(V.settleCandidates(running, done), ['task-p'], 'pure detection names the finished branch');
+  assert.deepEqual(V.settleCandidates(done, done), [], 'no transition means no settle');
+
+  const collapsed = {};
+  let current = running;
+  const ctl = V.createController({
+    getTree: () => current,
+    onSelect: () => {},
+    getSelected: () => 'task-k#1',
+    getCollapsed: () => collapsed,
+    onToggle: (id) => { collapsed[id] = !collapsed[id]; },
+    settleMs: 5
+  });
+  ctl.mount(fakeEl());
+  ctl.update(running);
+  assert.ok(!ctl.state.root.innerHTML.includes('is-settling'), 'nothing settles on first paint');
+  current = done;
+  ctl.update(done);
+  assert.ok(ctl.state.root.innerHTML.includes('is-settling'), 'cards fade while the connector retracts');
+  await sleep(30);
+  assert.equal(collapsed['task-p'], true, 'branch folds on its own after the fade');
+  const html = ctl.state.root.innerHTML;
+  assert.ok(html.includes('aria-expanded="false"'), 'toggle reports the fold');
+  assert.ok(html.includes('+1 >'), 'folded toggle reads like the reference');
+  assert.ok(html.includes('data-rt-node="task-p#1"'), 'branch root stays in history');
+  assert.ok(html.includes('data-rt-node="task-k#1"') || html.includes('rt-kids" hidden'), 'child history is kept, hidden');
+  assert.ok(html.includes('is-selected'), 'selection survives the settle');
+  const sum = (h) => h.slice(h.indexOf('rt-summary'), h.indexOf('rt-objective'));
+  assert.equal(sum(html), sum(V.renderTree(done, { selectedId: 'task-k#1', collapsed: {} })), 'summary totals never come from the visible DOM');
+  ctl.destroy();
+});
+
+test('RT4b: settle is immediate and animation-free under reduced motion', async () => {
+  const running = M.buildRunTree(settleInput('running', 'running'), { objectiveId: 'o-settle', now: '2026-12-15T10:06:00.000Z' });
+  const done = M.buildRunTree(settleInput('completed', 'completed'), { objectiveId: 'o-settle', now: '2026-12-15T10:06:00.000Z' });
+  const savedWindow = globalThis.window;
+  globalThis.window = { matchMedia: () => ({ matches: true }) };
+  try {
+    const collapsed = {};
+    const ctl = V.createController({
+      getTree: () => done,
+      onSelect: () => {},
+      getSelected: () => null,
+      getCollapsed: () => collapsed,
+      onToggle: (id) => { collapsed[id] = !collapsed[id]; },
+      settleMs: 5000
+    });
+    ctl.mount(fakeEl());
+    ctl.update(running);
+    ctl.update(done);
+    assert.equal(collapsed['task-p'], true, 'same end state, folded at once');
+    assert.ok(!ctl.state.root.innerHTML.includes('is-settling'), 'no animation markup under reduced motion');
+    ctl.destroy();
+  } finally {
+    if (savedWindow === undefined) delete globalThis.window;
+    else globalThis.window = savedWindow;
+  }
+});
+
+test('RT4b: a branch containing a Failed attempt never auto-folds', async () => {
+  const tree = fixtureTree();
+  const finished = M.buildRunTree((() => {
+    const input = fixtureInput();
+    input.tasks['task-c'].lifecycle = 'completed';
+    input.tasks['task-c'].state = 'completed';
+    input.tasks['task-c'].endedAt = '2026-12-15T10:09:00.000Z';
+    input.tasks['task-r'].lifecycle = 'completed';
+    input.tasks['task-r'].state = 'completed';
+    input.tasks['task-r'].endedAt = '2026-12-15T10:09:30.000Z';
+    return input;
+  })(), { objectiveId: 'plan-demo-pricing', now: NOW });
+  assert.deepEqual(V.settleCandidates(tree, finished), [], 'failed task-a#1 keeps the branch open');
+  const collapsed = {};
+  const ctl = V.createController({
+    getTree: () => finished,
+    onSelect: () => {},
+    getSelected: () => null,
+    getCollapsed: () => collapsed,
+    onToggle: (id) => { collapsed[id] = !collapsed[id]; },
+    settleMs: 5
+  });
+  ctl.mount(fakeEl());
+  ctl.update(tree);
+  ctl.update(finished);
+  await sleep(30);
+  assert.deepEqual(collapsed, {}, 'no auto-fold while a Failed attempt sits in the branch');
+  ctl.destroy();
+});
+
+test('RT4b: orchestration panels never fold or leave while workers do', () => {
+  const tree = M.buildRunTree((() => {
+    const input = fixtureInput();
+    input.coordination.hermes = {
+      observed: true, state: 'running', stateLabel: 'Dispatched', tone: 'cyan',
+      active: true, detail: 'Fix the pricing page', handoffId: 'h-1', requires: []
+    };
+    input.coordination.jev = {
+      observed: true, state: 'completed', stateLabel: 'JEV returned: accept', tone: 'mint',
+      active: false, detail: 'verdict accept', requires: []
+    };
+    return input;
+  })(), { objectiveId: 'plan-demo-pricing', now: NOW });
+  for (const ui of [{ selectedId: null, collapsed: {} }, { selectedId: null, collapsed: { 'task-a': true } }]) {
+    const out = V.renderTree(tree, ui);
+    assert.ok(out.includes('data-rt-orch="orchestrator"'), 'orchestrator root card renders');
+    assert.ok(out.includes('>claude<'), 'orchestrator names the applied agent');
+    assert.ok(out.includes('claude-opus-4-5'), 'orchestrator names the applied model');
+    assert.ok(out.includes('data-rt-orch="rt-orch-hermes"'), 'Hermes panel renders');
+    assert.ok(out.includes('Dispatched'), 'Hermes shows its recorded state');
+    assert.ok(out.includes('data-rt-orch="rt-orch-decision"'), 'decision panel renders');
+    assert.ok(out.includes('JEV returned: accept'), 'decision shows its recorded state');
+    assert.ok(out.includes('reviews task-a#2'), 'reviewer stays linked in the tree');
+  }
+  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true, 'task-b': true } });
+  const orchRow = shut.slice(shut.indexOf('data-rt-orch-row'), shut.indexOf('rt-cols'));
+  assert.ok(!orchRow.includes('data-rt-toggle="'), 'no branch fold control touches the orchestration row');
+  assert.ok(!orchRow.includes(' hidden'), 'orchestration panels are never hidden');
+  assert.ok(!orchRow.includes('is-settling'), 'orchestration panels never settle away');
+
+  const bare = V.renderTree(fixtureTree(), { selectedId: null, collapsed: {} });
+  assert.ok(bare.includes('Not observed'), 'unobserved panels stay honest, never guessed');
+  assert.ok(bare.includes('not recorded'), 'missing orchestrator model stays honest');
+});
+
+test('RT4b: equal widths — first level sits side by side from 560px', () => {
+  const tree = fixtureTree();
+  const laid = V.columnsFor(tree);
+  assert.equal(laid.columns.length, 2, 'two first-level branches, side by side');
+  assert.deepEqual(V.rootTaskIds(tree), ['task-a', 'task-b']);
+  const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
+  assert.equal((out.match(/data-rt-col=/g) || []).length, 2, 'one column per first-level task');
+  assert.match(css, /grid-auto-columns:minmax\(240px,1fr\)/, 'columns share equal widths');
+  assert.match(css, /\.rt-card\{[^}]*width:100%/, 'cards fill their equal columns');
+  assert.match(css, /\.rt-orch-row\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/, 'orchestration row is three equal cards');
+  assert.match(css, /@media \(max-width:559px\)/, 'a single indented column below 560px');
 });

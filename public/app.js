@@ -5504,6 +5504,11 @@ function runtreeDocumentClick(target) {
   } catch { return false; }
   const rtToggle = target.closest('[data-rt-toggle]');
   if (rtToggle && rtToggle.dataset) { runtreeToggle(rtToggle.dataset.rtToggle); return true; }
+  const rtToggleAll = target.closest('[data-rt-toggle-all]');
+  if (rtToggleAll) {
+    if (RUNTREE_CTRL) { try { RUNTREE_CTRL.toggleAll(); } catch {} }
+    return true;
+  }
   const rtGoto = target.closest('[data-rt-goto]');
   if (rtGoto && rtGoto.dataset) {
     if (RUNTREE_CTRL) { try { RUNTREE_CTRL.goto(rtGoto.dataset.rtGoto); } catch {} }
