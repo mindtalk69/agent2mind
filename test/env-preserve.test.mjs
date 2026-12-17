@@ -11,8 +11,10 @@ const STATE = path.join(HOME, '.config', 'agent2mind');
 fs.mkdirSync(STATE, { recursive: true });
 process.env.AGENT2MIND_AGENT_HOME = HOME;
 process.env.AGENT2MIND_STATE = STATE;
+process.env.AGENT2MIND_DATA = STATE;
 
 const S = await import('../src/strategy.mjs');
+const { saveProviders, providerEnvExportInfo } = await import('../src/provider-registry.mjs');
 const ENV_FILE = path.join(STATE, 'env.sh');
 
 const strategy = {
@@ -68,6 +70,38 @@ test('managed variables are regenerated, not preserved from the old file', () =>
   assert.doesNotMatch(out, /stale-model/);
   assert.doesNotMatch(out, /stale-openrouter/);
   assert.doesNotMatch(out, /OPENROUTER_API_KEY="stale/);
+});
+
+test('a provider-written OpenRouter key default replaces the old export and suppresses the fallback', (t) => {
+  const file = path.join(STATE, 'openrouter-providers.json');
+  const provider = { id: 'router-test', kind: 'openrouter', endpoint: 'https://router.example/v1',
+    auth: { mode: 'api-key' } };
+  saveProviders({ providers: [provider] }, { file });
+  const model = 'test/router-model';
+  fs.writeFileSync(path.join(STATE, 'openrouter-models.json'), JSON.stringify({ models: [{ id: model }] }));
+  const previousKey = process.env.OPENROUTER_API_KEY;
+  delete process.env.OPENROUTER_API_KEY;
+  t.after(() => { if (previousKey !== undefined) process.env.OPENROUTER_API_KEY = previousKey; });
+
+  const bound = { ...strategy, agents: [{ id: 'cline', enabled: true, provider: provider.id, model }] };
+  const providerInfo = providerEnvExportInfo(bound, { file, stateDir: STATE });
+  const previous = [
+    'export OPENROUTER_API_KEY="fixture-old-key"',
+    'export OPENROUTER_HOST="https://old-router.example/v1"',
+    'export OPERATOR_PROXY="local"',
+    ''
+  ].join('\n');
+  const out = S.envFileContent(bound, { providerInfo, previous });
+  assert.equal(out.split('\n').filter((line) => line.startsWith('export OPENROUTER_API_KEY=')).length, 1);
+  assert.equal(out.split('\n').filter((line) => line.startsWith('export OPENROUTER_HOST=')).length, 1);
+  assert.match(out, /^export OPENROUTER_API_KEY="\$\{OPENROUTER_API_KEY-\$\(cat ".*router-test\.key".*\)\}"$/m);
+  assert.match(out, /^export OPENROUTER_HOST="\$\{OPENROUTER_HOST-https:\/\/router\.example\/v1\}"$/m);
+  assert.match(out, /^export OPERATOR_PROXY="local"$/m);
+  assert.doesNotMatch(out, /fixture-old-key|old-router\.example|openrouter\.key/);
+  assert.equal(withoutStamp(S.envFileContent(bound, { providerInfo, previous: out })), withoutStamp(out));
+
+  const native = { ...bound, agents: [{ ...bound.agents[0], provider: 'native' }] };
+  assert.match(S.envFileContent(native, { previous: '' }), /agent2mind\/openrouter\.key/);
 });
 
 test('retirement compares each Azure export with the old generated value', () => {
