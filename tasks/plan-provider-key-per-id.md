@@ -28,8 +28,8 @@ and upper-casing is one to one: two ids can never share a name.
 ## Tasks
 | id | lane | depends on | files (allowlist) | state |
 |---|---|---|---|---|
-| T1 `provider-keyenv-per-id-core` | core, high impact | none | `src/provider-kinds.mjs`, `src/provider-adapters.mjs`, tests | brief written |
-| T2 shared fixed-name agents as defaults | core, high impact | T1 | `src/provider-registry.mjs`, `src/strategy.mjs`, tests | not briefed |
+| T1 `provider-keyenv-per-id-core` | core, high impact | none | `src/provider-kinds.mjs`, `src/provider-adapters.mjs`, tests | merged 1c174fc8 |
+| T2 `provider-keyenv-defaults-core`: shared provider variables become launch-time defaults | core, high impact | T1 (merged) | `src/provider-registry.mjs`, `src/strategy.mjs`, `src/provider-apply.mjs`, tests | brief written |
 | T3 goose endpoint follows the bound provider | core | T1, T2 | `src/provider-adapters.mjs`, `src/strategy.mjs`, tests | not briefed |
 | T4 dispatched opencode runs `--standalone` | core | none | to be found: the opencode run command is built by the shared `agent-dispatch` or `src/dispatch-patch.mjs` | investigate first |
 | T5 README note for the naming rule | docs | T1, T2 | `README.md` | not briefed |
