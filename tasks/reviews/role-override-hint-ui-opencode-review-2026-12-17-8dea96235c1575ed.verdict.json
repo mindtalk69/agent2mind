@@ -1,0 +1,47 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/sumopod/glm-5.3-flash",
+  "task": "role-override-hint-ui",
+  "base": "b172b201b720387a5f7921d219f3383839e68d84",
+  "head": "30f35ae27718b92d12bd204399ea42e94b93c50e",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 2057,
+      "summary": "Re-rendering the whole field on model change destroys the focused select, so keyboard focus drops to body mid-navigation.",
+      "details": "The new model-change branch replaces the whole [data-model-field] group (field.innerHTML = modelFieldHTML(...) + chip), and the fallback-model branch re-renders the whole [data-fallback-field] via mutateFallback (line 2087). In a real browser the <select> the operator just changed is removed from the DOM, so focus resets to <body>; Chromium and Firefox fire change per arrow keypress on a closed select, so a keyboard operator loses their place after the first change and cannot keep arrowing. This does not violate the stated acceptance criteria (which scope focus to the override input, where the implementation is correct), and it matches the pre-existing provider-change re-render pattern, so it is not blocking. Following the selection by replacing only the chip element, or restoring focus to the re-rendered control, would keep the keyboard flow intact."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 1726,
+      "summary": "The hint paragraph's role-override-hint class has no CSS rule; CSS files were out of scope.",
+      "details": "public/style.css styles .role-override-form (grid, gap 6px), .role-override-row and its input, but not .role-override-hint, so the hint renders as a plain paragraph under the row. The grid gap keeps it readable and the constraint forbade touching CSS, so this is acceptable as delivered; a follow-up CSS task could give it muted styling like .adv-hint."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 2087,
+      "summary": "Fallback-model change now routes through mutateFallback, slightly narrowing when userEdited is set; behavior is equivalent in every reachable state.",
+      "details": "The base handler set userEdited[roleId] unconditionally for a fallback-model change; the new mutateFallback call sets it only when capsState[id].fallback === 'models'. fallbackFieldHTML renders data-fb-model selects only when caps is loaded and fallback is 'models', so the guard always passes for a select that exists; the early-return paths cannot be reached by a real select. mutateFallback also already calls markDirty(), so the handler's own markDirty() runs twice; markDirty recomputes from the live form and is idempotent. Cosmetic only."
+    }
+  ],
+  "checks": [
+    "node --check public/roles.js -> passed",
+    "node --test test/roles-ui.test.mjs -> 63/63 passed, including the 5 new/extended tests (override placeholder+aria-describedby+hint, focus on show and none on hide, escaped ids, stale primary chip follows provider/model both ways, stale fallback chip follows the row, response without stale clears old flags)",
+    "npm test -> 3034 passed, 0 failed (repo has no separate lint script; npm test is the repo check)",
+    "Diff scope: only public/roles.js and test/roles-ui.test.mjs changed, matching the Files allowlist; src/, public/app.js, CSS, the table view and the override request payload are untouched",
+    "Acceptance re-read at head: placeholder and aria-describedby point at the hint paragraph beside the input (esc() applied to inputId and hintId); focus() runs only in the show branch, guarded and try/caught; form structure and the submit handler that sends the override request are byte-identical; staleChipHTML compares String-coerced current provider/model against the stale entry and keeps the old slot-match behavior for callers without current values; load() resets state.stale to {} when a /api/roles response lacks the key",
+    "No new network calls: stale chip updates reuse existing re-render paths and fetchCapabilities is the same call as at base; the only fetch-related addition in tests asserts no stale-specific request"
+  ],
+  "unverified": [
+    "Real-browser behavior: the string-level DOM stub in test/roles-ui.test.mjs cannot show actual focus movement, :focus-visible styling, or the select focus loss described in S1",
+    "Assistive-technology announcement of the aria-describedby hint and placeholder",
+    "Visual rendering of the unstyled hint paragraph and the re-rendered selects (no browser or screenshot run)"
+  ],
+  "notes": "Independent review of base b172b201..head 30f35ae2. The deliverable matches the original brief: the override box now has a placeholder, an aria-describedby hint paragraph and programmatic focus so the operator can Tab, type and press Enter, with the focus call confined to the show path; the stale chip follows the current provider/model selection for both the primary slot and fallback rows and reappears when the stale entry is picked back; and a /api/roles response without a stale key clears surviving flags on the next load after a save. All interpolated values in the new HTML are escaped and no new network calls were added. The full suite (3034 tests) and node --check pass. The one should-fix (S1) is a keyboard-focus side effect of the chosen re-render strategy for the model and fallback selects, outside the stated acceptance criteria but worth a small follow-up given the task's keyboard-operability goal."
+}

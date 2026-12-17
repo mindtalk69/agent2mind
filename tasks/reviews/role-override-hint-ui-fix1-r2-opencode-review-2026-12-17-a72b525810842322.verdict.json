@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/sumopod/glm-5.3-flash",
+  "task": "role-override-hint-ui-fix1-r2",
+  "base": "4e26d01e4d586c66bcdf224844b669a5cde15c53",
+  "head": "2252125873aeb763ecc480c093f330a18ae242bd",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 2108,
+      "summary": "The fallback-model handler calls markDirty() and sets userEdited unconditionally, where the replaced mutateFallback path returned before both on its guards.",
+      "details": "mutateFallback returned early when the card/id was missing or capsState[id].fallback !== 'models', skipping userEdited and markDirty. The new inline path sets both regardless. In the real DOM a [data-fb-model] select only renders inside a role card when caps.fallback === 'models' (fallbackFieldHTML renders rows only in that branch, and fetchCapabilities keeps the DOM in step with capsState), so the divergence is unreachable and behavior is unchanged. Recorded for precision, not a defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/roles-ui.test.mjs",
+      "line": 160,
+      "summary": "The test-harness host stubs pin the chip markup to exactly <span ...>stale</span> or empty via the hostRe regex.",
+      "details": "Both the card-level and row-level [data-stale-host] stubs parse the host contents with /<span\\b[^>]*data-stale-host[^>]*>((?:<span\\b[^>]*>stale<\\/span>)?)<\\/span>/ and assert on any other content. This deliberately pins the toggled markup, which is what the identity assertions rely on, but anyone evolving the chip markup (extra attributes, different label) must update these regexes. Acceptable coupling for this scope."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 2066,
+      "summary": "The synchronous chip refresh no longer rebuilds anything, but the async capabilities response fired by the same primary-model handler still rebuilds the fallback field when it lands.",
+      "details": "fetchCapabilities (unchanged by this diff, same behavior at base) re-renders [data-fallback-field] whenever a caps response settles, so fallback-row focus can still be lost if the response arrives while the operator edits a fallback row. This is a pre-existing, adjacent focus-loss surface outside the reviewed fix's scope (the stale-chip refresh paths), not a regression from this change."
+    }
+  ],
+  "checks": [
+    "node --check public/roles.js -> passed",
+    "node --test test/roles-ui.test.mjs -> 64/64 passed",
+    "npm test -> 3035/3035 passed, 0 failed",
+    "Discrimination proof: ran the head test file against the base roles.js -> exactly the 3 fix-asserting tests fail (stale primary chip follows the provider selection, stale primary model change keeps the filter text and control, stale fallback chip follows the row selection); head source restored and re-checked afterwards",
+    "Diff scope audit: git diff --stat shows only public/roles.js and test/roles-ui.test.mjs; no src/, public/app.js, CSS, override request payload or table view changes",
+    "Escaping audit: staleHostHTML interpolates only staleChipHTML output, which esc()s the title; data-stale-host markup is static; no new network call (primary handler still calls fetchCapabilities exactly once per change with the same URL; fallback handler calls nothing async; asserted by the existing no-network-call test)",
+    "Render/toggle consistency: every chip render site (card render line 625, fallback rows line 386, provider-change rebuild line 2035) now emits the host, and both change handlers (lines 2065, 2105) write only to the host, so the select, filter input and row elements keep their identity",
+    "State-parity audit: cfg() reads fallback rows live from the DOM at save time, so dropping the old mutateFallback full re-render loses no save-relevant state; chip visibility for other fallback rows depends only on their own selects, which a single row's model change cannot alter",
+    "Layout audit: no CSS rule targets .rp-tag, .rp-stale-host or .fb-row, so wrapping the chip in an inline span is layout-neutral"
+  ],
+  "unverified": [
+    "Real-browser keyboard behavior (arrow-key model changes keeping focus) is verified through DOM-identity assertions in the string-based vm harness, not by observing a live browser session",
+    "The stale-chip refresh after a full load()/renderPanels cycle and the table view rendering were only checked by reading the render paths and the passing suite, not exercised by new dedicated tests"
+  ],
+  "notes": "Reviewed exactly git diff 4e26d01e4d586c66bcdf224844b669a5cde15c53..2252125873aeb763ecc480c093f330a18ae242bd.\nThe fix is the minimal correct shape: a stable <span data-stale-host> wrapper is added at every site that renders a stale chip, and the primary and fallback model change handlers now replace only that host's innerHTML instead of re-rendering the whole model field (base rebuilt modelFieldHTML, destroying the filter input and the focused select) or the whole fallback field (base called mutateFallback(() => {}), rebuilding every row). The fallback handler body otherwise matches its pre-branch shape (userEdited + markDirty, verified against b172b201), plus the targeted host refresh. The provider-change handler correctly keeps its full rebuild (a provider change legitimately re-scopes the model list) and now wraps its chip in the host so a subsequent model change still finds one. Acceptance criteria are each covered by an assertion: control and filter identity and filter text (extended + new primary tests), row identity and untouched other row (extended fallback test), chip appears only while the selection equals the stale entry for primary and fallback, provider change/override hint/placeholder/stale-reset covered by the 61 pre-existing tests that still pass, and no new network call is asserted. All three fix-asserting tests were shown to fail against the base implementation, so they genuinely pin the fix.\nIndependent review conducted per docs/review-verdict.md and the karpathy-guidelines skill; no merge or push performed."
+}
