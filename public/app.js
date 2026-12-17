@@ -11417,12 +11417,14 @@ function paintTabBadge(name, count, label) {
 }
 
 function paintProjectsTabBadge() {
-  if (!S || !Array.isArray(S.scan?.projects)) { paintTabBadge('projects', 0, 'projects with pending changes'); return; }
+  if (!S || !Array.isArray(S.scan?.projects)) { A2M_LAST_PENDING_PROJECTS = 0; paintTabBadge('projects', 0, 'projects with pending changes'); return; }
   let n = 0;
   for (const p of S.scan.projects) {
     const cfg = (S.strategy.projects || {})[p.name] || { apply: false };
     if (projectHasPending(p, cfg)) n++;
   }
+  // Last pending-projects count; read by the command palette facts (T5a).
+  A2M_LAST_PENDING_PROJECTS = n;
   paintTabBadge('projects', n, 'projects with pending changes');
 }
 
@@ -11495,6 +11497,73 @@ function syncHeaderMenuExpanded() {
   if (menu && menu.addEventListener) menu.addEventListener('toggle', syncHeaderMenuExpanded);
   syncHeaderMenuExpanded();
 })();
+
+// Command palette (T5a): Ctrl+K / Cmd+K section launcher. Entries, filtering
+// and the dialog live in public/palette.js; this block only joins the page's
+// existing facts (the same numbers the tab badges already use) to go().
+// Everything guards for the palette scripts being absent, so the dashboard
+// keeps working without them. `var` (not `let`): showTab() can call the badge
+// painters during script evaluation, before this block runs.
+var A2M_LAST_DECISIONS = 0;
+var A2M_LAST_PENDING_PROJECTS = 0;
+
+function palettePlatform() {
+  const shell = window.__OA2M__;
+  if (shell && shell.platform) return shell.platform;
+  try {
+    if (/^mac/i.test(navigator.platform || '')) return 'macos';
+  } catch { /* fall through to the Ctrl default */ }
+  return 'other';
+}
+
+function paletteFacts() {
+  let attention = 0;
+  try { attention = dashAttentionIds().length; } catch { attention = 0; }
+  return { decisions: A2M_LAST_DECISIONS, pendingProjects: A2M_LAST_PENDING_PROJECTS, attentionAgents: attention };
+}
+
+function paletteGo(entry) {
+  if (!entry) return;
+  const t = hashTarget('#' + entry.tab);
+  showTab(t.tab, true, t.mode);
+  if (!entry.target) return;
+  const el = document.getElementById(entry.target);
+  if (!el) return;
+  let reduced = false;
+  try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch { /* smooth by default */ }
+  try {
+    el.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
+  } catch { try { el.scrollIntoView(); } catch { /* staying put is fine */ } }
+  const head = (el.matches && /^(H1|H2|H3)$/.test(el.tagName || '') && el) ||
+    (el.querySelector ? el.querySelector('h1,h2,h3') : null);
+  const focusEl = head || el;
+  try {
+    if (focusEl && !focusEl.hasAttribute('tabindex')) focusEl.setAttribute('tabindex', '-1');
+    if (focusEl && focusEl.focus) focusEl.focus({ preventScroll: true });
+  } catch { try { if (focusEl && focusEl.focus) focusEl.focus(); } catch { /* focus is a nicety */ } }
+}
+
+let A2M_PALETTE_CTL = null;
+function paletteOpen() {
+  if (typeof A2M_PALETTE === 'undefined' || !A2M_PALETTE) return;
+  if (!A2M_PALETTE_CTL) {
+    try {
+      A2M_PALETTE_CTL = A2M_PALETTE.mount({ facts: paletteFacts, go: paletteGo, platform: palettePlatform() });
+    } catch { return; }
+  }
+  try { A2M_PALETTE_CTL.open(); } catch { /* the dashboard stays usable */ }
+}
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('keydown', (e) => {
+    try {
+      if (typeof A2M_PALETTE !== 'undefined' && A2M_PALETTE && A2M_PALETTE.openKey(e, palettePlatform())) {
+        e.preventDefault();
+        paletteOpen();
+      }
+    } catch { /* never break typing when the palette is unavailable */ }
+  });
+}
 
 let ARCH_RESIZE = null;
 initTheme();
@@ -12020,7 +12089,9 @@ function renderNeedsOperator() {
   const counts = available ? LIVE.countsFor(store, scope) : null;
   const model = needsOperatorModel(review, counts, available);
   el.innerHTML = needsOperatorHtml(model);
-  paintTabBadge('dashboard', available ? model.decisions : 0, 'decisions need review');
+  // Last needs-operator count; read by the command palette facts (T5a).
+  A2M_LAST_DECISIONS = available ? model.decisions : 0;
+  paintTabBadge('dashboard', A2M_LAST_DECISIONS, 'decisions need review');
 }
 
 function renderDashKPIs() {

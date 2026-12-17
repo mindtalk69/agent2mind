@@ -1,0 +1,267 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+await import('../public/section-icons.js');
+await import('../public/palette.js');
+
+const ICONS = globalThis.A2M_ICONS;
+const PAL = globalThis.A2M_PALETTE;
+const { ENTRIES, openKey, filter, statusFor, pushRecent, readRecents } = PAL;
+
+const readPublic = (file) => readFileSync(new URL('../public/' + file, import.meta.url), 'utf8');
+const ids = (list) => list.map((e) => e.id);
+
+// ---------- ENTRIES: the exact section table from the T5a brief ----------
+
+test('ENTRIES lists every section and sub-section in order', () => {
+  assert.deepEqual(
+    ENTRIES.map((e) => [e.id, e.tab, e.target]),
+    [
+      ['dashboard', 'dashboard', ''],
+      ['needs-op', 'dashboard', 'needs-op'],
+      ['fleet-map', 'dashboard', 'dash-map'],
+      ['live-activity', 'dashboard', 'dash-live'],
+      ['agents', 'dashboard', 'dash-agents'],
+      ['why-breaks', 'dashboard', 'dash-why'],
+      ['spend', 'dashboard', 'dash-spend'],
+      ['fleet', 'fleet', ''],
+      ['providers', 'providers', ''],
+      ['projects', 'projects', ''],
+      ['apply', 'projects', 'projects-apply'],
+      ['tooling', 'tooling', ''],
+      ['architecture', 'architecture', ''],
+      ['settings', 'settings', ''],
+      ['roles', 'settings', 'settings-roles']
+    ]
+  );
+  for (const e of ENTRIES) {
+    assert.ok(e.label && typeof e.label === 'string', e.id + ' needs a label');
+    assert.ok(Array.isArray(e.keywords) && e.keywords.length > 0, e.id + ' needs keywords');
+  }
+});
+
+// ---------- openKey: Ctrl+K, Cmd+K on macOS, same rules as tab-shortcuts ----------
+
+const ctrlK = (over = {}) => ({ key: 'k', ctrlKey: true, ...over });
+const cmdK = (over = {}) => ({ key: 'k', metaKey: true, ...over });
+
+test('openKey accepts the platform modifier only', () => {
+  assert.equal(openKey(ctrlK(), 'windows'), true);
+  assert.equal(openKey(ctrlK(), 'linux'), true);
+  assert.equal(openKey(ctrlK(), 'other'), true);
+  assert.equal(openKey({ key: 'K', ctrlKey: true }, 'windows'), true);
+  assert.equal(openKey(cmdK(), 'macos'), true);
+  assert.equal(openKey({ key: 'K', metaKey: true }, 'macos'), true);
+  assert.equal(openKey(ctrlK(), 'macos'), false);
+  assert.equal(openKey(cmdK(), 'windows'), false);
+  assert.equal(openKey({ key: 'k', ctrlKey: true, metaKey: true }, 'windows'), false);
+});
+
+test('openKey ignores other keys and handled events', () => {
+  for (const event of [
+    ctrlK({ shiftKey: true }),
+    ctrlK({ altKey: true }),
+    ctrlK({ key: 'j' }),
+    ctrlK({ key: 'k', defaultPrevented: true }),
+    ctrlK({ key: 'k', isComposing: true }),
+    { key: 'k' },
+    {},
+    undefined
+  ]) {
+    assert.equal(openKey(event, 'windows'), false, JSON.stringify(event));
+  }
+  assert.equal(openKey(cmdK({ shiftKey: true }), 'macos'), false);
+  assert.equal(openKey(cmdK({ key: 'k', defaultPrevented: true }), 'macos'), false);
+});
+
+// ---------- filter: recents first, prefix before substring, stable ----------
+
+test('empty query keeps entry order; recents move first without duplicates', () => {
+  assert.deepEqual(ids(filter(ENTRIES, '')), ids(ENTRIES));
+  assert.deepEqual(ids(filter(ENTRIES, '', [])), ids(ENTRIES));
+  assert.deepEqual(
+    ids(filter(ENTRIES, '', ['spend', 'fleet'])),
+    ['spend', 'fleet', ...ids(ENTRIES).filter((id) => id !== 'spend' && id !== 'fleet')]
+  );
+  assert.deepEqual(
+    ids(filter(ENTRIES, '', ['nope', 'spend', 'spend'])),
+    ['spend', ...ids(ENTRIES).filter((id) => id !== 'spend')]
+  );
+});
+
+test('prefix matches come before substring matches, stable within groups', () => {
+  // providers/projects/roles match 'pro' by label or keyword prefix;
+  // needs-op only contains it inside the 'approval' keyword, so it sorts last
+  // even though it is the earliest entry of the four.
+  assert.deepEqual(ids(filter(ENTRIES, 'pro')), ['providers', 'projects', 'roles', 'needs-op']);
+  assert.deepEqual(ids(filter(ENTRIES, 'fleet')), ['fleet-map', 'fleet']);
+  assert.deepEqual(ids(filter(ENTRIES, 'FLEET')), ids(filter(ENTRIES, 'fleet')));
+  assert.deepEqual(ids(filter(ENTRIES, 'tokens')), ['spend']);
+  assert.deepEqual(ids(filter(ENTRIES, 'zzz-no-match')), []);
+  assert.deepEqual(ids(filter(ENTRIES, 'AGENTS')), ['agents', 'fleet']);
+});
+
+test('filter does not mutate the entry list', () => {
+  const before = JSON.stringify(ENTRIES);
+  filter(ENTRIES, 'pro', ['needs-op']);
+  filter(ENTRIES, '', ['spend']);
+  assert.equal(JSON.stringify(ENTRIES), before);
+});
+
+// ---------- statusFor: only the three sections with a signal ----------
+
+test('statusFor maps each fact to exactly one rule', () => {
+  const full = { decisions: 2, pendingProjects: 1, attentionAgents: 4 };
+  assert.deepEqual(statusFor('dashboard', full), { level: 'attention', count: 2 });
+  assert.deepEqual(statusFor('needs-op', full), { level: 'attention', count: 2 });
+  assert.deepEqual(statusFor('projects', full), { level: 'attention', count: 1 });
+  assert.deepEqual(statusFor('fleet', full), { level: 'attention', count: 4 });
+  // Decisions never light up projects or fleet, and vice versa.
+  assert.deepEqual(statusFor('projects', { decisions: 9 }), { level: '', count: 0 });
+  assert.deepEqual(statusFor('fleet', { decisions: 9 }), { level: '', count: 0 });
+  assert.deepEqual(statusFor('dashboard', { pendingProjects: 9, attentionAgents: 9 }), { level: '', count: 0 });
+  for (const id of ['fleet-map', 'live-activity', 'agents', 'why-breaks', 'spend', 'providers', 'apply', 'tooling', 'architecture', 'settings', 'roles']) {
+    assert.deepEqual(statusFor(id, full), { level: '', count: 0 }, id + ' must show no dot');
+  }
+});
+
+test('statusFor treats zero and unknown facts as no dot', () => {
+  assert.deepEqual(statusFor('dashboard', { decisions: 0 }), { level: '', count: 0 });
+  assert.deepEqual(statusFor('projects', { pendingProjects: 0 }), { level: '', count: 0 });
+  assert.deepEqual(statusFor('fleet', { attentionAgents: 0 }), { level: '', count: 0 });
+  for (const facts of [{}, undefined, null, { decisions: '3' }, { decisions: NaN }, {}]) {
+    assert.deepEqual(statusFor('dashboard', facts), { level: '', count: 0 });
+    assert.deepEqual(statusFor('projects', facts), { level: '', count: 0 });
+    assert.deepEqual(statusFor('fleet', facts), { level: '', count: 0 });
+  }
+  assert.deepEqual(statusFor('unknown-id', { decisions: 5 }), { level: '', count: 0 });
+});
+
+// ---------- pushRecent: dedupe, cap, persistence guarded ----------
+
+test('pushRecent moves to front, dedupes, and caps the list', () => {
+  assert.deepEqual(pushRecent([], 'a'), ['a']);
+  assert.deepEqual(pushRecent(['a', 'b'], 'c'), ['c', 'a', 'b']);
+  assert.deepEqual(pushRecent(['a', 'b'], 'a'), ['a', 'b']);
+  assert.deepEqual(pushRecent(['a', 'a', 'b'], 'b'), ['b', 'a']);
+  assert.deepEqual(pushRecent(['a', 'b', 'c'], 'd', 2), ['d', 'a']);
+  assert.deepEqual(pushRecent(null, 'a'), ['a']);
+  assert.deepEqual(pushRecent(['a'], 'b', 0), []);
+  const six = pushRecent(['a', 'b', 'c', 'd', 'e'], 'f');
+  assert.equal(six.length, 5);
+  assert.deepEqual(six, ['f', 'a', 'b', 'c', 'd']);
+});
+
+test('pushRecent does not mutate its input and uses the recent key', () => {
+  const list = ['a', 'b'];
+  pushRecent(list, 'c');
+  assert.deepEqual(list, ['a', 'b']);
+  assert.equal(PAL.RECENT_KEY, 'a2m-palette-recent');
+  assert.deepEqual(readRecents(), []);
+});
+
+// ---------- icons: one consistent outline set, a dot for unknowns ----------
+
+const REQUIRED_ATTRS = [
+  'viewBox="0 0 24 24"',
+  'fill="none"',
+  'stroke="currentColor"',
+  'stroke-width="1.75"',
+  'stroke-linecap="round"',
+  'stroke-linejoin="round"',
+  'aria-hidden="true"'
+];
+
+test('every entry has an icon; the whole set shares the svg contract', () => {
+  assert.deepEqual([...ICONS.names].sort(), ids(ENTRIES).slice().sort());
+  for (const id of ids(ENTRIES)) {
+    const s = ICONS.svg(id);
+    assert.ok(s.startsWith('<svg '), id);
+    assert.ok(s.endsWith('</svg>'), id);
+    assert.equal(s.split('<svg').length - 1, 1, id + ' must be a single svg');
+    assert.equal(s.split('</svg>').length - 1, 1, id + ' must be a single svg');
+    for (const attr of REQUIRED_ATTRS) assert.ok(s.includes(attr), id + ' misses ' + attr);
+    assert.ok(!s.includes('<text'), id + ' must have no text');
+    assert.ok(!s.match(/#[0-9a-fA-F]{3,8}\b/), id + ' must have no colour');
+    const shapes = s.match(/<(path|circle|rect|line|polyline|polygon|ellipse)\b/g) || [];
+    assert.ok(shapes.length >= 1 && shapes.length <= 4, id + ' has ' + shapes.length + ' shapes');
+  }
+});
+
+test('unknown icons return a neutral dot and never throw', () => {
+  for (const name of ['unknown', 'nope', '', null, undefined]) {
+    const s = ICONS.svg(name);
+    assert.ok(s.startsWith('<svg '));
+    assert.ok(s.includes('<circle'), 'unknown icon should be a dot');
+  }
+});
+
+// ---------- page contract: targets, hooks, wiring, no new fetching ----------
+
+test('every non-empty target exists as an id in index.html', () => {
+  const html = readPublic('index.html');
+  for (const e of ENTRIES) {
+    if (!e.target) continue;
+    assert.ok(html.includes('id="' + e.target + '"'), e.id + ' target #' + e.target + ' missing');
+  }
+});
+
+test('index.html loads the palette styles and scripts before app.js', () => {
+  const html = readPublic('index.html');
+  const cssLink = html.indexOf('<link rel="stylesheet" href="/palette.css" />');
+  const titlebarCss = html.indexOf('<link rel="stylesheet" href="/titlebar.css" />');
+  const iconsTag = html.indexOf('<script src="/section-icons.js" defer></script>');
+  const paletteTag = html.indexOf('<script src="/palette.js" defer></script>');
+  const tabkeysTag = html.indexOf('<script src="/tab-shortcuts.js" defer></script>');
+  const appTag = html.indexOf('<script src="/app.js" defer></script>');
+  assert.ok(cssLink !== -1 && titlebarCss !== -1 && cssLink > titlebarCss);
+  for (const tag of [iconsTag, paletteTag]) assert.ok(tag !== -1);
+  assert.ok(tabkeysTag < iconsTag && iconsTag < paletteTag && paletteTag < appTag);
+});
+
+test('palette.css uses tokens only, glass behind @supports, no motion when reduced', () => {
+  const css = readPublic('palette.css');
+  assert.ok(!css.match(/#[0-9a-fA-F]{3,8}\b/), 'no hex values allowed');
+  assert.ok(!css.includes('backdrop-filter: blur') || css.includes('@supports'), 'glass blur needs @supports');
+  assert.match(css, /@supports\s*\(backdrop-filter:/);
+  for (const token of ['--surface', '--border', '--input-bg', '--text-primary', '--mono', '--glow-selection', '--dur-base', '--ease-spring']) {
+    assert.ok(css.includes('var(' + token + ')'), 'missing token ' + token);
+  }
+  assert.match(css, /border:\s*var\(--border-w\)\s+solid\s+var\(--border\)/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  const reduced = css.slice(css.indexOf('prefers-reduced-motion'));
+  assert.ok(reduced.includes('transition: none') && reduced.includes('animation: none'));
+  assert.ok(css.includes('.a2m-palette-backdrop[hidden]'));
+});
+
+test('app.js wiring opens the palette on Ctrl/Cmd+K with page facts', () => {
+  const app = readPublic('app.js');
+  assert.ok(app.includes('A2M_PALETTE.openKey'));
+  assert.ok(app.includes('A2M_LAST_DECISIONS'));
+  assert.ok(app.includes('A2M_LAST_PENDING_PROJECTS'));
+  assert.ok(app.includes('dashAttentionIds().length'));
+  assert.ok(app.includes("hashTarget('#' + entry.tab)"));
+  assert.ok(app.includes('prefers-reduced-motion'));
+  assert.ok(app.includes('a2m-palette-recent') === false, 'the storage key lives in palette.js, not app.js');
+});
+
+test('the palette adds no server endpoint and no fetching', () => {
+  for (const file of ['palette.js', 'section-icons.js']) {
+    const src = readPublic(file);
+    assert.ok(!src.includes('fetch('), file + ' must not fetch');
+  }
+  const app = readPublic('app.js');
+  const wiringStart = app.indexOf('Command palette (T5a)');
+  const wiringEnd = app.indexOf('let ARCH_RESIZE', wiringStart);
+  const wiring = app.slice(wiringStart, wiringEnd === -1 ? undefined : wiringEnd);
+  assert.ok(wiringStart !== -1 && wiringEnd !== -1, 'palette wiring block missing');
+  assert.ok(!wiring.includes('fetch('), 'palette wiring must not fetch');
+});
+
+test('mount is exported and stays inert without a DOM', () => {
+  assert.equal(typeof PAL.mount, 'function');
+  const ctl = PAL.mount({ facts: () => ({}), go: () => {} });
+  assert.equal(ctl.open(), false);
+  assert.equal(ctl.isOpen(), false);
+});
