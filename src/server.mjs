@@ -840,7 +840,12 @@ const server = http.createServer(async (req, res) => {
       // {id, deployment, ...} rows); a row without models is an empty list, not
       // a synthesized catalog.
       const providers = PR.loadProviders().providers.map((p) => ({ id: p.id, kind: p.kind, label: p.label, endpoint: p.endpoint, models: Array.isArray(p.models) ? p.models : [] }));
-      return json(res, 200, { ok: true, roles: roles.roles, defaults: RC.DEFAULT_ROLES, rolesConfigured: RC.rolesConfigured(roles.roles), providers, reviewerPolicies: RC.REVIEWER_POLICIES });
+      const stale = {};
+      for (const [id, cfg] of Object.entries(roles.roles)) {
+        const entries = RV.staleRoleEntries(id, cfg, providers);
+        if (entries.length) stale[id] = entries;
+      }
+      return json(res, 200, { ok: true, roles: roles.roles, defaults: RC.DEFAULT_ROLES, rolesConfigured: RC.rolesConfigured(roles.roles), providers, reviewerPolicies: RC.REVIEWER_POLICIES, stale });
     }
     // S4: the complete saved global roles document (roles map plus stored
     // orchestrator/decision/reviewer profiles and their defaults), exactly as

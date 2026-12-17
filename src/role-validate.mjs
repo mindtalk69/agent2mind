@@ -156,15 +156,61 @@ export function validateProjectOrchestrator({ policy = {}, lanes = [] } = {}, ro
   return { ok: errors.length === 0, errors, owner };
 }
 
+function registryIssue(providers, entry) {
+  const { kind, provider, model } = entry;
+  const label = `fallback ${provider || '(no provider)'}:${model}`;
+  const row = providers.find((p) => p && p.id === provider);
+  if (!row) return {
+    entry: { ...entry, reason: 'provider-not-registered' },
+    message: kind === 'primary' ? `provider "${provider}" is not registered` : `${label}: provider is not registered`
+  };
+  if (!model || /\s/.test(model)) return null;
+  const refs = providerModelRefs(row);
+  if (!refs.length || refs.includes(model)) return null;
+  const shown = refs.slice(0, 12).join(', ');
+  return {
+    entry: { ...entry, reason: 'model-not-registered' },
+    message: kind === 'primary'
+      ? `model "${model}" is not registered for provider "${provider}" (registered: ${shown}${refs.length > 12 ? `, +${refs.length - 12} more` : ''})`
+      : `${label}: model is not registered for provider "${provider}"`
+  };
+}
+
+function recordRegistryIssue({ errors, warnings, stale }, issue, savedEntries) {
+  if (!issue) return;
+  const { entry, message } = issue;
+  if (savedEntries.some((saved) => saved?.provider === entry.provider && saved?.model === entry.model)) {
+    warnings.push(`${message} (unchanged saved entry)`);
+    stale.push(entry);
+  } else {
+    errors.push(message);
+  }
+}
+
+export function staleRoleEntries(roleId, cfg = {}, providers = []) {
+  const { provider, model, fallback } = normalizeRole(roleId, cfg);
+  const entries = fallback.map((entry, index) => ({ kind: 'fallback', index, ...entry }));
+  if (provider) entries.unshift({ kind: 'primary', provider, model });
+  const stale = [];
+  for (const entry of entries) {
+    if (entry.provider === NATIVE_PROVIDER || (roleId === 'orchestrator' && entry.provider !== 'anthropic')) continue;
+    const issue = registryIssue(providers, entry);
+    if (issue) stale.push(issue.entry);
+  }
+  return stale;
+}
+
 // Server-side gate for POST /api/roles/apply: the role must be a known role, the
 // provider a registered one, and the model either one of the ids the provider's
 // registry row lists or — when the row lists none — any well-formed string.
-// One distinct error per failed condition; fails closed.
-export function validateRoleAssignment(roleId, cfg = {}, providers = [], { agents = [] } = {}) {
-  const errors = [];
+// Registry drift on an unchanged saved entry is reported as a warning.
+export function validateRoleAssignment(roleId, cfg = {}, providers = [], { agents = [], saved } = {}) {
+  const diagnostics = { errors: [], warnings: [], stale: [] };
+  const { errors, warnings, stale } = diagnostics;
   if (!ROLES.includes(roleId)) errors.push(`unknown role "${roleId}" (expected one of: ${ROLES.join(', ')})`);
   const provider = typeof cfg.provider === 'string' ? cfg.provider.trim() : '';
   const model = typeof cfg.model === 'string' ? cfg.model.trim() : '';
+  const incompatible = roleId === 'orchestrator' && provider && provider !== 'anthropic' && provider !== NATIVE_PROVIDER;
   if (!provider) errors.push('provider is required');
   if (!model) errors.push('model is required');
   else if (/\s/.test(model)) errors.push('model must not contain whitespace');
@@ -173,33 +219,28 @@ export function validateRoleAssignment(roleId, cfg = {}, providers = [], { agent
       if (roleId !== 'reviewer') errors.push(nativeOnlyError);
       else if (model && !/\s/.test(model) && !nativeAgentFor(model, agents)) errors.push(nativeMissingError(model));
     } else {
-      const row = providers.find((p) => p && p.id === provider);
-      if (!row) errors.push(`provider "${provider}" is not registered`);
-      else if (model && !/\s/.test(model)) {
-        const refs = providerModelRefs(row);
-        if (refs.length && !refs.includes(model)) {
-          const shown = refs.slice(0, 12).join(', ');
-          errors.push(`model "${model}" is not registered for provider "${provider}" (registered: ${shown}${refs.length > 12 ? `, +${refs.length - 12} more` : ''})`);
-        }
-      }
+      const issue = registryIssue(providers, { kind: 'primary', provider, model });
+      recordRegistryIssue(diagnostics, issue, incompatible ? [] : [saved]);
     }
   }
   // Runtime fit: Claude Code runs Anthropic models only (incident 2026-11-27: the Settings tab
   // wrote gpt-6.1-sol into ~/.claude/settings.json).
-  if (roleId === 'orchestrator' && provider && provider !== 'anthropic' && provider !== NATIVE_PROVIDER) {
+  if (incompatible) {
     errors.push(`orchestrator runs in Claude Code, which runs Anthropic models only (provider "${provider}")`);
   }
-  const extra = validateEffortAndFallback(roleId, { ...cfg, provider, model }, providers, { agents });
+  const extra = validateEffortAndFallback(roleId, { ...cfg, provider, model }, providers, { agents, saved });
   errors.push(...extra.errors);
-  return { ok: errors.length === 0, errors, roleId, provider, model, reasoningEffort: extra.reasoningEffort, fallback: extra.fallback };
+  warnings.push(...extra.warnings);
+  stale.push(...extra.stale);
+  return { ok: errors.length === 0, ...diagnostics, roleId, provider, model, reasoningEffort: extra.reasoningEffort, fallback: extra.fallback };
 }
 
 // Pure T20 apply gate. It only evaluates supplied evidence; callers own probing,
 // JEV requests, persistence, and writes.
 export function validateRoleApply(roleId, cfg = {}, providers = [], {
-  agents = [], test = null, jev = null, override = null, now = Date.now(), testMaxAgeMs = 10 * 60 * 1000
+  agents = [], saved, test = null, jev = null, override = null, now = Date.now(), testMaxAgeMs = 10 * 60 * 1000
 } = {}) {
-  const assignment = validateRoleAssignment(roleId, cfg, providers, { agents });
+  const assignment = validateRoleAssignment(roleId, cfg, providers, { agents, saved });
   const errors = [...assignment.errors];
   const model = assignment.model;
   const provider = assignment.provider;
@@ -229,14 +270,17 @@ export function validateRoleApply(roleId, cfg = {}, providers = [], {
     : null;
   const checks = { assignment: assignment.ok, minClass, liveTest, jev: jevPasses };
   const blocked = errors.length > 0;
-  return { ok: !blocked, blocked, checks, errors, override: recordedOverride };
+  const { warnings, stale } = assignment;
+  return { ok: !blocked, blocked, checks, errors, override: recordedOverride,
+    ...(warnings.length ? { warnings, stale } : {}) };
 }
 
 // T20 effort + fallback check. Effort must be one of the values the role's runtime supports
 // (role-capabilities.mjs); each fallback must be a registered provider and, when that provider
 // lists models, one of them. Unset effort / empty fallback are always valid.
-export function validateEffortAndFallback(roleId, cfg = {}, providers = [], { agents = [] } = {}) {
-  const errors = [];
+export function validateEffortAndFallback(roleId, cfg = {}, providers = [], { agents = [], saved } = {}) {
+  const diagnostics = { errors: [], warnings: [], stale: [] };
+  const { errors } = diagnostics;
   const provider = typeof cfg.provider === 'string' ? cfg.provider.trim() : '';
   const model = typeof cfg.model === 'string' ? cfg.model.trim() : '';
   const caps = roleCapabilities(roleId, { provider, model });
@@ -257,7 +301,9 @@ export function validateEffortAndFallback(roleId, cfg = {}, providers = [], { ag
   if (fallback.length && caps.fallback !== 'models') {
     errors.push(caps.fallback === 'fixed' ? `${roleId} has a fixed fallback (MS Decision); fallback models are not used` : `${roleId} has no fallback`);
   }
-  for (const f of fallback) {
+  // Resolve legacy string entries using their own saved primary provider.
+  const savedFallback = saved ? normalizeRole(roleId, saved).fallback : [];
+  for (const [index, f] of fallback.entries()) {
     const label = `fallback ${f.provider || '(no provider)'}:${f.model}`;
     if (f.provider === NATIVE_PROVIDER) {
       if (roleId !== 'reviewer') errors.push(`${label}: ${nativeOnlyError}`);
@@ -265,12 +311,10 @@ export function validateEffortAndFallback(roleId, cfg = {}, providers = [], { ag
       continue;
     }
     if (roleId === 'orchestrator' && f.provider !== 'anthropic') { errors.push(`${label}: Claude Code runs Anthropic models only`); continue; }
-    const row = providers.find((p) => p && p.id === f.provider);
-    if (!row) { errors.push(`${label}: provider is not registered`); continue; }
-    const refs = providerModelRefs(row);
-    if (refs.length && !refs.includes(f.model)) errors.push(`${label}: model is not registered for provider "${f.provider}"`);
+    const issue = registryIssue(providers, { kind: 'fallback', index, ...f });
+    recordRegistryIssue(diagnostics, issue, savedFallback);
   }
-  return { ok: errors.length === 0, errors, reasoningEffort: effort, fallback };
+  return { ok: errors.length === 0, ...diagnostics, reasoningEffort: effort, fallback };
 }
 
 // Non-network validation against the provider registry + key vault. A ready scanned

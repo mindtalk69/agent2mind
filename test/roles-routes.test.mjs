@@ -111,6 +111,7 @@ before(async () => {
   fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [
     { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', endpoint: 'https://anthropic.invalid/v1', models: [...opusModels, 'claude-sonnet-5-5'].map((id) => ({ id })), auth: { mode: 'api-key' } },
     { id: 'listed', label: 'Listed', kind: 'custom-openai', endpoint: `${providerBase}/listed/v1`, models: listedModels, auth: { mode: 'api-key' } },
+    { id: 'openrouter', label: 'OpenRouter', kind: 'openrouter', endpoint: 'https://openrouter.invalid/api/v1', models: ['google/gemini-3.1-flash-lite'], auth: { mode: 'api-key' } },
     { id: 'free', label: 'Free', kind: 'custom-openai', endpoint: `${providerBase}/free/v1`, models: [], auth: { mode: 'api-key' } },
     { id: 'sumopod', label: 'SumoPod', kind: 'sumopod', endpoint: 'https://sumopod.invalid/v1', auth: { mode: 'api-key' } },
     { id: 'legacy', label: 'Legacy', kind: 'custom-openai', endpoint: 'https://legacy.invalid/v1', auth: { mode: 'api-key' } }
@@ -738,4 +739,27 @@ test('role Apply queue removes the tail only when that role becomes idle', async
   assert.deepEqual(removed, [role]);
   await assert.rejects(queue.run(role, () => { throw new Error('last failed'); }), /last failed/);
   assert.deepEqual(removed, [role, role]);
+});
+
+test('GET flags a saved stale fallback and Apply returns its warning', async (t) => {
+  const original = fs.existsSync(rolesFile) ? fs.readFileSync(rolesFile) : null;
+  t.after(() => {
+    if (original) fs.writeFileSync(rolesFile, original);
+    else fs.rmSync(rolesFile, { force: true });
+  });
+  const fallback = { provider: 'openrouter', model: 'google/gemini-2.5-flash' };
+  const hermes = { provider: 'listed', model: 'dep-a', fallback: [fallback] };
+  fs.writeFileSync(rolesFile, JSON.stringify({ roles: { hermes } }));
+  const stale = [{ kind: 'fallback', index: 0, ...fallback, reason: 'model-not-registered' }];
+
+  const payload = await (await get('/api/roles')).json();
+  assert.deepEqual(payload.stale, { hermes: stale });
+
+  const res = await testAndApply('hermes', hermes.provider, hermes.model);
+  const applied = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(applied));
+  assert.equal(applied.ok, true);
+  assert.deepEqual(applied.checks, checks);
+  assert.deepEqual(applied.stale, stale);
+  assert.match(applied.warnings[0], /gemini-2.5-flash.*model is not registered/);
 });

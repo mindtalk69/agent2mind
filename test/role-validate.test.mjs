@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validateRoleConfig, testRoleConnection, validateEffortAndFallback, validateRoleAssignment, nativeAgentFor } from '../src/role-validate.mjs';
+import { validateRoleConfig, testRoleConnection, validateEffortAndFallback, validateRoleAssignment, nativeAgentFor, staleRoleEntries } from '../src/role-validate.mjs';
 import { validateOrchestratorProfile, validateOrchestratorProfiles, validateProjectOrchestrator } from '../src/role-validate.mjs';
 
 const provider = { id: 'deepseek', kind: 'custom-openai', endpoint: 'https://api.deepseek.com/v1', auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } };
@@ -78,6 +78,63 @@ test('validateEffortAndFallback names a malformed fallback entry instead of drop
     assert.equal(v.ok, false, JSON.stringify(bad));
     assert.match(v.errors.join('\n'), /fallback entry 2: model must be/);
   }
+});
+
+const driftedModel = 'google/gemini-2.5-flash';
+const activeModel = 'google/gemini-3.1-flash-lite';
+const registry = [{ id: 'openrouter', models: [{ deployment: activeModel }] }, { id: 'free', models: [] }];
+const savedHermes = { provider: 'openrouter', model: activeModel, fallback: [driftedModel, { provider: 'free', model: 'other' }] };
+const staleFallback = { kind: 'fallback', index: 0, provider: 'openrouter', model: driftedModel, reason: 'model-not-registered' };
+
+test('unchanged fallback membership failures warn, including after reordering', () => {
+  assert.equal(validateRoleAssignment('hermes', savedHermes, registry).ok, false);
+  const options = { saved: savedHermes };
+  const v = validateEffortAndFallback('hermes', savedHermes, registry, options);
+  assert.equal(v.ok, true);
+  assert.match(v.warnings[0], /fallback openrouter:google\/gemini-2.5-flash: model is not registered/);
+  assert.deepEqual(v.stale, [staleFallback]);
+
+  const reordered = { ...savedHermes, fallback: [savedHermes.fallback[1], { provider: 'openrouter', model: driftedModel }] };
+  const assignment = validateRoleAssignment('hermes', reordered, registry, options);
+  assert.equal(assignment.ok, true);
+  assert.deepEqual(assignment.warnings, v.warnings);
+  assert.deepEqual(assignment.stale, [{ ...staleFallback, index: 1 }]);
+});
+
+test('registry drift cannot excuse changes to a provider, model or entry kind', () => {
+  const stalePrimary = { provider: 'removed', model: 'removed-primary', fallback: [] };
+  for (const [saved, cfg, error] of [
+    [savedHermes, { ...savedHermes, model: driftedModel }, /^model .* is not registered/],
+    [savedHermes, { ...savedHermes, fallback: [...savedHermes.fallback, 'new-model'] }, /fallback openrouter:new-model/],
+    [savedHermes, { ...savedHermes, fallback: ['replacement'] }, /fallback openrouter:replacement/],
+    [savedHermes, { ...savedHermes, fallback: [{ provider: 'removed', model: driftedModel }] }, /fallback removed:.*provider is not registered/],
+    [savedHermes, { ...savedHermes, provider: 'removed' }, /fallback removed:.*provider is not registered/],
+    [stalePrimary, { ...savedHermes, fallback: [stalePrimary] }, /fallback removed:removed-primary/],
+    [stalePrimary, { ...stalePrimary, provider: 'different' }, /provider "different" is not registered/],
+    [stalePrimary, { ...stalePrimary, model: 'different' }, /provider "removed" is not registered/]
+  ]) {
+    const v = validateRoleAssignment('hermes', cfg, registry, { saved });
+    assert.equal(v.ok, false, JSON.stringify(cfg));
+    assert.ok(v.errors.some((message) => error.test(message)), v.errors.join('\n'));
+  }
+  const unchanged = validateRoleAssignment('hermes', stalePrimary, registry, { saved: stalePrimary });
+  assert.equal(unchanged.ok, true);
+  assert.match(unchanged.warnings[0], /provider "removed" is not registered/);
+  assert.deepEqual(unchanged.stale, [{ kind: 'primary', provider: 'removed', model: 'removed-primary', reason: 'provider-not-registered' }]);
+});
+
+test('staleRoleEntries reports registry drift and skips native and non-Anthropic orchestrator entries', () => {
+  const missingPrimary = { ...savedHermes, model: 'old-primary' };
+  assert.deepEqual(staleRoleEntries('hermes', missingPrimary, registry), [
+    { kind: 'primary', provider: 'openrouter', model: 'old-primary', reason: 'model-not-registered' },
+    staleFallback
+  ]);
+  assert.deepEqual(staleRoleEntries('reviewer', { provider: 'native', model: 'hy3', fallback: ['other'] }, registry), []);
+  assert.deepEqual(staleRoleEntries('orchestrator', missingPrimary, registry), []);
+  const invalid = validateRoleAssignment('orchestrator', missingPrimary, registry, { saved: missingPrimary });
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.errors.join('\n'), /Anthropic models only/);
+  assert.deepEqual(invalid.stale, []);
 });
 
 // Provider "native": the reviewer agent's own CLI login (e.g. codebuddy/hy3 on Tencent CodeBuddy Pro).

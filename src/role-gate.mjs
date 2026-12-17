@@ -61,12 +61,12 @@ export async function gateRoleApply(body, {
   };
   const reason = body?.override?.reason;
   const override = typeof reason === 'string' && reason.trim() ? { by: 'operator', reason } : null;
-  const evidence = { agents, test: tests.recall(roleId), override, now };
+  const evidence = { agents, saved, test: tests.recall(roleId), override, now };
   let v = validateApply(roleId, cfg, providers, evidence);
   let jev = null;
   if (v.checks.assignment && v.checks.minClass && v.checks.liveTest) {
     // The pure gate returns checks. The assignment validator owns normalized write values.
-    const assignment = validateRoleAssignment(roleId, cfg, providers, { agents });
+    const assignment = validateRoleAssignment(roleId, cfg, providers, { agents, saved });
     const candidate = `${assignment.provider}/${assignment.model}`;
     try {
       jev = resultJev(await check({
@@ -85,12 +85,14 @@ export async function gateRoleApply(body, {
     return { ok: false, status: 400, body: { ok: false, blocked: true, error: errors.join('; '), errors, checks },
       v, override: null, jev };
   }
-  return { ok: true, status: 200, body: null, v, override: v.override, jev };
+  return { ok: true, status: 200, body: null, v, override: v.override, jev, warnings: v.warnings, stale: v.stale };
 }
 
-export function roleApplyResponse({ v, override, jev }, before, stateDir) {
+export function roleApplyResponse({ v, override, jev, warnings, stale }, before, stateDir) {
   const { roleId, provider, model, checks } = v;
   const response = { ok: true, roleId, provider, model, before, checks };
+  if (warnings?.length) response.warnings = warnings;
+  if (stale?.length) response.stale = stale;
   if (!override) return response;
 
   response.override = override;
@@ -108,7 +110,7 @@ export function roleApplyResponse({ v, override, jev }, before, stateDir) {
       fs.closeSync(fd);
     }
   } catch {
-    response.warnings = ['override not recorded'];
+    response.warnings = [...(warnings ?? []), 'override not recorded'];
   }
   return response;
 }

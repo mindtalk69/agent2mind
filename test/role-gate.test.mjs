@@ -110,6 +110,42 @@ test('explicit valid effort and fallback supersede a saved unsupported effort', 
   assert.deepEqual(result.v.fallback, [{ provider: 'anthropic', model: 'claude-sonnet-5-5' }]);
 });
 
+test('an unchanged stale fallback warns on Apply and still requires live-test and JEV evidence', async (t) => {
+  const role = { roleId: 'hermes', provider: 'openrouter', model: 'google/gemini-3.1-flash-lite' };
+  const fallback = { provider: role.provider, model: 'google/gemini-2.5-flash' };
+  const options = {
+    providers: [{ id: role.provider, models: [role.model] }],
+    stored: { hermes: { ...role, fallback: [fallback] } },
+    tests: { recall: () => ({ ...role, ok: true, modelFound: true, at }) }
+  };
+  const result = await gate(role, options);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.v.checks, checks);
+  assert.deepEqual(result.stale, [{ kind: 'fallback', index: 0, ...fallback, reason: 'model-not-registered' }]);
+  assert.match(result.warnings[0], /gemini-2.5-flash.*model is not registered/);
+  const response = roleApplyResponse(result, role.model, scratch(t));
+  assert.deepEqual(response.warnings, result.warnings);
+  assert.deepEqual(response.stale, result.stale);
+
+  const jev = countCheck();
+  const missingTest = await gate(role, { ...options, tests: createRoleTestStore(), check: jev.check });
+  assertBlocked(missingTest, 'liveTest', /current matching successful live test/);
+  assert.equal(missingTest.body.checks.assignment, true);
+  assert.equal(jev.calls(), 0);
+
+  const check = async () => ({ ok: false, error: 'no_api_key' });
+  const missingDecision = await gate(role, { ...options, check });
+  assertBlocked(missingDecision, 'jev', /JEV must accept/);
+  assert.equal(missingDecision.body.checks.assignment, true);
+  assert.equal(missingDecision.body.checks.liveTest, true);
+
+  const overridden = await gate({ ...role, override: { reason: 'reviewed' } }, { ...options, check });
+  assert.equal(overridden.ok, true);
+  const stateDir = scratch(t);
+  fs.mkdirSync(path.join(stateDir, 'role-apply-overrides.jsonl'));
+  assert.deepEqual(roleApplyResponse(overridden, role.model, stateDir).warnings, [...result.warnings, 'override not recorded']);
+});
+
 for (const [decision, check] of [
   ['escalate', async () => ({ ok: true, verdict: 'escalate' })],
   ['unavailable', async () => ({ ok: false, error: 'no_api_key' })],
