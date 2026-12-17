@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
-import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint, canonicalKind, foundryGooseEndpoint, piAzureProviderKey } from './provider-kinds.mjs';
+import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint, canonicalKind, foundryGooseEndpoint, piAzureKeyEnvName } from './provider-kinds.mjs';
 import { ADAPTERS, canBind, providerEnv, kindDefaultEndpoint } from './provider-adapters.mjs';
 import { providerKeyInfo, providerKeyFile } from './provider-vault.mjs';
 import { CLOUD_REGIONS, projectEquirectangular } from './geo.mjs';
@@ -481,24 +481,25 @@ const vaultReference = (file) => `$(cat "${file}" 2>/dev/null)`;
 // so the one command substitution env.sh may contain - the vault reference - cannot be forged by a
 // catalog value (endpoint, deployment, model): those are escaped like any other value. The variable
 // name comes from providers.json too and is re-checked here, not only on save.
-function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
+function envLine(name, value, { keyMarker = '', keyFile = '', asDefault = false } = {}) {
   if (!ENV_NAME.test(String(name))) return null;
   const raw = String(value);
   // One export per line: env.sh rewrites keep operator lines by matching `export X=` per line, so a value
   // with CR/LF would split into a second line that a later rewrite keeps unescaped. Leave it out.
   if (/[\r\n]/.test(raw)) return null;
-  if (keyMarker && keyFile && raw === vaultReference(keyMarker)) {
-    return `export ${name}="${vaultReference(keyFile)}"`;
-  }
-  const safe = raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`');
-  return `export ${name}="${safe}"`;
+  const vaultKey = keyMarker && keyFile && raw === vaultReference(keyMarker);
+  // A literal closing brace would end the default's parameter expansion.
+  const specialChars = asDefault ? /[\\"$`}]/g : /[\\"$`]/g;
+  const safe = vaultKey ? vaultReference(keyFile) : raw.replace(specialChars, '\\$&');
+  const assignment = asDefault ? `\${${name}-${safe}}` : safe;
+  return `export ${name}="${assignment}"`;
 }
 
 // Exports for env.sh, plus the ownership bookkeeping Apply needs to decide
 // which preserved lines it may drop. One pass over the bindings renders the
 // lines and derives ownership, so it always matches exactly what this
 // same render wrote:
-// - `lines`: the export lines, as `providerEnvExports` returns them.
+// - `lines`: the export lines for env.sh.
 // - `owned`: every variable name this pass rendered a line for. A name is
 //   owned only when `envLine` returned a line for it — a value `envLine`
 //   rejects (a CR/LF injection attempt) owns nothing, so its preserved
@@ -518,12 +519,8 @@ function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
 // The probe that finds those variables renders the same binding with a
 // placeholder endpoint: a name the probe writes but the configured binding
 // does not is an override-only endpoint variable.
-// Same binding iteration, `keyFile` rule (empty for `azure-cli`, which writes
-// no key) and `agentId` as `providerEnvExports`. Each binding builds its
-// lines, owned names and default entries in local variables and commits them
-// to the result only after the whole binding — configured render and
-// placeholder probe — succeeded: a binding that throws (configured or probe)
-// contributes nothing, so its lines are not committed. The catch records it
+// Each binding commits its lines, owned names and default entries only after
+// both the configured render and the placeholder probe succeed. The catch records it
 // in `skipped` (strategy agent id, provider id) so Apply can report the skip
 // instead of dropping it silently, and the remaining bindings still render
 // and still own their names.
@@ -539,7 +536,7 @@ function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
 // The category is decided by state captured before the throw and the catch
 // reads no property of the thrown value, so the catch itself can never throw
 // and later bindings always render.
-export function providerEnvExportInfo(strategy, { file = providersFile(), stateDir = P.STATE_DIR, probeEnv = providerEnv } = {}) {
+export function providerEnvExportInfo(strategy, { file = providersFile(), stateDir = P.STATE_DIR, probeEnv = providerEnv, sharedAsDefaults = true } = {}) {
   const lines = [];
   const owned = new Set();
   const defaultOnly = new Map();
@@ -568,10 +565,12 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
         const keyMarker = keyFile ? `a2m-key-${randomUUID()}` : '';
         const args = { keyFile: keyMarker, model, agentId: entry.id };
         const env = providerEnv(provider, args);
+        const piKeyName = entry.id === 'pi' ? piAzureKeyEnvName(provider) : '';
         const bLines = [];
         const bOwned = new Set();
         for (const [name, value] of Object.entries(env)) {
-          const line = envLine(name, value, { keyMarker, keyFile });
+          const asDefault = sharedAsDefaults && !name.startsWith('A2M_') && name !== piKeyName;
+          const line = envLine(name, value, { keyMarker, keyFile, asDefault });
           if (!line) continue;
           bOwned.add(name);
           bLines.push(line);
@@ -586,6 +585,8 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
             if (def) bDefault.set(name, def);
           }
         }
+        // Keep distinct values for a shared name. When it is unset at launch,
+        // the first default fills it and subsequent defaults keep that value.
         for (const line of bLines) {
           if (seen.has(line)) continue;
           seen.add(line);
@@ -593,7 +594,7 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
         }
         for (const name of bOwned) owned.add(name);
         for (const [name, def] of bDefault) defaultOnly.set(name, def);
-        if (entry.id === 'pi' && piAzureProviderKey(provider)) {
+        if (piKeyName) {
           const endpoint = foundryGooseEndpoint(provider.endpoint || provider.baseUrl);
           if (endpoint && !/[\r\n]/.test(endpoint)) retired.get('AZURE_OPENAI_BASE_URL').add(endpoint);
           if (keyFile) retired.get('AZURE_OPENAI_API_KEY').add(vaultReference(keyFile));
@@ -612,7 +613,8 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
 }
 
 export function providerEnvExports(strategy, opts = {}) {
-  return providerEnvExportInfo(strategy, opts).lines;
+  // Login files and the `provider env` command assign values directly.
+  return providerEnvExportInfo(strategy, { ...opts, sharedAsDefaults: false }).lines;
 }
 
 export function providerState(strategy, scan, { file = providersFile(), stateDir = P.STATE_DIR, env = process.env } = {}) {

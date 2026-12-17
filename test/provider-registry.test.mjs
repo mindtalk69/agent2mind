@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
   loadProviders, validateProvider, normalizeProvider, addProvider, updateProvider,
-  providerById, removeProvider, bindProvider, unbindProvider, providerState, providerEnvExports, providerEnvExportInfo, providersFile,
+  providerById, removeProvider, bindProvider, unbindProvider, providerState, providerEnvExportInfo, providersFile,
   providerRouteId, saveProviders, saveTargets, loadTargets, saveModels, loadModels,
   saveBindings, loadBindings, migrateBindings, resolveBinding, resolveBindingRecords, targetPath, resolveProvider
 } from '../src/provider-registry.mjs';
@@ -57,6 +57,9 @@ test('only enabled resource-keyed Pi bindings retire the legacy shared Azure exp
   assert.equal(info({ ...pi, provider: legacy.id, providerFallback: [] }).retired.size, 0);
   assert.equal(info({ ...pi, id: 'goose' }).retired.size, 0);
   assert.ok(info(pi).owned.has('AZURE_OPENAI_API_VERSION'));
+  assert.ok(info(pi).lines.includes(
+    `export AZURE_OPENAI_API_KEY_FIRST="$(cat "${providerKeyFile(first.id, { stateDir: dir })}" 2>/dev/null)"`
+  ));
 
   // The env-key override lets a non-Pi binding render the same name.
   const goose = { id: 'goose', enabled: true, provider: sharedUrl.id };
@@ -239,14 +242,51 @@ test('provider env exports reference the vault file and never contain the key', 
       provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': 'gpt-5.6-sol' }
     }]
   };
-  const lines = providerEnvExports(strategy, { file, stateDir });
+  const lines = providerEnvExportInfo(strategy, { file, stateDir }).lines;
   const body = lines.join('\n');
-  assert.match(body, /export AZURE_FOUNDRY_ENDPOINT="https:\/\/example/);
-  assert.match(body, /export AZURE_FOUNDRY_API_KEY="\$\(cat ".*azure-foundry\.key"/);
+  assert.match(body, /export AZURE_FOUNDRY_ENDPOINT="\$\{AZURE_FOUNDRY_ENDPOINT-https:\/\/example/);
+  assert.match(body, /export AZURE_FOUNDRY_API_KEY="\$\{AZURE_FOUNDRY_API_KEY-\$\(cat ".*azure-foundry\.key"/);
   assert.equal(body.includes('super-secret'), false);
   const env = providerEnv(normalizeProvider(azure()), { keyValue: 'super-secret', model: 'gpt-5.6-sol' });
   assert.equal(env.AZURE_FOUNDRY_API_KEY, 'super-secret');
   assert.equal(env.AZURE_FOUNDRY_MODEL, 'gpt-5.6-sol');
+});
+
+test('shared provider defaults preserve launch values and fall back to the first provider in bash', (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'providers.json');
+  const first = addProvider(azure({ id: 'first', endpoint: 'https://first.example/v1' }), { file });
+  const second = addProvider(azure({ id: 'second', endpoint: 'https://second.example/v1' }), { file });
+  saveProviderKey(first.id, 'fixture-first-key', { stateDir: dir });
+  saveProviderKey(second.id, 'fixture-second-key', { stateDir: dir });
+  const model = 'model-\\}"`$value';
+  const strategy = { agents: [
+    { id: 'goose', enabled: true, provider: first.id, providerModels: { [first.id]: model } },
+    { id: 'pi', enabled: true, provider: second.id, providerFallback: [first.id] }
+  ] };
+  const { lines, owned } = providerEnvExportInfo(strategy, { file, stateDir: dir });
+  assert.equal(lines.filter((line) => line.startsWith('export AZURE_FOUNDRY_API_KEY=')).length, 2);
+  assert.equal(lines.filter((line) => line.startsWith('export AZURE_FOUNDRY_ENDPOINT=')).length, 2);
+  assert.ok(owned.has('AZURE_FOUNDRY_API_KEY'));
+  assert.match(lines.join('\n'), /^export AZURE_OPENAI_API_KEY="\$\{AZURE_OPENAI_API_KEY-\$\(cat .*second\.key".*\)\}"$/m);
+  assert.match(lines.join('\n'), /^export AZURE_OPENAI_BASE_URL="\$\{AZURE_OPENAI_BASE_URL-https:\/\/second\.example\/v1\}"$/m);
+
+  const envFile = path.join(dir, 'env.sh');
+  fs.writeFileSync(envFile, lines.join('\n') + '\n');
+  const launch = providerEnv(first, { agentId: 'goose', keyValue: 'fixture-launch-key', model: 'launch-model' });
+  for (const [variables, expected] of [
+    [{}, ['fixture-first-key', first.endpoint, model]],
+    [launch, ['fixture-launch-key', first.endpoint, 'launch-model']],
+    [{ ...launch, AZURE_FOUNDRY_MODEL: '' }, ['fixture-launch-key', first.endpoint, '']]
+  ]) {
+    const result = spawnSync('bash', ['-ec',
+      '. "$1"; printf "%s\\n" "$AZURE_FOUNDRY_API_KEY" "$AZURE_FOUNDRY_ENDPOINT" "$AZURE_FOUNDRY_MODEL"',
+      'bash', envFile
+    ], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, ...variables } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, expected.join('\n') + '\n');
+  }
 });
 
 test('provider state exposes masks and fingerprints but no secret', () => {
@@ -731,8 +771,8 @@ test('provider exports escape a catalog value that looks like a command substitu
   const evil = `$(touch ${marker})`;
   addProvider(azure({ models: [{ id: 'm1', deployment: evil }] }), { file });
   const strategy = { agents: [{ id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': evil } }] };
-  const lines = providerEnvExports(strategy, { file, stateDir });
-  assert.ok(lines.some((l) => /^export AZURE_FOUNDRY_API_KEY="\$\(cat ".*azure-foundry\.key" 2>\/dev\/null\)"$/.test(l)), 'the real key reference stays a reference');
+  const lines = providerEnvExportInfo(strategy, { file, stateDir }).lines;
+  assert.ok(lines.some((l) => /^export AZURE_FOUNDRY_API_KEY="\$\{AZURE_FOUNDRY_API_KEY-\$\(cat ".*azure-foundry\.key" 2>\/dev\/null\)\}"$/.test(l)), 'the real key reference stays a reference');
   const envFile = path.join(dir, 'env.sh');
   fs.writeFileSync(envFile, lines.join('\n') + '\n');
   const r = spawnSync('bash', ['-c', `. "${envFile}"; printf %s "$AZURE_FOUNDRY_MODEL"`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir } });
@@ -749,10 +789,10 @@ test('a catalog value equal to the vault reference is escaped, not trusted', () 
   const forged = `$(cat "${path.join(stateDir, 'providers', 'azure-foundry.key')}" 2>/dev/null)`;
   addProvider(azure({ models: [{ id: 'm1', deployment: forged }] }), { file });
   const strategy = { agents: [{ id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': forged } }] };
-  const lines = providerEnvExports(strategy, { file, stateDir });
+  const lines = providerEnvExportInfo(strategy, { file, stateDir }).lines;
   const key = lines.filter((l) => l.startsWith('export AZURE_FOUNDRY_API_KEY='));
   assert.equal(key.length, 1);
-  assert.match(key[0], /^export AZURE_FOUNDRY_API_KEY="\$\(cat ".*azure-foundry\.key" 2>\/dev\/null\)"$/);
+  assert.match(key[0], /^export AZURE_FOUNDRY_API_KEY="\$\{AZURE_FOUNDRY_API_KEY-\$\(cat ".*azure-foundry\.key" 2>\/dev\/null\)\}"$/);
   const others = lines.filter((l) => !l.startsWith('export AZURE_FOUNDRY_API_KEY=') && l.includes('azure-foundry.key'));
   assert.ok(others.length > 0, 'the forged value is exported somewhere');
   for (const l of others) assert.ok(l.includes('\\$(cat'), `escaped: ${l}`);
@@ -772,7 +812,7 @@ test('provider exports drop values with line breaks and invalid export names', (
   const stateDir = path.join(dir, 'state');
   addProvider(azure({ models: [{ id: 'm1', deployment: 'ok\nexport EVIL=$(id)' }] }), { file });
   const strategy = { agents: [{ id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': 'ok\nexport EVIL=$(id)' } }] };
-  const lines = providerEnvExports(strategy, { file, stateDir });
+  const lines = providerEnvExportInfo(strategy, { file, stateDir }).lines;
   assert.ok(lines.every((l) => !/[\r\n]/.test(l)), lines.join(' | '));
   assert.ok(!lines.join('\n').includes('EVIL'), lines.join(' | '));
   // An envKey that slipped past save-time validation (hand-edited providers.json) is re-checked on export.
@@ -781,7 +821,7 @@ test('provider exports drop values with line breaks and invalid export names', (
   raw.providers[0].auth.envKey = 'A$(touch /tmp/a2m-envkey-pwned)';
   fs.writeFileSync(file, JSON.stringify(raw));
   const strategy2 = { agents: [{ id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': 'm1' } }] };
-  const lines2 = providerEnvExports(strategy2, { file, stateDir });
+  const lines2 = providerEnvExportInfo(strategy2, { file, stateDir }).lines;
   assert.ok(lines2.every((l) => /^export [A-Z_][A-Z0-9_]*="/.test(l)), lines2.join(' | '));
   assert.ok(!lines2.join('\n').includes('touch'), lines2.join(' | '));
 });

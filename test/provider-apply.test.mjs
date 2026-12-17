@@ -15,7 +15,7 @@ process.env.AGENT2MIND_AGENT_HOME = HOME;
 process.env.AGENT2MIND_STATE = STATE;
 
 const { plan, apply, verify } = await import('../src/provider-apply.mjs');
-const { providerEnvExports, providerEnvExportInfo } = await import('../src/provider-registry.mjs');
+const { providerEnvExportInfo } = await import('../src/provider-registry.mjs');
 const { providerEnv } = await import('../src/provider-adapters.mjs');
 const { providerKeyFile } = await import('../src/provider-vault.mjs');
 const { envFileContent, buildPlan, redactPlan, applyPlan } = await import('../src/strategy.mjs');
@@ -119,6 +119,37 @@ for (const keepOverrides of [false, true]) {
   });
 }
 
+test('Apply masks a generated shared Azure key default and writes the original env.sh payload', (t) => {
+  const file = path.join(STATE, 'azure-legacy-providers.json');
+  const previous = process.env.AGENT2MIND_PROVIDERS;
+  process.env.AGENT2MIND_PROVIDERS = file;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AGENT2MIND_PROVIDERS;
+    else process.env.AGENT2MIND_PROVIDERS = previous;
+  });
+  const provider = { id: 'azure-legacy', kind: 'azure-foundry', endpoint: 'https://proxy.example/v1',
+    auth: { mode: 'api-key' }, models: [{ id: 'gpt-test' }] };
+  fs.writeFileSync(file, JSON.stringify({ providers: [provider] }));
+  const strategy = { agents: [{ id: 'pi', enabled: true, provider: provider.id, model: 'gpt-test' }], projects: {} };
+  const env = path.join(STATE, 'env.sh');
+  const reference = '$(cat "$HOME/.config/agent2mind/providers/azure-legacy.key" 2>/dev/null)';
+  const before = 'export AZURE_OPENAI_API_KEY="fixture-old-key"\n';
+  fs.writeFileSync(env, before);
+
+  const expected = envFileContent(strategy);
+  assert.ok(expected.includes('export AZURE_OPENAI_API_KEY="${AZURE_OPENAI_API_KEY-' + reference + '}"\n'));
+  const internalPlan = buildPlan(strategy, { agents: [], projects: [] });
+  const change = redactPlan(internalPlan).changes.find((c) => c.file === env);
+  assert.match(change.before, /^export AZURE_OPENAI_API_KEY=<redacted>$/m);
+  assert.match(change.after, /^export AZURE_OPENAI_API_KEY=<redacted>$/m);
+  const result = applyPlan(internalPlan, { confirm: true });
+  assert.equal(result.applied, true);
+  const { backup } = result.written.find((w) => w.file === env);
+  assert.equal(fs.statSync(backup).mode & 0o777, 0o600);
+  const withoutStamp = (text) => text.replace(/^# \d{4}-\d{2}-\d{2}T[^\n]*$/m, '# <generated>');
+  assert.equal(withoutStamp(fs.readFileSync(env, 'utf8')), withoutStamp(expected));
+});
+
 test('foreign and non-self-applying targets stay pending even with force', (t) => {
   const f = fixture(t);
   for (const target of [{ ...f.target, account: f.target.account + '-other' }, { ...f.target, appliesItself: false }]) {
@@ -179,24 +210,24 @@ test('a dsh→deepseek binding renders env.sh exports that reference the vault, 
   fs.writeFileSync(keyFile, 'sentinel-deepseek-key-value\n');
   // Without an endpoint: only the key line, referencing the vault file.
   fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [{ id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }] }));
-  let lines = providerEnvExports(strategy, { file, stateDir });
+  let lines = providerEnvExportInfo(strategy, { file, stateDir }).lines;
   let text = lines.join('\n');
-  assert.ok(lines.some((l) => /^export DEEPSEEK_API_KEY="\$\(cat ".*providers\/deepseek-main\.key" 2>\/dev\/null\)"$/.test(l)), text);
+  assert.ok(lines.some((l) => /^export DEEPSEEK_API_KEY="\$\{DEEPSEEK_API_KEY-\$\(cat ".*providers\/deepseek-main\.key" 2>\/dev\/null\)\}"$/.test(l)), text);
   assert.ok(!lines.some((l) => l.startsWith('export DEEPSEEK_BASE_URL=')), 'no endpoint set -> dsh keeps its built-in endpoint');
   assert.ok(!text.includes('sentinel-deepseek-key-value'), 'the key value never appears in the rendered text');
   // With the kind default as the endpoint (the Settings form prefill): still
   // no override line — dsh's built-in route already points there.
   fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [{ id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://api.deepseek.com', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }] }));
-  lines = providerEnvExports(strategy, { file, stateDir });
+  lines = providerEnvExportInfo(strategy, { file, stateDir }).lines;
   text = lines.join('\n');
-  assert.ok(lines.some((l) => /^export DEEPSEEK_API_KEY="\$\(cat ".*providers\/deepseek-main\.key" 2>\/dev\/null\)"$/.test(l)), text);
+  assert.ok(lines.some((l) => /^export DEEPSEEK_API_KEY="\$\{DEEPSEEK_API_KEY-\$\(cat ".*providers\/deepseek-main\.key" 2>\/dev\/null\)\}"$/.test(l)), text);
   assert.ok(!lines.some((l) => l.startsWith('export DEEPSEEK_BASE_URL=')), 'the kind default is not an override');
   assert.ok(!text.includes('sentinel-deepseek-key-value'), 'the key value never appears in the rendered text');
   // A custom endpoint still overrides.
   fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [{ id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://proxy.example/v1', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }] }));
-  lines = providerEnvExports(strategy, { file, stateDir });
+  lines = providerEnvExportInfo(strategy, { file, stateDir }).lines;
   text = lines.join('\n');
-  assert.ok(lines.some((l) => /^export DEEPSEEK_API_KEY="\$\(cat ".*providers\/deepseek-main\.key" 2>\/dev\/null\)"$/.test(l)), text);
+  assert.ok(lines.some((l) => /^export DEEPSEEK_API_KEY="\$\{DEEPSEEK_API_KEY-\$\(cat ".*providers\/deepseek-main\.key" 2>\/dev\/null\)\}"$/.test(l)), text);
   assert.equal(lines.filter((l) => /^export DEEPSEEK_BASE_URL=/.test(l)).length, 1, text);
   assert.ok(!text.includes('sentinel-deepseek-key-value'), 'the key value never appears in the rendered text');
 });
@@ -226,7 +257,7 @@ test('env.sh loses a stale DEEPSEEK_BASE_URL line when the dsh binding exports n
   const out = envFileContent(strategy);
   assert.doesNotMatch(out, /DEEPSEEK_BASE_URL/, 'the stale default-endpoint line is gone, not preserved');
   assert.match(out, /^export FOO="bar"$/m, 'an unrelated operator line is still preserved');
-  assert.match(out, /^export DEEPSEEK_API_KEY="\$\(cat "/m, 'the key line is regenerated from the vault');
+  assert.match(out, /^export DEEPSEEK_API_KEY="\$\{DEEPSEEK_API_KEY-\$\(cat "/m, 'the key line is regenerated from the vault');
   assert.ok(!out.includes('sentinel-deepseek-key-value'), 'the key value never appears in the rendered text');
 });
 
@@ -252,8 +283,8 @@ test('a qwen→sumopod binding keeps an operator SUMOPOD_BASE_URL line and still
   const strategy = { agents: [{ id: 'qwen', enabled: true, model: 'model', provider: 'sumopod-main', providerFallback: [], providerModels: {} }] };
   const out = envFileContent(strategy);
   assert.match(out, /^export SUMOPOD_BASE_URL="x"$/m, 'a name the qwen adapter never writes is preserved, not deleted');
-  assert.match(out, /^export OPENAI_BASE_URL=/m, 'the OPENAI_* names qwen writes are regenerated');
-  assert.match(out, /^export OPENAI_API_KEY="\$\(cat "/m, 'the key line is regenerated from the vault');
+  assert.match(out, /^export OPENAI_BASE_URL="\$\{OPENAI_BASE_URL-/m, 'the OPENAI_* names qwen writes are regenerated');
+  assert.match(out, /^export OPENAI_API_KEY="\$\{OPENAI_API_KEY-\$\(cat "/m, 'the key line is regenerated from the vault');
   assert.ok(!out.includes('sentinel-sumopod-key-value'), 'the key value never appears in the rendered text');
 });
 
@@ -275,8 +306,8 @@ test('an azure-cli binding keeps an operator AZURE_OPENAI_API_KEY line and still
   const strategy = { agents: [{ id: 'codex', enabled: true, model: 'model', provider: 'azure-main', providerFallback: [], providerModels: {} }] };
   const out = envFileContent(strategy);
   assert.match(out, /^export AZURE_OPENAI_API_KEY="x"$/m, 'azure-cli writes no key, so the operator line is preserved');
-  assert.match(out, /^export AZURE_OPENAI_ENDPOINT=/m, 'the endpoint variable the adapter does write is regenerated');
-  assert.doesNotMatch(out, /^export AZURE_OPENAI_API_KEY="\$\(cat /m, 'no key reference is rendered for azure-cli');
+  assert.match(out, /^export AZURE_OPENAI_ENDPOINT="\$\{AZURE_OPENAI_ENDPOINT-/m, 'the endpoint variable the adapter does write is regenerated');
+  assert.doesNotMatch(out, /^export AZURE_OPENAI_API_KEY=.*\$\(cat /m, 'no key reference is rendered for azure-cli');
 });
 
 // One broken provider entry must not silently disable ownership for the
@@ -332,7 +363,7 @@ test('a codebuddy→tencent binding with no endpoint keeps an operator CODEBUDDY
   const strategy = { agents: [{ id: 'codebuddy', enabled: true, model: 'hy3', provider: 'codebuddy-main', providerFallback: [], providerModels: {} }] };
   const out = envFileContent(strategy);
   assert.match(out, /^export CODEBUDDY_BASE_URL="https:\/\/custom\.example\/v1"$/m, 'nothing writes CODEBUDDY_BASE_URL for an endpoint-less binding, so the operator line is preserved');
-  assert.match(out, /^export CODEBUDDY_API_KEY="\$\(cat "/m, 'the key line is regenerated from the vault');
+  assert.match(out, /^export CODEBUDDY_API_KEY="\$\{CODEBUDDY_API_KEY-\$\(cat "/m, 'the key line is regenerated from the vault');
   assert.ok(!out.includes('sentinel-codebuddy-key-value'), 'the key value never appears in the rendered text');
 });
 
@@ -365,7 +396,7 @@ test('a throwing binding still lets the dsh binding render its key line and pres
     { id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: 'deepseek-main', providerFallback: [], providerModels: {} }
   ] };
   const out = envFileContent(strategy);
-  assert.match(out, /^export DEEPSEEK_API_KEY="\$\(cat "/m, 'the throwing binding did not stop the dsh key line from rendering');
+  assert.match(out, /^export DEEPSEEK_API_KEY="\$\{DEEPSEEK_API_KEY-\$\(cat "/m, 'the throwing binding did not stop the dsh key line from rendering');
   assert.match(out, /^export OPENAI_API_KEY="operator-set"$/m, 'a name only the throwing binding would write is preserved, not deleted');
   assert.match(out, /^export FOO="bar"$/m, 'an unrelated operator line is still preserved');
   assert.ok(!out.includes('sentinel-deepseek-key-value'), 'the key value never appears in the rendered text');
@@ -402,7 +433,7 @@ test('a preserved DEEPSEEK_BASE_URL line is dropped only when its value is the k
     'export DEEPSEEK_BASE_URL="https://proxy.example/v1"'
   ], 'only the kind-default spellings were dropped; a query difference and a real override survive');
   assert.match(out, /^export FOO="bar"$/m, 'an unrelated operator line is still preserved');
-  assert.match(out, /^export DEEPSEEK_API_KEY="\$\(cat "/m, 'the key line is regenerated from the vault');
+  assert.match(out, /^export DEEPSEEK_API_KEY="\$\{DEEPSEEK_API_KEY-\$\(cat "/m, 'the key line is regenerated from the vault');
   assert.ok(!out.includes('sentinel-deepseek-key-value'), 'the key value never appears in the rendered text');
 });
 
@@ -479,8 +510,8 @@ test('a CR/LF providerModels value owns nothing, so the operator AZURE_FOUNDRY_M
   const out = envFileContent(strategy);
   assert.match(out, /^export AZURE_FOUNDRY_MODEL="operator-model"$/m, 'the rejected CR/LF value owns nothing, so the operator line is preserved');
   assert.ok(!out.includes('INJECTED'), 'the injected text never appears in the rendered text');
-  assert.match(out, /^export AZURE_FOUNDRY_ENDPOINT=/m, 'the endpoint variable the render wrote is regenerated');
-  assert.match(out, /^export AZURE_FOUNDRY_API_KEY="\$\(cat "/m, 'the key line is regenerated from the vault');
+  assert.match(out, /^export AZURE_FOUNDRY_ENDPOINT="\$\{AZURE_FOUNDRY_ENDPOINT-/m, 'the endpoint variable the render wrote is regenerated');
+  assert.match(out, /^export AZURE_FOUNDRY_API_KEY="\$\{AZURE_FOUNDRY_API_KEY-\$\(cat "/m, 'the key line is regenerated from the vault');
   assert.ok(!out.includes('sentinel-foundry-key-value'), 'the key value never appears in the rendered text');
 });
 
@@ -752,7 +783,7 @@ test('a preserved empty CODEBUDDY_BASE_URL line survives for a kind with no defa
   const strategy = { agents: [{ id: 'codebuddy', enabled: true, model: 'hy3', provider: 'codebuddy-main', providerFallback: [], providerModels: {} }] };
   const out = envFileContent(strategy);
   assert.match(out, /^export CODEBUDDY_BASE_URL=$/m, 'nothing replaces the line and the kind has no default, so the empty line is preserved');
-  assert.match(out, /^export CODEBUDDY_API_KEY="\$\(cat "/m, 'the key line is regenerated from the vault');
+  assert.match(out, /^export CODEBUDDY_API_KEY="\$\{CODEBUDDY_API_KEY-\$\(cat "/m, 'the key line is regenerated from the vault');
   assert.ok(!out.includes('sentinel-codebuddy-key-value'), 'the key value never appears in the rendered text');
 });
 
