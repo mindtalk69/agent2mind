@@ -1,0 +1,33 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/sumopod/glm-5.3-flash",
+  "task": "readme-env-retire-azure",
+  "base": "ec4bb3a11b4a5ad0875988dbefb2d6db3e7a52ce",
+  "head": "487055f6219bc11037110338f6b500284ed397c8",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "README.md",
+      "line": 281,
+      "summary": "\"exactly what an older Apply wrote\" is endpoint-equivalence for the base URL, not byte equality.",
+      "details": "envFileContent retires a preserved AZURE_OPENAI_BASE_URL line via sameEndpoint (src/provider-adapters.mjs:429-436),\nwhich normalizes trailing slashes, host case and a scheme's default port before comparing; only the vault key\nreference (src/strategy.mjs:371) is a strict string match. So a value that differs from what Apply wrote only by a\ntrailing slash is retired too, while the sentence's \"an operator-edited value ... is kept\" could be read as\nprotecting it. Functionally the two spellings are the same endpoint, so the doc's plain-language contrast\n(Apply's value goes, an operator's different endpoint or literal key stays) holds; recorded for precision only."
+    }
+  ],
+  "checks": [
+    "git diff ec4bb3a1..487055f6 — README.md only, 8 insertions, 1 deletion; no code, tests, AGENTS.md, CLAUDE.md or generated blocks changed",
+    "git diff --stat main...HEAD — README.md only",
+    "npm test — 3039 pass, 0 fail",
+    "Claim 'endpoint names a resource (a host ending azure.com)' matches piAzureProviderKey + azureResourceName: kind azure-foundry, host suffix azure.com with a resource label (src/provider-kinds.mjs:395-407)",
+    "Claim 'own key variable AZURE_OPENAI_API_KEY_<RESOURCE>, model flag azure-<resource>/<model>, no shared AZURE_OPENAI_BASE_URL' matches piAzureKeyEnvName, agentModelFlag and the pi branch of providerEnv, which exports the per-resource key only (src/provider-kinds.mjs:413-417; src/provider-adapters.mjs:504-514, 543-545)",
+    "Claim 'removes a preserved shared line only when its value is what an older Apply wrote; operator-edited value or literal key kept; a line another binding renders is not removed' matches the retired map built only for enabled resource-keyed pi bindings (src/provider-registry.mjs:552-553, 596-600), the owned guard that deletes a retired entry any current export still writes (src/provider-registry.mjs:608-610) and the preserved-line matching in envFileContent (src/strategy.mjs:352-378)",
+    "Claim 'the Apply preview names each removed export' matches planEnvChange's beforePreview lines (retired lines render as 'export <name>') and the dropped list (src/provider-apply.mjs:32-48), the buildPlan warning 'env.sh will remove retired exports ...' (src/strategy.mjs:718) and the plan-warnings rendering in public/app.js:10341-10346",
+    "Claim 'shows a kept AZURE_OPENAI_API_KEY value as <redacted>' matches maskSharedAzureKey applied to the preview before and after (src/provider-apply.mjs:30, 40); the regex requires '=' right after the shared name, so per-resource key variables are not masked",
+    "Never-silently-deletes sentence kept and qualified in place inside Apply item 1, same paragraph format, no new section",
+    "Tested behaviour confirmed in test/provider-registry.test.mjs:52-66 (retired map cases), test/provider-apply.test.mjs:90-109 (masked preview, dropped names) and test/env-preserve.test.mjs (preserved-line matching)"
+  ],
+  "unverified": [
+    "No live Apply run against a real resource-keyed pi binding was performed on this machine; every claim was verified by reading the code paths and their tests, not by executing Apply."
+  ],
+  "notes": "The reviewed diff is the README paragraph inside Apply item 1. All four required facts are present and match the implementation: (1) resource-keyed pi on azure-foundry launches with AZURE_OPENAI_API_KEY_<RESOURCE> and azure-<resource>/<model> and stops exporting the shared AZURE_OPENAI_BASE_URL; (2) while that binding is enabled, Apply retires a preserved AZURE_OPENAI_BASE_URL / AZURE_OPENAI_API_KEY line only when its value is the one Apply itself wrote (the provider's endpoint, or the vault key reference); (3) a kept AZURE_OPENAI_API_KEY value appears as <redacted> in the preview, and each removed export is named; (4) the never-silently-deletes sentence is kept and qualified with the exception. Scope is clean: README.md only, existing format, no new section, matching the original constraints. Finding N1 is a precision note, not a blocker."
+}
