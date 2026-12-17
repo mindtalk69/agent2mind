@@ -683,10 +683,15 @@ function canWrite(def) {
   return targets.some((t) => { try { fs.accessSync(path.dirname(t), fs.constants.W_OK); return true; } catch { return false; } });
 }
 
-// keep the working base flags (e.g. muse --disable-sandbox) but drop the model token,
-// so agent2mind can put a different model back in without duplicating -m/--model.
-function stripModel(flags) {
-  return flags.replace(/(?:--model|-m)\s+['\"]?[\w.\/:@+-]+['\"]?/g, ' ').replace(/\s+/g, ' ').trim();
+// Keep the working base flags while removing model arguments before compose adds one back.
+export function stripModel(flags, modelFlag, model) {
+  let base = flags.replace(/\s+/g, ' ').trim();
+  if (typeof modelFlag === 'string' && modelFlag.trim() && model) {
+    // Match the generated pair as whole tokens, even if a legacy modelFlag lacks a dash.
+    const pair = `${modelFlag} ${model}`.replace(/\s+/g, ' ').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    base = base.replace(new RegExp(`(?:^| )${pair}(?= |$)`, 'g'), ' ');
+  }
+  return base.replace(/(?:^| )(?:--model|-m) \S+/g, ' ').replace(/ +/g, ' ').trim();
 }
 
 function pickModel(flags) {

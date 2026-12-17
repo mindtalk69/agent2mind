@@ -9,7 +9,7 @@ import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolic
 import { defaultTarget, providerById, providerEnvExports, providerEnvExportInfo, normalizeTarget, homeSafeTarget, sameRealDir } from './provider-registry.mjs';
 import { azureOpenAIResourceRoot, sameEndpoint } from './provider-adapters.mjs';
 import { plan as planProviders, apply as applyProviders, planEnvChange } from './provider-apply.mjs';
-import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig, dispatcherBranches, readPiSettings, qualifyPiModel } from './scan.mjs';
+import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig, dispatcherBranches, readPiSettings, qualifyPiModel, stripModel } from './scan.mjs';
 import { foundryGooseEndpoint } from './provider-kinds.mjs';
 import { backupFile } from './backup.mjs';
 import { orchestratorProfiles, resolveOwner } from './orchestrator-owner.mjs';
@@ -50,13 +50,19 @@ export function effectiveMaxConcurrent(ceiling, lanes) {
   return Math.min(cap, runnable);
 }
 
-export function defaultStrategy(scan) {
-  const agents = scan.agents.map((a) => ({
+const validModelFlag = (flag) => flag == null || flag === '' || (typeof flag === 'string' && flag.startsWith('-'));
+
+function defaultAgentStrategy(a) {
+  return {
     id: a.id, enabled: true, lane: a.lane,
-    model: a.model.value || '', effort: '', modelFlag: a.flag,
+    model: a.model.value || '', effort: '', modelFlag: validModelFlag(a.flag) ? a.flag : '',
     baseFlags: a.baseFlags || '', extraFlags: '', note: '',
     provider: '', providerFallback: [], providerModels: {}
-  }));
+  };
+}
+
+export function defaultStrategy(scan) {
+  const agents = scan.agents.map(defaultAgentStrategy);
   const projects = {};
   for (const p of scan.projects) {
     const used = p.agentsUsed.filter((x) => byId(x));
@@ -92,10 +98,21 @@ export function loadStrategy(scan) {
     // unless a human marked it edited.
     for (const a of s.agents) {
       const seen = scan.agents.find((x) => x.id === a.id);
-      if (seen && !a.baseFlagsEdited) a.baseFlags = seen.baseFlags;
       if (seen && !a.model && seen.model.value) a.model = seen.model.value;
+      const storedFlag = a.modelFlag;
+      if (!validModelFlag(storedFlag)) {
+        const rosterFlag = byId(a.id)?.flag ?? seen?.flag ?? '';
+        a.modelFlag = validModelFlag(rosterFlag) ? rosterFlag : '';
+        const note = `Repaired modelFlag from ${JSON.stringify(storedFlag)} to ${JSON.stringify(a.modelFlag)}.`;
+        a.note = [a.note, note].filter(Boolean).join(' ');
+      }
+      if (seen && !a.baseFlagsEdited) {
+        const model = modelForFlag(a);
+        a.baseFlags = stripModel(seen.baseFlags || '', storedFlag, model);
+        if (storedFlag !== a.modelFlag) a.baseFlags = stripModel(a.baseFlags, a.modelFlag, model);
+      }
     }
-    for (const a of scan.agents) if (!s.agents.find((x) => x.id === a.id)) s.agents.push({ id: a.id, enabled: true, lane: a.lane, model: a.model.value || '', effort: '', modelFlag: a.flag, baseFlags: a.baseFlags || '', extraFlags: '', note: '', provider: '', providerFallback: [], providerModels: {} });
+    for (const a of scan.agents) if (!s.agents.find((x) => x.id === a.id)) s.agents.push(defaultAgentStrategy(a));
     s.projects = s.projects || {};
     for (const p of scan.projects) if (!s.projects[p.name]) s.projects[p.name] = { apply: p.dispatches > 0, agents: p.agentsUsed.filter((x) => byId(x)) };
     // A removal is pending only while fleet.json still has the lane; once Apply dropped it, forget it
@@ -176,6 +193,7 @@ export function validateStrategy(s) {
     if (a.model != null && /\s/.test(String(a.model))) {
       errors.push(`${a.id}: model "${a.model}" must be one token (no whitespace)`);
     }
+    if (!validModelFlag(a.modelFlag)) errors.push(`${a.id}: modelFlag must start with - or be empty`);
     for (const key of ['baseFlags', 'extraFlags']) {
       if (a[key] != null && /[\r\n]/.test(String(a[key]))) errors.push(`${a.id}: ${key} must be a single line`);
     }
@@ -221,20 +239,21 @@ export function modelOwnedByConfig(agentId, opts = {}) {
   return false;
 }
 
+function modelForFlag(agent, opts = {}) {
+  if (agent.id !== 'pi') return agent.model;
+  const { piSettings = readPiSettings() } = opts;
+  return qualifyPiModel(agent.model, piSettings?.provider);
+}
+
 export function compose(agent, opts = {}) {
   const parts = [];
-  const base = (agent.baseFlags || '').replace(/(?:--model|-m)\s+['\"]?[\w.\/:@+-]+['\"]?/g, ' ').replace(/\s+/g, ' ').trim();
+  const base = stripModel(agent.baseFlags || '');
   if (base) parts.push(base);
   // A custom provider (Azure, a gateway) takes the model name from the agent's own config
   // (~/.codex/config.toml, ~/.config/goose/config.yaml); passing --model would point the
   // endpoint at a deployment it does not serve. Keep the flag out so the config keeps working.
   if (agent.modelFlag && agent.model && !modelOwnedByConfig(agent.id, opts)) {
-    let model = agent.model;
-    if (agent.id === 'pi') {
-      const { piSettings = readPiSettings() } = opts;
-      model = qualifyPiModel(model, piSettings?.provider);
-    }
-    parts.push(`${agent.modelFlag} ${model}`);
+    parts.push(`${agent.modelFlag} ${modelForFlag(agent, opts)}`);
   }
   const def = byId(agent.id);
   if (def && def.effort && agent.effort) parts.push(`${def.effort} ${agent.effort}`);
