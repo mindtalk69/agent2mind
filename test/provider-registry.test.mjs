@@ -542,6 +542,17 @@ test('Pi exports the per-resource key variable and no shared base URL', () => {
 });
 
 
+test('Aider owns only its config and leaves a missing file empty', () => {
+  const home = '/target/account';
+  for (const raw of [null, 'set-env:\n  - AZURE_API_VERSION=old\n']) {
+    const changes = providerConfigChanges('aider', azure(), { home, readFile(file) {
+      assert.equal(file, path.join(home, '.aider.conf.yml'));
+      return raw;
+    } });
+    assert.deepEqual(changes, [{ file: path.join(home, '.aider.conf.yml'), kind: 'aider config', before: raw ?? '', after: '' }]);
+  }
+});
+
 test('providerConfigChanges returns every file a bound agent owns', () => {
   const provider = normalizeProvider(azure({
     endpoint: 'https://example.services.ai.azure.com/openai/v1',
