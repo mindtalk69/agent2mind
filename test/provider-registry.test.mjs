@@ -157,7 +157,7 @@ test('codex profile writes a provider block and a profile selector', () => {
   assert.equal(out.file, '/tmp/a2m-home/.codex/azure-openai.config.toml');
   assert.match(out.after, /model_provider = "azure-openai"/);
   assert.match(out.after, /base_url = "https:\/\/example.openai.azure.com\/openai"/);
-  assert.match(out.after, /env_key = "AZURE_OPENAI_API_KEY"/);
+  assert.match(out.after, /env_key = "A2M_AZURE_OPENAI_API_KEY"/);
   assert.match(out.after, /query_params = \{ api-version = "2025-04-01-preview" \}/);
   assert.deepEqual(providerFlags('codex', provider), ['--profile', 'azure-openai']);
 });
@@ -206,6 +206,26 @@ test('goose config parser reads new and legacy shapes without inventing values',
   const empty = parseGooseConfig('');
   assert.equal(empty.provider, null);
   assert.equal(empty.model, null);
+});
+
+test('registered Azure bindings own the per-id vault exports they render', (t) => {
+  const stateDir = tempDir();
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  const file = path.join(stateDir, 'providers.json');
+  const first = addProvider(azure({ id: 'azure-openai-1', endpoint: 'https://first.openai.azure.com', auth: { mode: 'api-key' } }), { file });
+  const second = addProvider(azure({ id: 'azure-foundry-2', endpoint: 'https://second.openai.azure.com', auth: { mode: 'api-key' } }), { file });
+  for (const id of ['codex', 'opencode']) {
+    const strategy = { agents: [{ id, enabled: true, provider: first.id, providerFallback: [second.id] }] };
+    const { lines, owned, skipped } = providerEnvExportInfo(strategy, { file, stateDir });
+    assert.deepEqual(skipped, []);
+    assert.equal(owned.has('AZURE_FOUNDRY_API_KEY'), false);
+    assert.deepEqual(lines.filter((line) => line.includes('$(cat ')), [
+      `export A2M_AZURE_OPENAI_1_API_KEY="$(cat "${providerKeyFile(first.id, { stateDir })}" 2>/dev/null)"`,
+      `export A2M_AZURE_FOUNDRY_2_API_KEY="$(cat "${providerKeyFile(second.id, { stateDir })}" 2>/dev/null)"`
+    ]);
+    assert.ok(owned.has('A2M_AZURE_OPENAI_1_API_KEY'));
+    assert.ok(owned.has('A2M_AZURE_FOUNDRY_2_API_KEY'));
+  }
 });
 
 test('provider env exports reference the vault file and never contain the key', () => {
@@ -333,7 +353,7 @@ test('agent-project selects the fallback provider and masks the key', { skip: !w
   assert.equal(out.provider.id, 'azure-test');
   assert.equal(out.provider.source, 'fallback');
   assert.match(out.flags, /--profile azure-test/);
-  assert.equal(out.env.AZURE_FOUNDRY_API_KEY, '<from vault>');
+  assert.equal(out.env.A2M_AZURE_TEST_API_KEY, '<from vault>');
   assert.equal(JSON.stringify(out).includes('azure-secret-key-1234567890'), false);
 });
 
@@ -459,7 +479,7 @@ test('Pi and OpenCode can use a Foundry resource deployment', () => {
   }).after);
   assert.deepEqual(opencode.mcp, { servers: { x: 1 } });
   assert.equal(opencode.provider['azure-foundry'].options.baseURL, 'https://example.services.ai.azure.com/openai/v1');
-  assert.equal(opencode.provider['azure-foundry'].options.apiKey, '{env:AZURE_FOUNDRY_API_KEY}');
+  assert.equal(opencode.provider['azure-foundry'].options.apiKey, '{env:A2M_AZURE_FOUNDRY_API_KEY}');
   assert.equal(opencode.provider['azure-foundry'].models['gpt-6-luna'].name, 'gpt-6-luna');
   assert.equal(opencode.model, 'azure-foundry/gpt-6-luna');
 });
