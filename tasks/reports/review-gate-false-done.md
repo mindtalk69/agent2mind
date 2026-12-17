@@ -92,3 +92,8 @@ The related and full suites ran with subprocess access after the sandbox returne
 Markdown blockquotes are skipped by the credits matcher. Unquoted prose such as “no credits” can still classify as `credits`. A quoted HTTP 429 can still match the existing rate-limit classifier.
 
 An overdue check with a persistent lookup error or no recorded dispatch branch lacks evidence of a missing verdict. The default verdict reader can still hold a gate if validation fails on a review that already recorded a verdict.
+
+## Known limits accepted at merge (2026-12-17, agy round 3 accepted)
+- The remote runtime path (a2a/hermes) was verified with real git and `materializeArtifacts` and a mocked `readStatus`; no live run against a networked A2A server.
+- Unquoted prose such as "no credits" can still classify as `credits`, and a quoted HTTP 429 line can still match the rate-limit classifier.
+- The `commits=` count comes from the shared `agent-dispatch` script and was not changed.
