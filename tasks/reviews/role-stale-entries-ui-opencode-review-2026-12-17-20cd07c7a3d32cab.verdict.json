@@ -1,0 +1,41 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/sumopod/glm-5.3-flash",
+  "task": "role-stale-entries-ui",
+  "base": "4885a3216b8e89c1ff59aa4d4b9b923f24fcefd4",
+  "head": "e0e9dcc02683349d674d6e72b58ebf1ebcec9a95",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 344,
+      "summary": "Fallback stale chips match by stored index only, so an entry without index never matches and edited row orders keep the chip pinned to the stored slot until the next save+load.",
+      "details": "staleChipHTML requires e.index === index for kind 'fallback'. The task contract marks index as optional (index?), and a fallback entry lacking it can never render a chip. Likewise, while the operator reorders or removes fallback rows, mutateFallback re-renders rows from the live DOM but the chip stays at the stored index, so it can visually sit on a different row until save() reloads state. Both behaviors are documented in the code comment above staleFor (slot matching keeps the flag on the drifted saved slot; the next load() refreshes) and are acceptable for a display-only flag."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 330,
+      "summary": "A /api/roles response that stops including stale would leave previous stale flags in state, because load() merges with a spread.",
+      "details": "load() does state = { ...state, ...d }, so a key present in an earlier response persists if a later response omits it. Once the core task ships, GET /api/roles always includes stale (possibly empty), so this is unreachable in practice; it follows the same merge pattern every other response field already uses. No change requested."
+    }
+  ],
+  "checks": [
+    "node --test test/roles-ui.test.mjs -> 59/59 pass, including the 4 new tests (chip on the stale fallback only, no-stale renders identically, primary chip escaping, save warnings in the status)",
+    "node --check public/roles.js -> syntax OK",
+    "npm test -> 3008 pass, 0 fail",
+    "git diff 4885a321..e0e9dcc touches only public/roles.js and test/roles-ui.test.mjs (the allowed Files list); src/, public/app.js and data files are untouched",
+    "Escape audit: the chip title is interpolated through esc() inside a double-quoted title attribute (esc covers & < > \", so single quotes cannot break out), and save warnings are joined then esc()'d before showNotice; tests assert raw <prov>, <mod> and <now> never render",
+    "No network call added: staleChipHTML reads only state.stale already fetched by the existing GET /api/roles in load(), and warnings come from the existing POST /api/roles/save response; the new test asserts no fetch URL contains 'stale'",
+    "No-stale behavior: staleFor returns [] for an absent or non-object stale and staleChipHTML returns '', so the primary and fallback templates emit byte-identical output as before; the test asserts panels() equality with the key absent versus an empty stale map",
+    "Save flow unchanged except display: the request body is still built by cfg() (attribute-selector reads that cannot pick up the chip span), validation and error handling are untouched, and showNotice only runs after an otherwise successful save when warnings exist",
+    "Server contract cross-check: GET /api/roles (src/server.mjs:843) does not yet emit stale and the save response does not yet carry warnings; this is out of scope here (the server side is the separate role-stale-entries-core task) and the brief records it as a known limitation"
+  ],
+  "unverified": [
+    "Live browser rendering: review and tests ran against the string-backed DOM harness in test/roles-ui.test.mjs, not a real browser; chip layout/tooltip appearance is unverified visually",
+    "Real server payloads for stale and warnings: the producing core task is not part of this diff, so shapes beyond the fixtures (e.g. multiple entries per role, malformed entries) were not exercised end to end"
+  ],
+  "notes": "Reviewed the full diff base..head against tasks/role-stale-entries-ui.md. The change is surgical and display-only: three small helpers (staleFor, staleEntryTitle, staleChipHTML), the chip appended next to the primary model in both the card template and the provider-change re-render, the chip appended per fallback row, and an optional warnings notice after a successful save. All interpolated values go through the file's existing esc() helper, the chip reuses the existing rp-tag class, and no new fetch exists. Each acceptance criterion has a matching test, and the brief's verification commands pass (59/59 in the file, 3008/3008 overall)."
+}
