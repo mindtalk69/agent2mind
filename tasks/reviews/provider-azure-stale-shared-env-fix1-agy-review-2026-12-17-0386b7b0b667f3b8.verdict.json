@@ -1,0 +1,18 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "provider-azure-stale-shared-env-fix1",
+  "base": "0fd17616ef76b20031c41d27aec48f05989ca83a",
+  "head": "0b46ade23eb2cb1235d29df0bd2b5f8ce908c8f1",
+  "findings": [],
+  "checks": [
+    "git diff 0fd17616ef76b20031c41d27aec48f05989ca83a 0b46ade23eb2cb1235d29df0bd2b5f8ce908c8f1 -> inspected 6 modified files (186 insertions, 21 deletions); out-of-scope files untouched",
+    "node --test test/provider-registry.test.mjs test/env-preserve.test.mjs test/provider-apply.test.mjs test/strategy.test.mjs -> 101/101 passed",
+    "node --check src/provider-registry.mjs src/strategy.mjs src/provider-apply.mjs -> passed",
+    "npm test -> 3034/3034 passed"
+  ],
+  "unverified": [
+    "Live dashboard UI rendering and end-to-end Apply against a real ~/.config/agent2mind/env.sh and Pi runtime"
+  ],
+  "notes": "Clean, surgical implementation matching the fix-1 brief and karpathy-guidelines.\n- providerEnvExportInfo (src/provider-registry.mjs) records AZURE_OPENAI_BASE_URL (normalized via foundryGooseEndpoint) and AZURE_OPENAI_API_KEY (vault reference) in `retired` only for enabled resource-keyed Pi azure-foundry bindings, deleting any name still in `owned` so active bindings of other agents or fallbacks win.\n- envFileContent (src/strategy.mjs) drops preserved lines in `retired` only when their unquoted values match tool-generated entries (using sameEndpoint for AZURE_OPENAI_BASE_URL and exact vault reference match for AZURE_OPENAI_API_KEY), keeping operator overrides and leaving defaultOnly behavior untouched.\n- planEnvChange and apply (src/provider-apply.mjs) list dropped variable names, strip retired values from before-previews, mask AZURE_OPENAI_API_KEY values with <redacted>, keep the unredacted write payload and pre-write digest in a WeakMap, refuse preview-only copies with 'preview only', and preserve mode 600 backups and idempotency.\n- Out-of-scope files (src/provider-adapters.mjs, src/provider-kinds.mjs, bin/agent-project, live env.sh) were not modified; tests use temporary directories only."
+}

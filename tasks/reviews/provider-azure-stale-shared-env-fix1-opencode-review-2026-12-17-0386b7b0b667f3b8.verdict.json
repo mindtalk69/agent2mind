@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/sumopod/glm-5.3-flash",
+  "task": "provider-azure-stale-shared-env-fix1",
+  "base": "0fd17616ef76b20031c41d27aec48f05989ca83a",
+  "head": "0b46ade23eb2cb1235d29df0bd2b5f8ce908c8f1",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/provider-apply.mjs",
+      "line": 30,
+      "summary": "The preview masks the shared AZURE_OPENAI_API_KEY line even when it holds only the non-secret vault reference.",
+      "details": "maskSharedAzureKey cannot tell a kept operator literal from the `$(cat …)` reference, so a plan for a pi binding to a non-resource azure-foundry endpoint (which legitimately renders the shared name as a vault reference) shows `export AZURE_OPENAI_API_KEY=<redacted>` while the applied file gets the reference. Display-only: the WeakMap carries the true content, apply writes it, and no secret is involved. The over-masking also marks such changes `redacted`, which is what makes a JSON-serialized plan copy refuse with 'preview only' — every real apply path (server /api/apply, CLI apply, applyPlan call sites) builds the plan in-process, so no flow is broken."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 371,
+      "summary": "API-key retirement is an exact-string match against the current keyRef path, so a stale line written under an older state-dir path survives.",
+      "details": "The retired key value is `$(cat \"<current keyRef path>\" 2>/dev/null)`; if the state directory moved since the old generator wrote the line, the stale line no longer byte-matches and stays in the Preserved block. The failure direction is safe (kept, not dropped — an override only overrides when it equals the generated value), and the URL side compares through sameEndpoint so it still matches after a move."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "README.md",
+      "line": 276,
+      "summary": "The new retirement behavior is not documented in README/GUIDE, though the existing preservation claim stays true.",
+      "details": "README still says a rewrite never silently deletes an operator-set export. That remains accurate: only lines whose value equals a value this generator itself wrote are dropped, and they are reported by name (change.dropped, written[].dropped, plan warning). The task's file list excluded docs, so this is informational for a follow-up docs pass."
+    }
+  ],
+  "checks": [
+    "git diff 0fd17616ef76b20031c41d27aec48f05989ca83a 0b46ade23eb2cb1235d29df0bd2b5f8ce908c8f1 --stat — exactly the six in-scope files; src/provider-adapters.mjs, src/provider-kinds.mjs, bin/agent-project and the live env.sh untouched",
+    "node --check src/provider-registry.mjs src/strategy.mjs src/provider-apply.mjs -> passed",
+    "node --test test/provider-registry.test.mjs test/env-preserve.test.mjs test/provider-apply.test.mjs test/strategy.test.mjs -> 101 pass, 0 fail",
+    "npm test -> 3034 pass, 0 fail",
+    "runtime probe (scratch AGENT2MIND_AGENT_HOME/STATE/providers) of buildPlan + applyPlan: retired map holds the resource endpoint and vault reference for a resource-keyed pi binding; dropped names and the 'env.sh will remove retired exports AZURE_OPENAI_BASE_URL, AZURE_OPENAI_API_KEY' warning appear; preview before/after hide the dropped values and mask the key line; the plan JSON contains no literal and no vault path for the dropped lines",
+    "runtime probe: applying a JSON round-trip of the plan is refused 'preview only' and leaves env.sh untouched; applying the in-process plan rewrites env.sh (stale lines gone, AZURE_OPENAI_API_KEY_RESOURCE render present), backup mode 600, second buildPlan yields no changes",
+    "runtime probe: operator line appended to env.sh after planning -> 'unmanaged drift' refusal, operator line preserved; retire-own-check probe: a goose binding rendering AZURE_OPENAI_BASE_URL via auth.envKey suppresses retirement of that name in either binding order"
+  ],
+  "unverified": [
+    "Dashboard browser rendering of the masked preview (only the server-side serialization was inspected)",
+    "Live pi/Azure Foundry runtime behavior — provider-adapters.mjs is out of scope and untouched; the fix only retires lines, it does not change what pi launches with",
+    "Scenarios beyond the tests: three or more resources, a key path that moved since the stale line was written, env.sh with CRLF line endings"
+  ],
+  "notes": "Reviewed the exact base..head diff plus surrounding context in src/provider-registry.mjs, src/strategy.mjs, src/provider-apply.mjs and the three test files.\n\nBehavior verified against every acceptance criterion: stale generated lines are dropped and reported by name; operator-edited URL and literal key lines survive with the literal redacted only in the preview (asserted absent from the internal plan and the apply result); non-resource-keyed providers, disabled agents and non-pi bindings retire nothing; a still-rendering binding wins over retirement via the owned-name check, which runs after all bindings so order does not matter; a second rewrite changes nothing and backups keep mode 600 with the original contents; existing defaultOnly logic and tests are unchanged.\n\nDesign checked for safety: the retired map is built in the same render pass that produces the lines, so ownership and retirement cannot disagree; a binding that throws (render or probe) contributes neither lines nor retirement, so a skipped binding's stale lines are preserved; retired names still written by any binding are deleted; a dropped line can never be re-rendered by the same pass, so dropping always changes the file. The WeakMap keeps the raw write payload module-private: plans carry masked display text, the drift guard digests the true before, and the display copy cannot be applied ('preview only'). The envLine vaultReference refactor is byte-identical output (template-literal escapes), confirmed by reading the old and new expressions.\n\nConstraints held: tests use temp dirs only and restore the env vars they set; the verification commands from the task all pass. Findings N1-N3 are notes only — none blocks acceptance."
+}
