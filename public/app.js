@@ -11340,6 +11340,15 @@ window.addEventListener('hashchange', () => {
 });
 const initialTab = hashTarget(location.hash);
 showTab(initialTab.tab, false, initialTab.mode);
+if (window.__OA2M__ && window.__OA2M__.shell && typeof A2M_TABKEYS !== 'undefined') {
+  const { platform } = window.__OA2M__;
+  const modifier = platform === 'macos' ? 'Meta+' : 'Control+';
+  document.querySelectorAll('#tabs > [data-tab]').forEach((tab, index) => {
+    const n = index + 1;
+    tab.title = `${tab.firstChild.textContent.trim()} (${A2M_TABKEYS.shortcutLabel(platform, n)})`;
+    tab.setAttribute('aria-keyshortcuts', modifier + n);
+  });
+}
 
 // Tab badges reuse the same pending tests the panels use: the dashboard badge
 // shows the needs-operator decisions count (hidden when the live store is
@@ -11444,6 +11453,14 @@ function syncHeaderMenuExpanded() {
 (function initShellNavA11y() {
   const tabs = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('tabs') : null;
   if (tabs && tabs.addEventListener) tabs.addEventListener('keydown', handleTabKey);
+  if (typeof A2M_TABKEYS !== 'undefined') document.addEventListener('keydown', (e) => {
+    const shell = window.__OA2M__;
+    const i = A2M_TABKEYS.shortcutIndex(e, { shell: !!(shell && shell.shell), platform: shell && shell.platform, count: TABS.length });
+    if (i < 0) return;
+    e.preventDefault();
+    const target = hashTarget('#' + TABS[i]);
+    showTab(target.tab, true, target.mode);
+  });
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('keydown', handleShellEscape);
   const menu = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('header-menu') : null;
   if (menu && menu.addEventListener) menu.addEventListener('toggle', syncHeaderMenuExpanded);
