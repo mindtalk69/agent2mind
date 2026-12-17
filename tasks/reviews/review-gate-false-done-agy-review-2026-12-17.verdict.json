@@ -1,0 +1,55 @@
+{
+  "verdict": "reject",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "review-gate-false-done",
+  "base": "218ea3764f0822697d74155524fb12ed5dcf607c",
+  "head": "ff60588738074d22adb6011258b9522ee8f4266d",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 1558,
+      "summary": "reportOverdueReview runs on already-completed verifying reviews, causing false holds after worktree cleanup and O(N^2) git worktree list calls per tick.",
+      "details": "Gate reviews remain in state 'verifying' permanently after their parent transitions to 'accepted' (line 2891; test/assessment-review-gate-false-done.test.mjs:126-127), and plan-backed reviewer-gate tasks likewise remain in 'verifying' (src/plan.mjs:898). Because reportOverdueReview (lines 1558-1573, called from line 2736) checks every 'verifying' review past reviewVerdictWaitMs without checking completion.reviewVerdict === true or whether a reviewOf parent is still in 'verifying':\n1. Once a completed review's worktree is removed or pruned after acceptance/merge (or for historical pre-patch verifying reviews whose worktrees no longer exist), reviewWorktree returns undefined and hasReviewOutput returns false without throwing. reportOverdueReview then transitions that already-accepted review to 'awaiting-orchestrator' and emits a high-severity supervision.report inbox alert. Reproduced directly with an accepted implementation and completion.reviewVerdict === true.\n2. While worktrees stay on disk, reportOverdueReview spawns a sequential git worktree list --porcelain -z plus stat on every tick forever for every verifying review older than reviewVerdictWaitMs. Measured in a real git repo: 38.65 ms/tick median at 10 verifying reviews and 376.57 ms/tick median at 50 verifying reviews (vs ~5.5 ms baseline).\nSkip reportOverdueReview when job.steps.completion?.reviewVerdict === true or when job.task.reviewOf references a parent no longer in 'verifying', and reuse git worktree list per projectRoot within a tick for any legacy verifying reviews without reviewVerdict."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 2912,
+      "summary": "A zero-exit rate-limited review waits delayMinutes for its reset window but still excludes the rate-limited agent when replacing.",
+      "details": "For a short rate-limit reset (recovery.route === 'same', delayMinutes <= 16), lines 2912-2913 wait until failure.at + delayMinutes * 60_000 and then call replaceGateReview(job, review, { by, roles, preDispatchClass }) without retry: recovery.route === 'same'. Because replaceGateReview excludes the failed agent whenever retry is false (line 1649), Hermes waits for the reset window only to reassign to another lane (delaying an idle fallback) or fail with 'no eligible replacement reviewer' if no other review lane exists. Also guard recovery?.route defensively on line 2910."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/delegation.mjs",
+      "line": 662,
+      "summary": "Markdown blockquotes and unquoted prose mentioning 'no credits' or '429 Credits exhausted' still classify as credits when a run lacks a verdict.",
+      "details": "providerLogBlocks excludes fences, diff hunks, regex source, TEST_OUTPUT_RULE, and TEST_SOURCE_RULE, and runs on credits regardless of task rule presence, while HTTP 429 ... Limit resets at stays rate_limit and CodeBuddy's log classifies as credits at exit 0 and 1. However, QUOTED_PROVIDER_LINE does not skip Markdown '>' blockquotes, and unquoted worker prose quoting the brief or saying 'no credits' classifies as credits if the worker exits without writing its verdict file."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2896,
+      "summary": "Overdue verifying reviews held by reportOverdueReview leave parent failureHold null so review-level reassign cannot reopen the gate.",
+      "details": "When an overdue review without a verdict moves from verifying to awaiting-orchestrator via reportOverdueReview, review.failure is unset, so gateWorkerFailure(review) is false and the parent holds with failureHold: null. Subsequent decide({ assessmentId: review.id, decision: 'reassign' }) returns 'gate review must be replaced through the gate'."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs && node --check src/delegation.mjs -> passed",
+    "node --test test/assessment-review-gate-false-done.test.mjs -> 9/9 passed",
+    "node --test test/assessment-*.test.mjs test/delegation.test.mjs test/completion.test.mjs -> 352/352 passed",
+    "npm test -> 2980/2980 passed (3 suites)",
+    "git archive 218ea37 + test/assessment-review-gate-false-done.test.mjs -> 6/9 failed on main (tests 1, 2, 4, 5, 6, 7), 3/9 guard tests passed (tests 3, 8, 9)",
+    "bench-overdue.mjs (real git worktree list + stat, verifying reviews with verdicts past wait) -> 38.65 ms/tick median at 10 reviews, 376.57 ms/tick median at 50 reviews",
+    "probe-accepted-cleanup.mjs -> accepted gate review with reviewVerdict=true flipped to awaiting-orchestrator with inbox alert after worktree removal",
+    "classifyFailure probes -> CodeBuddy exit 0/1 => credits; HTTP 429 Limit resets at => rate_limit; diff/fence/test fixture/test output skipped by credits rule; '>' blockquote and unquoted 'no credits' prose => credits"
+  ],
+  "unverified": [
+    "Live Hermes daemon end-to-end run against a remote runtime adapter (a2a/hermes) with an unmaterialized or verdictless review"
+  ],
+  "notes": "Review of 218ea37..ff60588 against tasks/review-gate-false-done.md:\n1. Backward compatibility: latestCreditOutcomes requiring completion.reviewVerdict === true prevents old false-done reviews from clearing dry marks (though an old verdictless stored review also no longer clears a prior dry mark). Dispatched-claim resume and remote worktree: undefined both resolve through hasReviewOutput via git worktree list; untracked verdicts in the worktree pass stat and enter verifying. Stored verifying reviews do not loop, but B1 affects any completed verifying review whose worktree was removed.\n2. Dispatched-jobs scan: dispatchedJobs is populated from the exact same synchronous store.view() snapshot when recoveredTerminalIds.size === 0, and non-dispatched jobs (running/verifying) were already skipped in the second loop; no regression vs main found.\n3. Classification change: removing missingVerdict's evidence.state === 'done' branch keeps unrecognised exit-0 verdictless logs as 'unknown' routed to 'orchestrator' (and reviewVerdict === false forces unknown: 'orchestrator' on standalone reviews), losing no recognized failure class and holding questions/refusals for the orchestrator.\n4. Gate replacement: credits replaces immediately and marks agent dry; rate_limit without reset replaces immediately; rate_limit with short reset waits up to delayMinutes <= 16 min without infinite wait or double replacement (modulo S1); unknown and non-credits/non-rate_limit zero-exit runs with commits > 0 hold for the orchestrator.\n5. Overdue report & cost: reportGate with duringRun:true + ifCurrent(sameAssessmentRecord) + waitReportKey guarantees at-most-once reporting and suppresses concurrent duplicates, and active verdicts in existing worktrees are not reported; B1 tracks the missing guard for already-accepted/verdicted reviews and per-tick git worktree list cost.\n6. Classifier wording: verified CodeBuddy exit 0/1 => credits, HTTP 429 reset => rate_limit, and quoting/test-output guards (N1 notes '>' blockquotes and prose).\n7. Regression: non-review tasks, reassess-loop, S1, and M1 are untouched and all 2980 tests pass; 6 of 9 new tests fail on main (218ea37) and none pass by accident."
+}
