@@ -87,8 +87,22 @@ All eight added regression tests failed against an archive of `416cae8` for the 
 
 Independent re-review follows through the orchestrator’s review gate.
 
+### S1 closed
+
+Exhausted token headroom and a changed current model on an unpinned lane now get separate availability memo keys. The existing eligibility check confirms whether the proposal was lost before the cooldown can be bypassed.
+
+The first three cases below failed on `main` (`1626808`). The guard cases already passed there. All six pass with the fix.
+
+- Exhausted headroom replaces the proposal inside the cooldown with the same capability hash.
+- An unpinned model switch replaces the proposal while the old model is advertised.
+- Headroom suspicion checks once across 20 ticks and recovery checks once.
+- Null headroom and busy status keep the proposal inside the cooldown.
+- A pinned model stays proposed when currentModel switches.
+- A verified unadvertised pin is checked once per hash as snapshots alternate.
+
+At 200 qualified jobs, median steady tick time was **5.59 → 5.53 ms** for a matching snapshot and **5.62 → 5.61 ms** for a divergent snapshot. The benchmark used Node v22.23.3, 20 fixture agents, four lanes, on-disk fleet reads, and a temporary journal for each version. Each median covers 401 interleaved ticks per version after 50 warm-up ticks. Both versions ran zero steady-state eligibility checks in either scenario.
+
 ## Known limits accepted at merge (orchestrator, 2026-12-16, agy fix1 re-check: accept)
-- S1: for `dispatch-authorization` waiters, `snapshotReadyModels` does not look at `capacity.tokenHeadroom === 'exhausted'` or at an unpinned lane's `currentModel` switching, so inside the 5-minute cooldown with an unrelated hash change those two losses wait for the cooldown to expire (a delay of at most 5 minutes, then the normal check reassesses). A follow-up can add both to the cheap test.
 - N1 (note): within one unchanged qualified run the memo keeps one small entry per distinct hash key until the 6-hour TTL reassessment; it has no size cap.
 - N2 (note): `previousWait` is written transiently on queued records and stripped in `report()`; a terminal path that bypasses `report()` (advisory review dispatch failure via `saveRun`) could leave it on the saved record.
 - Not verified: two live supervisor daemon processes on one shared `assessments.jsonl` (dual in-process stores and file-replacement probes were used).

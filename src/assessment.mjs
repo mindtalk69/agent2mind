@@ -909,7 +909,7 @@ export function capabilitiesHash(caps) {
     (a.models || []).filter((m) => m.available !== false).map((m) => [m.id, m.available ?? null]).sort()]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
 }
 
-function snapshotReadyModels(caps) {
+function snapshotReadyAgents(caps) {
   const ready = new Map();
   for (const agent of caps?.agents || []) {
     if (!agent.enabled || !agent.ready || !agent.dispatchable) continue;
@@ -918,7 +918,10 @@ function snapshotReadyModels(caps) {
       if (row.available === true) models.add(row.id);
       else models.delete(row.id);
     }
-    ready.set(agent.id, models);
+    ready.set(agent.id, {
+      models, currentModel: agent.currentModel,
+      headroomExhausted: agent.capacity?.tokenHeadroom === 'exhausted'
+    });
   }
   return ready;
 }
@@ -2922,7 +2925,8 @@ export function createAssessor(overrides = {}) {
       // 2. Drop stale gate reviews before reconsidering qualified jobs.
       const previousChecks = availabilityChecks;
       availabilityChecks = new Map();
-      let readyModels;
+      let readyAgents;
+      let fleetPins;
       for (const job of store.view()) {
         if (advisoryReviewPending(job)) {
           const parent = store.get(job.task.reviewOf.assessmentId);
@@ -2954,13 +2958,27 @@ export function createAssessor(overrides = {}) {
           const coolingDown = now - last < deps.config.reassessCooldownMs;
           const capsChanged = local.capsHash && capsHash !== local.capsHash;
           const proposal = local.proposed ?? local.shortlist?.[0];
-          // A verified pin can still be usable without an advertised model. Let
-          // the full check confirm loss before bypassing a cooldown.
-          if (proposal) readyModels ??= snapshotReadyModels(caps);
-          const suspectedLoss = !!proposal && !readyModels.get(proposal.agent)?.has(proposal.model);
-          const checkAvailability = suspectedLoss || (capsChanged && !coolingDown);
-          // A hidden runnable model can disappear without changing the hash.
-          const availabilityKey = suspectedLoss ? `${capsHash}:proposal-unconfirmed` : capsHash;
+          let lossReason;
+          if (proposal) {
+            readyAgents ??= snapshotReadyAgents(caps);
+            const agent = readyAgents.get(proposal.agent);
+            if (agent?.headroomExhausted) lossReason = 'headroom-exhausted';
+            // A verified pin can still be usable without an advertised model.
+            else if (!agent?.models.has(proposal.model)) lossReason = 'proposal-unconfirmed';
+            else if (fleet.ok && agent.currentModel !== proposal.model) {
+              fleetPins ??= new Map();
+              const fleetKey = fleet.hash ?? fleet;
+              let pins = fleetPins.get(fleetKey);
+              if (!pins) {
+                pins = new Map(fleet.lanes.map((lane) => [lane.agent, lane.model]));
+                fleetPins.set(fleetKey, pins);
+              }
+              if (pins.has(proposal.agent) && !pins.get(proposal.agent)) lossReason = 'model-switched';
+            }
+          }
+          const checkAvailability = !!lossReason || (capsChanged && !coolingDown);
+          // Headroom and hidden runnable models can change without a new hash.
+          const availabilityKey = lossReason ? `${capsHash}:${lossReason}` : capsHash;
           // Capacity can also change without a new hash, so poll its waiters live.
           let comparison = !waitingForCapacity && checks?.get(availabilityKey);
           if (waitingForCapacity || (checkAvailability && !comparison)) {
