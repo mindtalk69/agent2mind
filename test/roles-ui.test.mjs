@@ -152,6 +152,12 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
         assert.ok(f, `${attrName} container present for ${roleId}`);
         els['roles-panels'].innerHTML = f.html.slice(0, f.openEnd) + next + f.html.slice(f.closeStart);
       },
+      querySelector(sel) {
+        if (/data-apply-override-reason/.test(String(sel))) {
+          return { value: '', focus() { focusCalls.push(roleId); } };
+        }
+        return null;
+      },
     };
   }
 
@@ -1371,6 +1377,11 @@ test('blocked apply with only jev failed shows override form, skips empty submit
   assert.ok(chunk.includes('id="apply-override-reason-orchestrator"'), 'input has matching id');
   assert.ok(chunk.includes('Reason for applying without JEV confirmation'), 'labelled input copy present');
   assert.ok(chunk.includes('required') && chunk.includes('maxlength="500"'), 'input enforces required and maxlength 500');
+  assert.ok(chunk.includes('placeholder="Why apply without JEV? Type a reason, then press Enter"'), 'input hints what to type');
+  assert.ok(chunk.includes('aria-describedby="apply-override-hint-orchestrator"'), 'input points at the hint');
+  assert.ok(chunk.includes('<p class="role-override-hint" id="apply-override-hint-orchestrator">'), 'hint paragraph rendered with matching id');
+  assert.ok(chunk.includes('JEV did not confirm this change. Your reason is recorded with the role. Tab to the field, type, press Enter to apply.'), 'hint explains the keyboard path');
+  assert.deepEqual(t.focusCalls, ['orchestrator'], 'focus moves to the input when the form appears');
   assert.ok(chunk.includes('Apply with override'), 'submit button labelled');
   assert.doesNotMatch(chunk, /\son(?:click|submit|error|load)=/i, 'no inline event handlers');
 
@@ -1411,7 +1422,45 @@ test('blocked apply with only jev failed shows override form, skips empty submit
   assert.ok(st.innerHTML.includes(reason), 'success text includes reason');
   assert.ok(st.innerHTML.includes('(was sonnet-old)'), 'success text includes (was <before>)');
   assert.doesNotMatch(t.cardChunk('orchestrator').chunk, /data-apply-override-form/, 'override form cleared after success');
+  assert.deepEqual(t.focusCalls, ['orchestrator'], 'hiding the form steals no focus');
   assert.equal(t.consoleCalls.some((args) => args.join(' ').includes(reason)), false, 'reason is never logged to console');
+});
+
+test('override form ids are escaped and hiding clears the form without focus', async () => {
+  assert.ok(SRC.includes('esc(inputId)'), 'override input id escaped');
+  assert.ok(SRC.includes('esc(hintId)'), 'override hint id and aria-describedby escaped');
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') {
+      return ok({
+        ok: false,
+        blocked: true,
+        error: 'JEV confirmation required',
+        errors: ['JEV must accept'],
+        checks: { assignment: true, minClass: true, liveTest: true, jev: false },
+      }, 400);
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  assert.ok(t.cardChunk('hermes').chunk.includes('data-apply-override-form="hermes"'), 'override form shown');
+  assert.deepEqual(t.focusCalls, ['hermes'], 'focus moves to the input when the form appears');
+  // Typing in the model field hides the form; the hide path clears without focus.
+  t.setInputValue('hermes', 'model', 'custom-y');
+  const modelInput = {
+    value: 'custom-y',
+    matches: (sel) => sel === '[data-f="model"]',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelInput : sel === '[data-role]' ? t.cardEl('hermes') : null),
+  };
+  await t.fire('input', { target: modelInput });
+  assert.doesNotMatch(t.cardChunk('hermes').chunk, /data-apply-override-form/, 'hiding clears the form');
+  assert.deepEqual(t.focusCalls, ['hermes'], 'hiding the form steals no focus');
 });
 
 test('blocked apply with liveTest failed and jev failed shows no override form (T20c)', async () => {
@@ -2109,9 +2158,11 @@ test('no stale key renders exactly as before', async () => {
 });
 
 test('stale primary chip escapes interpolated values', async () => {
+  // The stale entry carries the saved provider/model (what the server flags),
+  // so the saved role matches it here; the chip then renders and escaping applies.
   const payload = {
     ...PAYLOAD,
-    roles: { ...PAYLOAD.roles, hermes: { provider: 'p2', model: 'custom-x' } },
+    roles: { ...PAYLOAD.roles, hermes: { provider: '<prov>&', model: '<mod>&' } },
     stale: {
       hermes: [{ kind: 'primary', provider: '<prov>&', model: '<mod>&', reason: 'provider-not-registered' }],
     },
@@ -2129,6 +2180,105 @@ test('stale primary chip escapes interpolated values', async () => {
   for (const id of ['orchestrator', 'jev-decision', 'ms-decision', 'reviewer']) {
     assert.doesNotMatch(t.cardChunk(id).chunk, />stale</, `no stale chip on ${id}`);
   }
+});
+
+test('stale primary chip follows the provider selection', async () => {
+  const payload = {
+    ...PAYLOAD,
+    roles: { ...PAYLOAD.roles, orchestrator: { provider: 'p1', model: 'm2' } },
+    stale: {
+      orchestrator: [{ kind: 'primary', provider: 'p1', model: 'm2', reason: 'model-not-registered' }],
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  assert.equal((t.cardChunk('orchestrator').chunk.match(/>stale</g) || []).length, 1, 'chip shown for the saved stale entry');
+  const onChange = t.docListeners.change[0];
+  const asProviderEvent = (roleId, providerId) => {
+    const prov = { value: providerId, closest: (sel) => (sel === '[data-role]' ? t.cardEl(roleId) : null) };
+    return { target: { closest: (sel) => (sel === '[data-f="provider"]' ? prov : null) } };
+  };
+  // Switching to a registered provider clears the chip; switching back restores it.
+  onChange(asProviderEvent('orchestrator', 'p2'));
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, />stale</, 'chip gone after switching providers');
+  onChange(asProviderEvent('orchestrator', 'p1'));
+  assert.equal((t.cardChunk('orchestrator').chunk.match(/>stale</g) || []).length, 1, 'chip back after restoring the stale provider');
+  // Switching the model away from the stale entry clears the chip too.
+  t.setSelectedModel('orchestrator', 'm1');
+  const modelSel = {
+    value: 'm1',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelSel : sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+  };
+  await t.fire('change', { target: modelSel });
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, />stale</, 'chip gone after switching to a registered model');
+  t.setSelectedModel('orchestrator', 'm2');
+  const modelSelBack = {
+    value: 'm2',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelSelBack : sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+  };
+  await t.fire('change', { target: modelSelBack });
+  assert.equal((t.cardChunk('orchestrator').chunk.match(/>stale</g) || []).length, 1, 'chip back after restoring the stale model');
+  assert.ok(t.calls.every((c) => !c.url.includes('stale')), 'no network call added for stale flags');
+});
+
+test('stale fallback chip follows the row selection', async () => {
+  const payload = {
+    ...PAYLOAD,
+    roles: {
+      ...PAYLOAD.roles,
+      hermes: { provider: 'p2', model: 'custom-x',
+        fallback: [
+          { provider: 'p1', model: 'm1' },
+          { provider: 'p1', model: 'm2' },
+        ] },
+    },
+    stale: {
+      hermes: [{ kind: 'fallback', index: 1, provider: 'p1', model: 'm2', reason: 'model-not-registered' }],
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  assert.equal((t.cardChunk('hermes').chunk.match(/>stale</g) || []).length, 1, 'chip shown on the stale fallback row');
+  // Switching the stale row to a registered model clears the chip; switching back restores it.
+  t.setFallbackSelect('hermes', 1, 'model', 'm1');
+  const fbModel = { value: 'm1', dataset: { fbModel: '1' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-fb-model]' ? fbModel : null) } });
+  assert.doesNotMatch(t.cardChunk('hermes').chunk, />stale</, 'chip gone after switching to a registered model');
+  t.setFallbackSelect('hermes', 1, 'model', 'm2');
+  const fbModelBack = { value: 'm2', dataset: { fbModel: '1' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-fb-model]' ? fbModelBack : null) } });
+  assert.equal((t.cardChunk('hermes').chunk.match(/>stale</g) || []).length, 1, 'chip back after restoring the stale model');
+});
+
+test('a /api/roles response without stale clears old flags', async () => {
+  const stalePayload = {
+    ...PAYLOAD,
+    roles: { ...PAYLOAD.roles, orchestrator: { provider: 'p1', model: 'm2' } },
+    stale: {
+      orchestrator: [{ kind: 'primary', provider: 'p1', model: 'm2', reason: 'model-not-registered' }],
+    },
+  };
+  let saved = stalePayload;
+  const t = await boot(stalePayload, { fetch: async (url, opts = {}) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(saved);
+    if (url === '/api/roles/save') {
+      saved = { ...PAYLOAD, roles: { ...PAYLOAD.roles, orchestrator: { provider: 'p1', model: 'm2' } } };
+      return ok({ ok: true });
+    }
+    if (url === '/api/roles/backups') return ok({ backups: [] });
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.equal((t.cardChunk('orchestrator').chunk.match(/>stale</g) || []).length, 1, 'chip shown before reload');
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, />stale</, 'old flags cleared after a load without stale');
 });
 
 test('save warnings render in the save status; no warnings shows nothing extra', async () => {

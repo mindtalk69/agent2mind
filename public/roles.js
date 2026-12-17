@@ -340,9 +340,14 @@
     return `Stale ${kind} entry ${entry.provider || ''}:${entry.model || ''} \u2014 ${why}; no longer in the provider registry`;
   }
 
-  function staleChipHTML(id, kind, index) {
+  function staleChipHTML(id, kind, index, curProvider, curModel) {
     const hit = staleFor(id).find((e) => e && e.kind === kind && (kind !== 'fallback' || e.index === index));
     if (!hit) return '';
+    // The chip follows the current selection: once the operator picks a
+    // registered entry the flag is gone, and picking the stale entry back
+    // shows it again. Callers without a current value keep the old slot match.
+    if (curProvider !== undefined && String(curProvider ?? '') !== String(hit.provider ?? '')) return '';
+    if (curModel !== undefined && String(curModel ?? '') !== String(hit.model ?? '')) return '';
     return `<span class="rp-tag" title="${esc(staleEntryTitle(kind, hit))}">stale</span>`;
   }
 
@@ -371,7 +376,7 @@
       return `<div class="fb-row" data-fb-row="${i}">` +
         `<select data-fb-provider="${i}" aria-label="Fallback ${i + 1} provider">${provOpts}</select>` +
         `<select data-fb-model="${i}" aria-label="Fallback ${i + 1} model">${fallbackModelOptions(row.provider, row.model)}</select>` +
-        staleChipHTML(id, 'fallback', i) +
+        staleChipHTML(id, 'fallback', i, row.provider, row.model) +
         `<div class="fb-btns">` +
         `<button type="button" class="btn ghost fb-btn" data-fb-up="${i}" aria-label="Move fallback ${i + 1} up" title="Move up"${i === 0 ? ' disabled' : ''}>\u2191</button>` +
         `<button type="button" class="btn ghost fb-btn" data-fb-down="${i}" aria-label="Move fallback ${i + 1} down" title="Move down"${i === list.length - 1 ? ' disabled' : ''}>\u2193</button>` +
@@ -610,7 +615,7 @@
         <div class="role-field"><label id="lbl-prov-${id}">Provider</label>
           <div class="role-provider-row"><span data-logo aria-hidden="true">${catalogIcon(r.provider)}</span><select data-f="provider" aria-labelledby="lbl-prov-${id}">${providerOptions(r.provider)}</select></div></div>
         <div class="role-field"><label>Model</label>
-          <div data-model-field>${modelFieldHTML(r.provider, r.model || '')}${staleChipHTML(id, 'primary')}</div></div>
+          <div data-model-field>${modelFieldHTML(r.provider, r.model || '')}${staleChipHTML(id, 'primary', undefined, r.provider, r.model || '')}</div></div>
         <details class="role-adv"><summary>Advanced settings</summary>
           <p class="adv-hint">Only settings the backend stores per role. Secrets stay in the provider registry, never here.</p>
           <div class="role-field" data-fallback-field>${fallbackFieldHTML(id, initialFallbackRows(id), capsState[id])}</div>
@@ -1491,6 +1496,9 @@
     try {
       const d = await api('/api/roles');
       state = { ...state, ...d };
+      // A response without `stale` means no flags: clear old ones so they
+      // cannot survive a load after a save.
+      if (!d || d.stale === undefined) state.stale = {};
     } catch (e) {
       const panels = byId('roles-panels');
       if (panels) panels.innerHTML = '<p class="role-status st-bad" role="alert"><i aria-hidden="true"></i><span>Failed to load roles: ' + esc(e.message || e) + '</span></p>';
@@ -1707,13 +1715,20 @@
       return;
     }
     const inputId = `apply-override-reason-${id}`;
+    const hintId = `apply-override-hint-${id}`;
     box.hidden = false;
     box.innerHTML = `<form class="role-override-form" data-apply-override-form="${esc(id)}">` +
       `<label for="${esc(inputId)}">Reason for applying without JEV confirmation</label>` +
       `<div class="role-override-row">` +
-      `<input id="${esc(inputId)}" type="text" data-apply-override-reason required maxlength="500" autocomplete="off" />` +
+      `<input id="${esc(inputId)}" type="text" data-apply-override-reason required maxlength="500" autocomplete="off" placeholder="Why apply without JEV? Type a reason, then press Enter" aria-describedby="${esc(hintId)}" />` +
       `<button type="submit" class="btn" data-apply-override-submit>Apply with override</button>` +
-      `</div></form>`;
+      `</div>` +
+      `<p class="role-override-hint" id="${esc(hintId)}">JEV did not confirm this change. Your reason is recorded with the role. Tab to the field, type, press Enter to apply.</p></form>`;
+    // Keyboard path is Tab, type, Enter: focus the field so the operator can
+    // type straight away. Guarded: hidden forms never steal focus, and stub
+    // containers without querySelector simply skip.
+    const input = box.querySelector ? box.querySelector('[data-apply-override-reason]') : null;
+    if (input && typeof input.focus === 'function') { try { input.focus(); } catch { /* best effort */ } }
   }
 
   function setApplyButtonsDisabled(id, capturedApplyBtn, disabled) {
@@ -2009,7 +2024,8 @@
       // and the model control render together, so swapping only the control
       // would strand or duplicate the filter.
       const field = card.querySelector('[data-model-field]');
-      const chip = staleChipHTML(card.dataset && card.dataset.role, 'primary');
+      const roleIdForChip = card.dataset && card.dataset.role;
+      const chip = staleChipHTML(roleIdForChip, 'primary', undefined, prov.value, related);
       if (field) field.innerHTML = modelFieldHTML(prov.value, related) + chip;
       else cur.outerHTML = modelFieldHTML(prov.value, related);
       const logo = card.querySelector('[data-logo]');
@@ -2034,7 +2050,12 @@
       markDirty();
       if (roleId) {
         const provVal = card.querySelector('[data-f="provider"]')?.value ?? '';
-        fetchCapabilities(roleId, provVal, modelEl.value ?? '');
+        const modelVal = modelEl.value ?? '';
+        // Keep the stale chip in step with the picked model without touching
+        // the submit flow: same re-render the provider change uses.
+        const field = card.querySelector('[data-model-field]');
+        if (field) field.innerHTML = modelFieldHTML(provVal, modelVal) + staleChipHTML(roleId, 'primary', undefined, provVal, modelVal);
+        fetchCapabilities(roleId, provVal, modelVal);
       }
       return;
     }
@@ -2061,9 +2082,9 @@
     }
     const fbModel = t.closest('[data-fb-model]');
     if (fbModel) {
-      const card = fbModel.closest('[data-role]');
-      const roleId = card && card.dataset && card.dataset.role;
-      if (roleId) userEdited[roleId] = true;
+      // Re-render so the stale chip follows the picked fallback model; the
+      // rows already hold the new value, so this only refreshes the flags.
+      mutateFallback(fbModel.closest('[data-role]'), () => {});
       markDirty();
       return;
     }
