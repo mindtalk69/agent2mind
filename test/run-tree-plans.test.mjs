@@ -119,11 +119,20 @@ test('an empty fleet keeps coordination and live history available', () => {
   assert.deepEqual([tree.nodes[0].agent, tree.nodes[0].model, tree.nodes[0].status], ['historical-worker', 'historical-model', 'running']);
 });
 
-test('plan ordering uses the stored update time and a fleetless project has no profile fallback', () => {
+test('plan ordering uses the stored update time and a fleetless project keeps the default orchestrator profile', () => {
   const older = { ...recorded, id: 'a-older', updatedAt: '2026-12-17T09:00:00.000Z' };
   const tree = runTreeApp({ plans: [planSummary(older), planSummary(recorded)] }).build();
   assert.equal(tree.objective?.id, recorded.id);
-  assert.match(view.renderObjective(tree), /orchestrator not recorded/);
+  assert.deepEqual(tree.orchestrator, { agent: 'default-orchestrator', model: null });
+  const run = runTreeApp({ plans: [planSummary(recorded)], scope: { project: null, scopeKind: 'run' }, selectedProject: null }).build();
+  assert.deepEqual(run.orchestrator, { agent: 'default-orchestrator', model: null });
+  const resolve = appFunction('runtreeResolveOrchestrator', {});
+  const roleProfiles = { orchestrator: { default: 'default', profiles: { default: { agent: 'default-orchestrator', model: 'default-model' } } } };
+  const expected = { agent: 'default-orchestrator', model: 'default-model' };
+  assert.deepEqual(resolve({ name: project }, roleProfiles), expected);
+  assert.deepEqual(resolve(null, roleProfiles), expected);
+  assert.equal(resolve({ name: project, fleet: { policy: { orchestrator: 'missing-profile' } } }, roleProfiles), null);
+  assert.equal(resolve({ name: project }, null), null);
 });
 
 test('the Architecture activity poll refreshes plans without a project selection', async () => {

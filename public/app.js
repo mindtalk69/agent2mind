@@ -5502,8 +5502,7 @@ async function refreshRunTreePlans() {
 // honest "not recorded" fallback.
 function runtreeResolveOrchestrator(project, roleProfiles) {
   try {
-    if (!project?.fleet) return null;
-    const policy = project.fleet.policy || null;
+    const policy = (project && project.fleet && project.fleet.policy) || null;
     const named = (policy && typeof policy.orchestrator === 'string' && policy.orchestrator) || '';
     const entry = (roleProfiles && roleProfiles.orchestrator) || null;
     const profiles = (entry && entry.profiles) || null;
@@ -5567,7 +5566,7 @@ function runtreeBuild() {
     gates = (review && review.gates) || [];
   } catch { gates = []; }
   let orchestrator = null;
-  try { if (scope.project) orchestrator = runtreeResolveOrchestrator(archProject(), S && S.roleProfiles); } catch { orchestrator = null; }
+  try { orchestrator = runtreeResolveOrchestrator(archProject(), S && S.roleProfiles); } catch { orchestrator = null; }
   try {
     const plans = scope.scopeKind === 'simulation' ? [] : mod.runtreePlansFor(RUNTREE.plans, scope.project);
     const tree = mod.buildRunTree({ tasks, coordination, gates, plans, orchestrator }, { now: Date.now() });
