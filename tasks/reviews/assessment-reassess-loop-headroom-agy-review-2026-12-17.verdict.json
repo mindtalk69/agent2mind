@@ -1,0 +1,44 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "assessment-reassess-loop-headroom",
+  "base": "869bdc724b607ecf1f6f632180a798c929dd3586",
+  "head": "a34608e19381df8dcde7fe106399b0ff50353c59",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 2973,
+      "summary": "fleetPins keys fleet.lanes by lane.agent only instead of (lane.agent, lane.lane), causing last-lane-wins false negatives or false positives on multi-lane-per-agent fleets.",
+      "details": "At src/assessment.mjs:2973, `pins = new Map(fleet.lanes.map((lane) => [lane.agent, lane.model]))` collapses multiple lanes for the same agent onto the last entry, even though `localEligibility` (lines 1022, 1061) evaluates every lane in `fleet.lanes` and records `lane: lane.lane` on `shortlist` and `local.proposed`.\nIn read-only probes with two `codex` lanes (`core` and `ui`):\n1) Unpinned `core` first, pinned `ui` second, with `local.proposed.lane === 'core'`: switching `currentModel` while the old model stays advertised leaves `pins.get('codex')` truthy (the `ui` pin), giving a false negative (`lossReason === undefined`, 0 `dryAgents` calls, `triggered: []`) that misses the switch until the 5-minute cooldown expires (bounded by `capsChanged` because `capabilitiesHash` includes `currentModel`).\n2) Pinned `core` first, unpinned `ui` second, with `local.proposed.lane === 'core'`: switching `currentModel` gives a harmless memoized false positive (1 `dryAgents` call for `capsHash:model-switched`, `triggered: []`).\nFix: key `pins` by `${lane.agent}\\0${lane.lane}` (matching `proposal.lane`, with an agent-only fallback only when `proposal.lane == null`) or check matching lanes directly on `(proposal.agent, proposal.lane)`. Rated should-fix rather than blocking because `docs/agents/fleet.json` and existing tests assign at most one lane per agent, `recommendFromCapabilities` (`src/capabilities.mjs:164`) already keys by `l.agent`, and `capsChanged` catches the switch at cooldown expiry."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 875,
+      "summary": "readProjectFleet guarantees an Array for fleet.lanes whenever fleet.ok is true, though a literal JSON `null` fleet.json throws on fleet.policy before returning { ok }.",
+      "details": "At src/assessment.mjs:879, `(Array.isArray(fleet.lanes) ? fleet.lanes : [])` ensures `fleet.lanes` is always an array when `readProjectFleet` returns `ok: true` (verified with missing `lanes`, `null`, string, number, object, and `[]` in `fleet.json`, including forcing `tick()` line 2973 `fleet.lanes.map` to run with matching `fleetHash`). Pre-existing line 875 (`const policy = fleet.policy || {};`) does not guard `fleet === null`, so a literal `null` `fleet.json` throws `TypeError: Cannot read properties of null (reading 'policy')` inside `readProjectFleet` rather than returning `{ ok: false }`."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "git diff --check 869bdc7..a34608e -> clean",
+    "node --test test/assessment-reassess-loop-headroom.test.mjs test/assessment-reassess-loop.test.mjs -> 20/20 passed (6 new + 14 prior)",
+    "Temporary git archive run of test/assessment-reassess-loop-headroom.test.mjs against 869bdc7 -> 3 passed (guard cases: null/busy headroom, pinned currentModel switch, verified unadvertised pin), 3 failed (exhausted headroom, unpinned currentModel switch, headroom suspicion + recovery)",
+    "node --test test/assessment-*.test.mjs -> 272/272 passed",
+    "bash -lc 'npm test' -> 2954/2954 passed (3 suites)",
+    "Probe 1 (Headroom): verified tokenHeadroom='exhausted' with unchanged capabilitiesHash inside cooldown moves qualified dispatch-authorization job to fallback (goose) or blocked (when no fallback exists); tokenHeadroom null/missing and capacity.status='busy' produced triggered: [] and 0 dryAgents calls; recovery recomputed once",
+    "Probe 2 (Unpinned lane): verified currentModel switch on unpinned lane while old model remains advertised reassesses immediately inside cooldown; pinned lane stays proposed with 0 dryAgents calls",
+    "Probe 3 (Multi-lane edge): verified two-lane agent fleet produces false negative (missed switch until cooldown expiry, 0 dryAgents calls) when unpinned lane precedes pinned lane, and memoized false positive (1 dryAgents call, triggered: []) when pinned lane precedes unpinned lane",
+    "Probe 4 (Malformed fleet robustness): verified readProjectFleet returns ok: true with lanes: [] for missing/null/string/number/object lanes and [] JSON without throwing in tick() or localEligibility; literal JSON null throws at line 875 (pre-existing)",
+    "Probe 5 (Storm guard & caches): verified :headroom-exhausted > :proposal-unconfirmed > :model-switched precedence, single check per (job, availabilityKey) across 20+ ticks, eviction on reassessment, bounded alternating-hash checks, and per-tick fleetPins isolation across distinct fleet.hash values (hash-A pinned vs hash-B unpinned in the same tick)",
+    "Probe 6 (Regression): verified fleet assignment change, registry version change, TTL expiry, report-key and submit race-check paths unchanged in diff",
+    "Probe 7 (Cost, Node v22.23.3, 200 qualified jobs, 20 agents, 4 lanes, on-disk fleet.json, 401 interleaved ticks after 50 warmup ticks): matching steady median 5.23 -> 5.14 ms (0 dryAgents calls), divergent first tick 73.54 -> 72.84 ms (200 dryAgents calls), divergent steady median 5.26 -> 5.34 ms (0 dryAgents calls)"
+  ],
+  "unverified": [
+    "Multi-process live supervisor daemon run against a shared ~/.config/agent2mind/assessments.jsonl (verified via unit suites and read-only in-process probes in temporary directories)"
+  ],
+  "notes": "Follow-up cleanly closes S1 from the prior reassess-loop review (headroom exhausted and unpinned currentModel switch) with zero steady-state cost regression at 200 qualified jobs and 2954/2954 passing suite tests. Accepted with one should-fix (S1: key fleetPins by agent + proposal.lane for multi-lane-per-agent fleets) and one note (N1: pre-existing literal-null fleet.json guard in readProjectFleet)."
+}
