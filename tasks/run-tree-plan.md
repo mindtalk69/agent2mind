@@ -26,3 +26,33 @@ A fixture run with two parallel tasks, one operator decision, and a failed attem
 
 ## Not in scope
 Dispatching from the view (Hermes owns dispatch), editing records, new record kinds, cost estimation.
+
+## Revision 2: org-chart motion (operator, 2026-12-18)
+The operator found the column view "not what I expected". The Architecture project map already has the wanted feel
+(orchestrator core, agent panels with logos, GSAP packet lines, state-driven rings and ripples). Decided in a grilling round:
+
+1. **No wayfinder map.** This revision of the plan is the spec; the RT1 model stays as it is.
+2. **Org chart.** The orchestrator panel on top; under it one panel per root attempt (no incoming edge); under each panel the
+   attempts the model links to it (`parent`, `retry`, `review` edges). Nothing is shown that the model did not record, so
+   sub-agents a worker starts inside its own session do not appear.
+3. **Lifecycle.** A new panel drops in while its line draws down from its parent. Running: packets flow on its line. Done or
+   accepted: settles with a ripple, then dims in place and stays until the objective closes. Failed: flashes coral and stays.
+   Cancelled (stopped): lifts up and fades out, and its neighbours glide into the gap; on a fresh mount it is not drawn.
+4. **Tempo.** The project map's timings (`arch-motion.js`: 320ms ack, 1000-1500ms packet, 650ms arrive, 1100ms settle), GSAP
+   core (already loaded), theme tokens only, nothing under reduced motion.
+5. **Panel.** Agent logo (the same glyph the project map shows), agent, model, task title, status, elapsed, attempt number;
+   click keeps the existing inspector.
+6. **In place.** The Run Tree rendering is replaced; the objective picker, Needs-you summary, inspector and the no-guessing and
+   no-fake-values rules stay.
+7. **One objective** at a time (existing picker).
+8. **Wide trees.** More than 6 panels in a tier switch that tier to compact panels (logo, agent, status dot); the full panel
+   shows on hover or focus. The tree scales to fit the width; no sideways scroll.
+
+| id | lane | files | depends on |
+|---|---|---|---|
+| RTM1 layout + motion model | core (pure JS, no DOM) | `public/run-tree-layout.js`, `test/run-tree-layout.test.mjs` | none |
+| RTM2 org view | ui | `public/run-tree-view.js`, `public/run-tree.css`, `public/app.js`, `public/index.html`, `test/run-tree-view.test.mjs` | RTM1 merged |
+| reviews | review (not the author) | `tasks/reviews/` | each |
+
+Briefs: `tasks/run-tree-org-layout-core.md`, `tasks/run-tree-org-motion-ui.md`. The look and tempo are checked by the operator
+in a browser after RTM2 merges; no agent here can see the rendered motion.
