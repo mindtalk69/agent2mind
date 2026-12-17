@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { validateLane, readFleet, checkProjectDispatcher, privateDispatcherCopy } from '../src/lane.mjs';
 import { providerById } from '../src/provider-registry.mjs';
-import { canBind, providerFlags, providerEnv } from '../src/provider-adapters.mjs';
+import { canBind, providerFlags, providerEnv, agentModelFlag } from '../src/provider-adapters.mjs';
 import { providerEnvKey, providerGooseId } from '../src/provider-kinds.mjs';
 import { readProviderKey } from '../src/provider-vault.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog } from '../src/delegation.mjs';
@@ -126,7 +126,7 @@ function main() {
     // The binding owns the model: a lane-level --model must not silently
     // override the provider/deployment selected for this agent.
     result.flags = stripModelFlag(result.flags);
-    const flagModel = result.lane.agent === 'opencode' ? `${provider.id}/${pModel}` : pModel;
+    const flagModel = agentModelFlag(result.lane.agent, provider, pModel);
     if (pModel && result.agent.flag) result.flags = [result.flags, `${result.agent.flag} ${flagModel}`].filter(Boolean).join(' ');
     result.model = pModel || result.model;
     const extra = providerFlags(result.lane.agent, provider);

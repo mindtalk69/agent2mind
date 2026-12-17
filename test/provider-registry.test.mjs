@@ -412,13 +412,14 @@ test('Pi and OpenCode can use a Foundry resource deployment', () => {
     defaultProvider: 'openrouter',
     defaultModel: 'old/model'
   }), provider, { model: 'gpt-6-luna' }).after);
-  assert.equal(settings.defaultProvider, 'azure');
+  assert.equal(settings.defaultProvider, 'azure-example');
   assert.equal(settings.defaultModel, 'gpt-6-luna');
   assert.equal(settings.lastChangelogVersion, '1.3.0');
 
   const models = JSON.parse(piModels('', provider, { model: 'gpt-6-luna', home: '/tmp/pi-home' }).after);
-  assert.equal(models.providers.azure.baseUrl, 'https://example.services.ai.azure.com');
-  assert.deepEqual(models.providers.azure.models, [
+  assert.equal(models.providers['azure-example'].baseUrl, 'https://example.services.ai.azure.com');
+  assert.equal(models.providers['azure-example'].apiKey, '$AZURE_OPENAI_API_KEY_EXAMPLE');
+  assert.deepEqual(models.providers['azure-example'].models, [
     { id: 'gpt-6-luna', name: 'gpt-6-luna', api: 'azure-openai-responses' }
   ]);
 
@@ -432,15 +433,19 @@ test('Pi and OpenCode can use a Foundry resource deployment', () => {
   assert.equal(opencode.model, 'azure-foundry/gpt-6-luna');
 });
 
-test('Pi gets the AZURE_OPENAI_* env aliases', () => {
+test('Pi exports the per-resource key variable and no shared base URL', () => {
   const provider = normalizeProvider(azure({
     endpoint: 'https://example.services.ai.azure.com/openai/v1',
     apiVersion: '',
     models: [{ id: 'gpt-6-luna' }]
   }));
   const env = providerEnv(provider, { keyValue: 'test-key-1234567890', model: 'gpt-6-luna', agentId: 'pi' });
-  assert.equal(env.AZURE_OPENAI_API_KEY, 'test-key-1234567890');
-  assert.equal(env.AZURE_OPENAI_BASE_URL, 'https://example.services.ai.azure.com');
+  // Pi 1.10.0 gives a shared AZURE_OPENAI_BASE_URL precedence over the selected
+  // provider's models.json baseUrl, so a resource-keyed launch exports only the
+  // per-resource key variable (the endpoint lives in models.json).
+  assert.equal('AZURE_OPENAI_BASE_URL' in env, false);
+  assert.equal('AZURE_OPENAI_API_KEY' in env, false);
+  assert.equal(env.AZURE_OPENAI_API_KEY_EXAMPLE, 'test-key-1234567890');
   assert.equal(env.AZURE_FOUNDRY_API_KEY, 'test-key-1234567890');
   assert.equal(env.AZURE_FOUNDRY_ENDPOINT, 'https://example.services.ai.azure.com');
 });
@@ -472,7 +477,7 @@ test('Pi and OpenCode write the model selected in the binding', () => {
   }));
 
   const pi = JSON.parse(piModels('', provider, { model: 'deployment-b', home: '/tmp/a2m-pi' }).after);
-  assert.deepEqual(pi.providers.azure.models.map((m) => m.id), ['deployment-b']);
+  assert.deepEqual(pi.providers['azure-example'].models.map((m) => m.id), ['deployment-b']);
   assert.equal(JSON.parse(piSettings('', provider, { model: 'deployment-b' }).after).defaultModel, 'deployment-b');
 
   const opencode = JSON.parse(opencodeConfig('', provider, { model: 'deployment-b', home: '/tmp/a2m-oc' }).after);

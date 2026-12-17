@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADAPTERS, adapterFor, canBind, providerEnv, providerConfigChange, piModels, sameEndpoint } from '../src/provider-adapters.mjs';
+import { ADAPTERS, adapterFor, canBind, providerEnv, providerConfigChange, piModels, piSettings, sameEndpoint, agentModelFlag } from '../src/provider-adapters.mjs';
 
 const provider = { id: 'azure-main', kind: 'azure-foundry', endpoint: 'https://example.openai.azure.com/openai/v1', wireApi: 'chat' };
 const target = { home: '/target/account' };
@@ -154,14 +154,16 @@ test('piModels picks azure-openai-responses for gpt-*/o* deployments', () => {
   for (const id of ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'GPT-6-Astra', 'o3']) {
     const out = piModels('', azureProvider, { model: id, home: piHome });
     assert.equal(out.file, piHome + '/.pi/agent/models.json');
-    const models = JSON.parse(out.after).providers.azure.models;
-    assert.deepEqual(models, [{ id, name: id, api: 'azure-openai-responses' }], id);
+    const entry = JSON.parse(out.after).providers['azure-example'];
+    assert.deepEqual(entry.models, [{ id, name: id, api: 'azure-openai-responses' }], id);
+    assert.equal(entry.baseUrl, 'https://example.services.ai.azure.com');
+    assert.equal(entry.apiKey, '$AZURE_OPENAI_API_KEY_EXAMPLE');
   }
 });
 
 test('piModels keeps openai-completions for other deployments', () => {
   for (const id of ['grok-4.7', 'deployment-b']) {
-    const models = JSON.parse(piModels('', azureProvider, { model: id, home: piHome }).after).providers.azure.models;
+    const models = JSON.parse(piModels('', azureProvider, { model: id, home: piHome }).after).providers['azure-example'].models;
     assert.deepEqual(models, [{ id, name: id, api: 'openai-completions' }], id);
   }
 });
@@ -181,12 +183,56 @@ test('piModels keeps existing models with their api and replaces only the target
     }
   });
   const j = JSON.parse(piModels(raw, azureProvider, { model: 'gpt-6-astra', home: piHome }).after);
-  assert.deepEqual(j.providers.azure.models, [
-    { id: 'gpt-6.1-sol', name: 'gpt-6.1-sol', api: 'azure-openai-responses' },
-    { id: 'grok-4.7', name: 'grok-4.7', api: 'openai-completions' },
+  assert.deepEqual(j.providers['azure-example'].models, [
     { id: 'gpt-6-astra', name: 'gpt-6-astra', api: 'azure-openai-responses' }
   ]);
+  assert.equal(j.providers['azure-example'].apiKey, '$AZURE_OPENAI_API_KEY_EXAMPLE');
+  // The existing shared `azure` entry another resource (or an older run) wrote
+  // is not this provider's entry: it stays byte-for-byte.
+  assert.equal(j.providers.azure.apiKey, '$AZURE_OPENAI_API_KEY');
+  assert.equal(j.providers.azure.models.length, 3);
   assert.deepEqual(j.providers.openrouter, { models: [{ id: 'some/model' }] });
+});
+
+test('two azure-foundry providers leave two resource entries and the azure entry untouched', () => {
+  const raw = JSON.stringify({
+    providers: {
+      azure: {
+        baseUrl: 'https://old.openai.azure.com',
+        apiKey: '$AZURE_OPENAI_API_KEY',
+        models: [{ id: 'legacy', name: 'legacy', api: 'openai-completions' }]
+      }
+    }
+  });
+  const fender = { id: 'fender', kind: 'azure-foundry', endpoint: 'https://fender-2765-resource.services.ai.azure.com/openai/v1' };
+  const malky = { id: 'malky', kind: 'azure-foundry', endpoint: 'https://malky-misqeot6-eastus2.openai.azure.com' };
+  const j = JSON.parse(piModels(piModels(raw, fender, { model: 'gpt-6-astra', home: piHome }).after, malky, { model: 'gpt-6-astra', home: piHome }).after);
+  assert.deepEqual(j.providers.azure, {
+    baseUrl: 'https://old.openai.azure.com',
+    apiKey: '$AZURE_OPENAI_API_KEY',
+    models: [{ id: 'legacy', name: 'legacy', api: 'openai-completions' }]
+  });
+  assert.equal(j.providers['azure-fender-2765-resource'].baseUrl, 'https://fender-2765-resource.services.ai.azure.com');
+  assert.equal(j.providers['azure-fender-2765-resource'].apiKey, '$AZURE_OPENAI_API_KEY_FENDER_2765_RESOURCE');
+  assert.deepEqual(j.providers['azure-fender-2765-resource'].models, [{ id: 'gpt-6-astra', name: 'gpt-6-astra', api: 'azure-openai-responses' }]);
+  assert.equal(j.providers['azure-malky-misqeot6-eastus2'].baseUrl, 'https://malky-misqeot6-eastus2.openai.azure.com');
+  assert.equal(j.providers['azure-malky-misqeot6-eastus2'].apiKey, '$AZURE_OPENAI_API_KEY_MALKY_MISQEOT6_EASTUS2');
+});
+
+test('a provider whose endpoint names no resource keeps the shared azure entry', () => {
+  const gateway = { id: 'azure-gw', kind: 'azure-foundry', endpoint: 'https://gateway.example.com/openai/v1' };
+  const j = JSON.parse(piModels('', gateway, { model: 'gpt-6-astra', home: piHome }).after);
+  assert.deepEqual(Object.keys(j.providers), ['azure']);
+  assert.equal(j.providers.azure.baseUrl, 'https://gateway.example.com');
+  assert.equal(j.providers.azure.apiKey, '$AZURE_OPENAI_API_KEY');
+});
+
+test('piSettings selects the resource-keyed provider and keeps the bare model', () => {
+  const out = JSON.parse(piSettings('', azureProvider, { model: 'gpt-6-astra' }).after);
+  assert.equal(out.defaultProvider, 'azure-example');
+  assert.equal(out.defaultModel, 'gpt-6-astra');
+  const gateway = { id: 'azure-gw', kind: 'azure-foundry', endpoint: 'https://gateway.example.com/openai/v1' };
+  assert.equal(JSON.parse(piSettings('', gateway, { model: 'm' }).after).defaultProvider, 'azure');
 });
 
 test('piModels refuses invalid JSON', () => {
@@ -194,4 +240,50 @@ test('piModels refuses invalid JSON', () => {
     () => piModels('{not json', azureProvider, { model: 'gpt-6-astra', home: piHome }),
     /pi models\.json is not valid JSON/
   );
+});
+
+test('a resource-keyed pi launch exports its own key variable and never the shared URL', () => {
+  const malky = { id: 'malky', kind: 'azure-foundry', endpoint: 'https://malky-misqeot6-eastus2.openai.azure.com' };
+  const fender = { id: 'fender', kind: 'azure-foundry', endpoint: 'https://fender-2765-resource.services.ai.azure.com/openai/v1' };
+  const malkyEnv = providerEnv(malky, { keyValue: 'malky-key-value', model: 'gpt-6-astra', agentId: 'pi' });
+  const fenderEnv = providerEnv(fender, { keyValue: 'fender-key-value', model: 'gpt-6-astra', agentId: 'pi' });
+  // Pi 1.10.0 gives a shared AZURE_OPENAI_BASE_URL precedence over the selected
+  // provider's baseUrl, which sent one resource's key to the other's endpoint.
+  for (const env of [malkyEnv, fenderEnv]) {
+    assert.equal('AZURE_OPENAI_BASE_URL' in env, false);
+    assert.equal('AZURE_OPENAI_API_KEY' in env, false);
+  }
+  assert.equal(malkyEnv.AZURE_OPENAI_API_KEY_MALKY_MISQEOT6_EASTUS2, 'malky-key-value');
+  assert.equal(fenderEnv.AZURE_OPENAI_API_KEY_FENDER_2765_RESOURCE, 'fender-key-value');
+  // Two resources never share a key variable.
+  assert.equal(malkyEnv.AZURE_OPENAI_API_KEY_FENDER_2765_RESOURCE, undefined);
+  assert.equal(fenderEnv.AZURE_OPENAI_API_KEY_MALKY_MISQEOT6_EASTUS2, undefined);
+  // The keyFile form references the vault file like the shared name did.
+  const fromFile = providerEnv(malky, { keyFile: '/state/providers/malky.key', agentId: 'pi' });
+  assert.equal(fromFile.AZURE_OPENAI_API_KEY_MALKY_MISQEOT6_EASTUS2, '$(cat "/state/providers/malky.key" 2>/dev/null)');
+  // The Foundry kind names stay shared so the launcher and probes keep working.
+  assert.equal(malkyEnv.AZURE_FOUNDRY_API_KEY, 'malky-key-value');
+  assert.equal(malkyEnv.AZURE_FOUNDRY_ENDPOINT, 'https://malky-misqeot6-eastus2.openai.azure.com');
+});
+
+test('a pi provider without a resource name keeps the shared AZURE_OPENAI_* env', () => {
+  const gateway = { id: 'azure-gw', kind: 'azure-foundry', endpoint: 'https://gateway.example.com/openai/v1' };
+  const env = providerEnv(gateway, { keyValue: 'gateway-key-value', model: 'gpt-6-astra', agentId: 'pi' });
+  assert.equal(env.AZURE_OPENAI_BASE_URL, 'https://gateway.example.com');
+  assert.equal(env.AZURE_OPENAI_API_KEY, 'gateway-key-value');
+});
+
+test('the launcher model flag qualifies resource-keyed pi and opencode providers', () => {
+  const malky = { id: 'malky', kind: 'azure-foundry', endpoint: 'https://malky-misqeot6-eastus2.openai.azure.com' };
+  assert.equal(agentModelFlag('pi', malky, 'gpt-6-astra'), 'azure-malky-misqeot6-eastus2/gpt-6-astra');
+  // A provider without a resource name and every other agent keep the bare id.
+  const gateway = { id: 'azure-gw', kind: 'azure-foundry', endpoint: 'https://gateway.example.com/openai/v1' };
+  assert.equal(agentModelFlag('pi', gateway, 'gpt-6-astra'), 'gpt-6-astra');
+  for (const agent of ['codex', 'goose', 'qwen', 'cline']) {
+    assert.equal(agentModelFlag(agent, malky, 'gpt-6-astra'), 'gpt-6-astra', agent);
+  }
+  assert.equal(agentModelFlag('pi', { id: 'or', kind: 'openrouter' }, 'vendor/model'), 'vendor/model');
+  // OpenCode addresses its config entry as <provider id>/<model> (unchanged).
+  assert.equal(agentModelFlag('opencode', malky, 'gpt-6-astra'), 'malky/gpt-6-astra');
+  assert.equal(agentModelFlag('pi', malky, ''), '');
 });
