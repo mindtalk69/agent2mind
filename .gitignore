@@ -29,3 +29,11 @@ data/notices-state.json
 data/notices-state.json.*.tmp
 data/strategy.json.*.tmp
 data/runtimes.json
+.aider*
+.goose/
+.grok/
+.hermes/
+.qwen/
+.devin/
+.codebuddy/skills/
+/hi
