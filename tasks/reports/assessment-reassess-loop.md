@@ -106,3 +106,8 @@ At 200 qualified jobs, median steady tick time was **5.59 → 5.53 ms** for a ma
 - N1 (note): within one unchanged qualified run the memo keeps one small entry per distinct hash key until the 6-hour TTL reassessment; it has no size cap.
 - N2 (note): `previousWait` is written transiently on queued records and stripped in `report()`; a terminal path that bypasses `report()` (advisory review dispatch failure via `saveRun`) could leave it on the saved record.
 - Not verified: two live supervisor daemon processes on one shared `assessments.jsonl` (dual in-process stores and file-replacement probes were used).
+
+## Known limits accepted at merge of the S1 follow-up (orchestrator, 2026-12-17, agy review: accept)
+- M1 (should-fix, deferred): the unpinned-lane test keys the fleet pins by `lane.agent` only (`fleetPins` in `tick()`), while proposals carry a lane name. For an agent with two lanes, one pinned and one not, the last lane wins: a missed model switch when the unpinned lane comes first (the job keeps its proposal until the 5-minute cooldown ends), or one extra memoized check when the pinned lane comes first. Fix when needed: key the pin map by agent and lane name and look it up with `proposal.lane`.
+- A fleet file whose `lanes` is a literal JSON `null` throws at `src/assessment.mjs` line 875; this predates the follow-up.
+- Not verified: two live supervisor daemons on one shared `assessments.jsonl`.
