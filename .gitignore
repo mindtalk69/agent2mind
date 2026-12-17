@@ -37,3 +37,9 @@ data/runtimes.json
 .devin/
 .codebuddy/skills/
 /hi
+.claude/skills/debug-inference
+.claude/skills/debug-openshell-cluster
+.claude/skills/generate-sandbox-policy
+.claude/skills/openshell-cli
+/azure/
+/skills-lock.json
