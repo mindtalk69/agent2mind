@@ -1,0 +1,72 @@
+{
+  "verdict": "reject",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "review-gate-false-done-fix",
+  "base": "b747a460a73a4028377ec4c2df5c8ed9ef1c1133",
+  "head": "98f47cb75e472689c9462e6171f6682fc4992e42",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 188,
+      "summary": "A verifying review without reviewVerdict whose worktree is missing or deleted hangs forever in verifying along with its parent implementation and blocks reading sibling verdicts.",
+      "details": "reviewVerdictOnDisk (lines 188-200) returns undefined both when git worktree list throws and when git worktree list succeeds and confirms the branch has no worktree (!worktree) or its directory was deleted (ENOENT). Because reportOverdueReview (line 1582) requires checkReviewVerdict(job) === false and reviewGate's readyVerdicts filter (lines 2914-2916) skips any verifying review matching needsReviewVerdictCheck(review) && (review.steps.completion || reviewVerdictOverdue(review, now)) && await checkReviewVerdict(review) !== true:\n1. A legacy/pre-patch false-done verifying review (steps.completion without reviewVerdict) or an overdue verifying review without steps.completion whose worktree was removed/pruned never enters readyVerdicts and never triggers reportOverdueReview. Both the review and its parent implementation stay in verifying forever with zero inbox alerts or holds (whereas main b747a46 and round 1 412cb20 read the missing worktree in readVerdicts and held the parent in awaiting-orchestrator).\n2. In a two-review gate where Review 1 has a valid blocking reject verdict (reviewVerdict: true) and Review 2 is a legacy verifying review with a pruned/missing worktree, readyVerdicts.length (1) !== reviewJobs.length (2) skips readGateVerdicts entirely, so even Review 1's blocking findings are never read and both reviews plus the parent hang in verifying forever.\n3. Standalone reviews (!reviewOf) in the same state likewise stay in verifying forever.\nKeep failed git lookups inconclusive and keep already-accepted parents skipped by parentVerifying(), but distinguish a confirmed missing/deleted worktree for a still-verifying parent or standalone review so it cannot stall verifying indefinitely."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 2914,
+      "summary": "readyVerdicts skips overrides.readVerdicts whenever checkReviewVerdict returns non-true for a legacy or overdue verifying review.",
+      "details": "Lines 2914-2916 gate readyVerdicts on await checkReviewVerdict(review) !== true, which calls reviewVerdictOnDisk -> listReviewWorktrees (exec + fs.promises.stat) even when overrides.readVerdicts (line 2761) is injected. Any caller or test injecting overrides.readVerdicts with a verifying review that has steps.completion (without reviewVerdict: true) or is past reviewVerdictWaitMs without a worktree on disk gets undefined from checkReviewVerdict, skips readyVerdicts, and never invokes overrides.readVerdicts (0 calls observed; parent stays verifying)."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 2754,
+      "summary": "listReviewWorktrees caches rejected promises in worktreeLists for the rest of the tick, turning a transient overdue-check failure into an immediate gate hold on other reviews.",
+      "details": "listReviewWorktrees (lines 2754-2760) stores Promise.resolve().then(() => exec(bin, args, options)) keyed by args[1] (projectRoot) without evicting rejections. When exec fails transiently during reportOverdueReview for one legacy review (which reviewVerdictOnDisk swallows as inconclusive), readGateVerdicts later in the same tick for another active review on the same projectRoot reuses that cached rejected promise without retrying exec and immediately holds its parent in awaiting-orchestrator ('cannot read review files: ...')."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2908,
+      "summary": "In a two-review gate with one failed review and one legacy verifying review without a verdict, readyVerdicts now skips the sibling instead of holding the parent.",
+      "details": "On main (b747a46), when one gate review failed (e.g. credits) and a sibling verifying review had a legacy completion without a verdict on disk, readVerdicts failed on the sibling and held the parent in awaiting-orchestrator. On 98f47cb, lines 2914-2916 skip the sibling so verdictsClear stays true and the failed review is auto-replaced immediately; this matches the comment at lines 2912-2913, though a legacy sibling that already finished without a verdict waits reviewVerdictWaitMs before timing out."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/assessment-review-gate-false-done.test.mjs",
+      "line": 309,
+      "summary": "Follow-up tests 13 and 15 assert that missing/pruned worktrees stay in verifying without reporting, and test 17's blockquote input still triggers rate_limit.",
+      "details": "Test 13 (absent and prunable legacy reviews, lines 270-287) and test 15 (deleting the branch from worktrees for a gate review, lines 309-322) explicitly assert that missing worktrees leave reviews and parents in verifying with no report, codifying the B1 hang condition when the worktree never returns. Test 17 (lines 343-346) wraps creditLog ('429 Credits exhausted...') in a '>' blockquote, which skips credits and falls through to rate_limit rather than unknown (it still fails on 412cb20 and b747a46)."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/delegation.mjs",
+      "line": 671,
+      "summary": "Markdown '>' blockquotes are skipped for credits matching; unquoted prose ('no credits') and quoted HTTP 429 lines remain known limits.",
+      "details": "QUOTED_PROVIDER_LINE skips lines starting with '>' so quoted CodeBuddy credits messages no longer classify as credits, while unquoted prose and quoted 429 lines remain documented known limits in tasks/reports/review-gate-false-done.md."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs && node --check src/delegation.mjs -> passed",
+    "node --test test/assessment-review-gate-false-done.test.mjs -> 17/17 passed (8/17 fail on round 1 412cb20; 11/17 fail on main b747a46)",
+    "node --test test/assessment-*.test.mjs test/delegation.test.mjs test/completion.test.mjs test/review-gate*.test.mjs -> 574/574 passed",
+    "node --test test/assessment-reassess-loop.test.mjs -> 14/14 passed",
+    "npm test -> 2988/2988 passed (3 suites)",
+    "probe-round1-fixes.mjs (real git + mock probes) -> B1 accepted+pruned stays verifying with 0 alerts; S1 5-min rate-limit wait retries same agent codebuddy (excludeAgents=['codex']); N1 '>' blockquote skips credits; N2 overdue review moves parent failureHold and reassigns to dsh reopening parent to verifying",
+    "probe-questions-1-to-5.mjs -> reproduced Q1 rejected promise cache (worktreeExecCount=1 holds impl2), Q2A/Q2B silent hang (review=verifying, parent=verifying, inbox=0 after 5h), Q2C 2-review hang (R1 blocking reject unread, parent=verifying), Q3D overrides.readVerdicts skipped (readVerdictsCalls=0), Q4 retry on overdue review ok=true, Q5 legacy verifying with verdict on disk accepts parent with 1 git call",
+    "2-review gate comparison (main b747a46 vs 98f47cb, 1 failed credits + 1 legacy verifying no verdict) -> main holds parent awaiting-orchestrator; 98f47cb supersedes failed review with codex and keeps parent verifying",
+    "bench-overdue.mjs & steady-tick comparison (200 qualified jobs, real git worktrees) -> steady tick median 0.341 ms on b747a46 vs 0.290 ms on 98f47cb; +50 recorded-verdict reviews: 0.792 ms vs 0.710 ms baseline (0 git calls); +50 legacy-with-verdict standalone: 12.978 ms (1 git call/tick); +50 legacy-no-verdict accepted parent: 3.614 ms vs 0.710 ms (0 git calls); +50 overdue-no-verdict standalone tick 1: 84.076 ms (1 git call, all 50 moved to awaiting-orchestrator)"
+  ],
+  "unverified": [
+    "Live Hermes daemon end-to-end run against a remote runtime adapter (a2a/hermes) with an unmaterialized or verdictless review"
+  ],
+  "notes": "Review of b747a46..98f47cb (whole change vs main plus round 1 fixes):\n1. Round 1 fixes verified: B1 (accepted parent / recorded reviewVerdict === true with pruned worktree stays verifying with 0 git calls and 0 alerts), S1 (short rate-limit reset retries same agent via replaceGateReview(..., { retry: true }) and guards recovery?.route), N1 (QUOTED_PROVIDER_LINE skips '>' blockquotes), and N2 (overdue review sets failure with reviewVerdictWaitMs in evidence and is reopenable via reassign/retry through parent gate). Credits/rate-limit replacement of a false-done review with missing reviewVerdictWaitMs still auto-replaces via mayReplace.\n2. Per-tick cache: args[1] is projectRoot in both reviewWorktreeArgs and readVerdicts; cache is scoped to a single tick() invocation so no stale verdict persists across ticks, though rejected promises are cached within the tick (S2).\n3. Silent hang (B1) & gate reading (S1, N1): conflating 'git lookup threw' with 'git succeeded and worktree/dir is gone' as undefined in reviewVerdictOnDisk, combined with readyVerdicts skipping checkReviewVerdict !== true, causes legacy or completionless overdue reviews with cleaned-up/missing worktrees to hang silently in verifying forever along with their parent implementation and any sibling gate reviews. It also bypasses overrides.readVerdicts when steps.completion is present without reviewVerdict or past reviewVerdictWaitMs.\n4. Legacy records & precedence: (review.steps.completion || reviewVerdictOverdue(review, now)) && await checkReviewVerdict(review) !== true parses as expected (await binds tighter than !==) and short-circuits properly; legacy records with a verdict on disk validate and accept with 1 git call, and accepted-parent legacy records skip git completely.\n5. Regression & cost: non-review tasks, reassess-loop, S1, and M1 are unaffected (2988/2988 pass). Steady-state tick cost with 200 qualified jobs and 50 recorded-verdict reviews is within ~0.1 ms of baseline with 0 git calls."
+}
