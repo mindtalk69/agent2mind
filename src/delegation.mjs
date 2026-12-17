@@ -668,7 +668,7 @@ const FAILURE_RULES = [
 const TASK_RULE = /rejected due to unacceptable risk|permission (request )?(was )?(rejected|denied)|err_pnpm_recursive_(run|exec)_first_fail|tests? failed|failing tests?|assertionerror|npm err! test|# fail [1-9]|exit code [1-9].{0,20}test|type ?error.{0,20}(ts|tsc)|tsc .{0,30}error|lint(ing)? (failed|errors?)/i;
 const TEST_OUTPUT_RULE = /^(?:\s*#\s*Subtest:|\s*ok\s+\d+\b)|\b(?:not ok|assertionerror|expected|actual)\b|\b(?:tests?|__tests__)[/\\]|\.(?:test|spec)\.[cm]?[jt]sx?\b/i;
 const TEST_SOURCE_RULE = /^\s*(?:(?:const|let|var)\s+\w+\s*=|(?:assert|expect|test|it)\s*[.(])/;
-const QUOTED_PROVIDER_LINE = /^\s*(?:[+-][^+-]|@@.*@@|diff --git(?:\s|$)|\+\+\+ |--- )|\(\?<=|\(\?:|\/i\]/;
+const QUOTED_PROVIDER_LINE = /^\s*(?:>|[+-][^+-]|@@.*@@|diff --git(?:\s|$)|\+\+\+ |--- )|\(\?<=|\(\?:|\/i\]/;
 const FENCE_MARKER = /^(`{3,}|~{3,})(.*)$/;
 const QUESTION_LOG_NOISE = /^(?:$|hook:|tokens used$|[-+]?\d+(?:,\d{3})*(?:\.\d+)?$)/i;
 const STOP_PHRASE = /\b(?:may i|should i|do you want me to|please confirm|i stopped|stopped as instructed|blocked by the file allowlist|outside (?:the )?(?:allowed )?files|awaiting (?:your )?(?:answer|decision|confirmation))\b/i;

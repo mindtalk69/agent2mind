@@ -131,6 +131,10 @@ const gateReviewDropSummary = ({ assessmentId, run }, parent) =>
   `gate review dropped: implementation attempt ${assessmentId} run ${run} is no longer verifying (${parent?.state ?? 'missing'})`;
 const gateFailureClass = (job) => job.failure?.recommendation?.failureClass;
 const gateFailureSummary = (job) => `review ${job.id} failed: ${job.summary || job.state}`;
+const needsReviewVerdictCheck = (job) => {
+  const verdict = job.steps.completion?.reviewVerdict;
+  return verdict === undefined || verdict === false;
+};
 const gateWorkerFailure = (job) => job.state === 'awaiting-orchestrator' && job.failure?.stopped
   && job.steps.dispatch?.branch && !job.failure.reviewOutput;
 const pendingReviewHold = (job) => job.state === 'awaiting-orchestrator'
@@ -179,6 +183,20 @@ async function hasReviewOutput(job, exec = execFileAsync, { worktree, verdictOnl
     }
   }
   return false;
+}
+
+async function reviewVerdictOnDisk(job, exec) {
+  if (!job.steps.dispatch?.branch) return undefined;
+  try {
+    const { stdout } = await exec('git', reviewWorktreeArgs(job), reviewWorktreeOptions);
+    const worktree = reviewWorktree(job, stdout);
+    if (!worktree) return undefined;
+    if (await hasReviewOutput(job, exec, { worktree, verdictOnly: true })) return true;
+    // Git can still list a worktree whose directory has been removed.
+    if ((await fs.promises.stat(worktree)).isDirectory()) return false;
+  } catch {
+    // A failed lookup is inconclusive. The next tick starts with a fresh listing.
+  }
 }
 
 function reviewReplacements(gate, review) {
@@ -1287,7 +1305,6 @@ export function createAssessor(overrides = {}) {
     // Project-aware: a bound strategy revision supplies the roles, anything
     // unbound falls back to the global roles.json (today's behavior).
     readRoles: overrides.readRoles || ((opts) => readRolesForProject(opts && opts.project)),
-    readVerdicts: overrides.readVerdicts || ((jobs) => readVerdicts(jobs, { exec: overrides.exec })),
     readProcessLines: overrides.readProcessLines || readProcessLines,
     readRunStatus: overrides.readRunStatus || ((root, branch) => readRunStatus(root, branch, { exec: overrides.exec })),
     readStatus: overrides.readStatus || (async ({ task, steps }) => {
@@ -1555,20 +1572,24 @@ export function createAssessor(overrides = {}) {
       .finally(() => qualityGateRuns.delete(job.id)));
   };
   const { report: reportGate } = jobWriters(saveGate, { duringRun: true });
-  const reportOverdueReview = async (job, now) => {
-    const { reviewVerdictWaitMs } = deps.config;
+  const reviewVerdictOverdue = (job, now) => {
     const since = Date.parse(job.reportedAt ?? job.steps.completion?.completedAt ?? job.updatedAt);
-    if (!(now - since >= reviewVerdictWaitMs)) return;
-    try {
-      if (await hasReviewOutput(job, overrides.exec, { verdictOnly: true })) return;
-    } catch {
-      // A failed worktree lookup is inconclusive. Retry on the next tick.
-      return;
-    }
+    return now - since >= deps.config.reviewVerdictWaitMs;
+  };
+  const reportOverdueReview = async (job, now, checkReviewVerdict) => {
+    const parentId = job.task.reviewOf?.assessmentId;
+    const parentVerifying = () => !parentId || store.get(parentId)?.state === 'verifying';
+    if (!parentVerifying() || await checkReviewVerdict(job) !== false) return;
+    const { reviewVerdictWaitMs } = deps.config;
     const minutes = reviewVerdictWaitMs / 60_000;
     const wait = `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
-    reportGate(job, 'awaiting-orchestrator', `Review branch ${job.steps.dispatch?.branch || 'unknown'} has no verdict after ${wait}. Awaiting Orchestrator decision.`, {
-      requires: ['orchestrator-decision'], ifCurrent: (current) => sameAssessmentRecord(current, job)
+    const summary = `Review branch ${job.steps.dispatch.branch} has no verdict after ${wait}. Awaiting Orchestrator decision.`;
+    const recommendation = { failureClass: 'unknown', signal: 'missing verdict', route: 'orchestrator' };
+    reportGate(job, 'awaiting-orchestrator', summary, {
+      requires: ['orchestrator-decision'], ifCurrent: (current) => sameAssessmentRecord(current, job) && parentVerifying(),
+      data: { recommendation },
+      patch: { failure: { at: iso(now), agent: job.steps.dispatch.agent, summary, stopped: true, reviewOutput: false,
+        evidence: { ...job.steps.completion, reviewVerdict: false, reviewVerdictWaitMs }, recommendation } }
     });
   };
   const advisorySummary = (job) => {
@@ -2727,15 +2748,35 @@ export function createAssessor(overrides = {}) {
           });
         }
       }
+      // Share the worktree listing between overdue checks and verdict validation.
+      const worktreeLists = new Map();
+      const exec = overrides.exec || execFileAsync;
+      const listReviewWorktrees = (bin, args, options) => {
+        const root = args[1];
+        if (!worktreeLists.has(root)) {
+          worktreeLists.set(root, Promise.resolve().then(() => exec(bin, args, options)));
+        }
+        return worktreeLists.get(root);
+      };
+      const readGateVerdicts = overrides.readVerdicts || ((jobs) => readVerdicts(jobs, { exec: listReviewWorktrees }));
+      const checkedReviewVerdicts = new Map();
+      const checkReviewVerdict = (job) => {
+        if (!checkedReviewVerdicts.has(job.id)) {
+          checkedReviewVerdicts.set(job.id, reviewVerdictOnDisk(job, listReviewWorktrees));
+        }
+        return checkedReviewVerdicts.get(job.id);
+      };
+      const verifying = store.view().filter((job) => job.state === 'verifying');
+      for (const job of verifying) {
+        if (isReview(job.task) && needsReviewVerdictCheck(job) && reviewVerdictOverdue(job, now)) {
+          await reportOverdueReview(job, now, checkReviewVerdict);
+        }
+      }
       // Review the results just ingested, without recursively reviewing review jobs.
       // Each job resolves roles through its own project: bound strategies
       // supply the revision, unbound projects use the global roles.
-      reviewGate: for (let job of store.view()) {
-        if (job.state !== 'verifying') continue;
-        if (isReview(job.task)) {
-          await reportOverdueReview(job, now);
-          continue;
-        }
+      reviewGate: for (let job of verifying) {
+        if (isReview(job.task)) continue;
         const roles = deps.readRoles({ project: job.task.project });
         const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
         // The plan gate's rule keeps high-impact work at automatic review or higher.
@@ -2842,7 +2883,7 @@ export function createAssessor(overrides = {}) {
                   failureClass: review.failure.failureClass, errors: [review.summary] };
               }
               try {
-                const [result] = await deps.readVerdicts([review]);
+                const [result] = await readGateVerdicts([review]);
                 if (result) return result;
                 throw new Error('no verdict result');
               } catch (error) {
@@ -2864,9 +2905,20 @@ export function createAssessor(overrides = {}) {
             : ['blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown', 'cancelled', 'superseded'].includes(review.state));
           const reasons = [...gate.reasons];
           const finished = reviewJobs.every((review) => review.state === 'verifying');
-          const readyVerdicts = reviewJobs.filter((review) => review.state === 'verifying' || review.failure?.reviewOutput);
-          if ((finished || failed.length) && readyVerdicts.length) {
-            const verdicts = await deps.readVerdicts(readyVerdicts);
+          const readyVerdicts = [];
+          if (finished || failed.length) {
+            for (const review of reviewJobs) {
+              if (review.state !== 'verifying' && !review.failure?.reviewOutput) continue;
+              // A legacy completion can predate the verdict check. Let its
+              // timeout handle missing output, while validating any file found.
+              if (review.state === 'verifying' && needsReviewVerdictCheck(review)
+                && (review.steps.completion || reviewVerdictOverdue(review, now))
+                && await checkReviewVerdict(review) !== true) continue;
+              readyVerdicts.push(review);
+            }
+          }
+          if (readyVerdicts.length && (failed.length || readyVerdicts.length === reviewJobs.length)) {
+            const verdicts = await readGateVerdicts(readyVerdicts);
             const notes = [];
             for (const result of verdicts) {
               if (!result.ok) reasons.push(`review ${result.jobId}: ${result.errors.join('; ')}`);
@@ -2903,23 +2955,25 @@ export function createAssessor(overrides = {}) {
             const completion = review.steps.completion;
             const falseDone = completion?.state === 'done' && completion.exit === 0;
             const recovery = failure?.recommendation;
+            const retry = falseDone && failureClass === 'rate_limit' && recovery?.route === 'same';
             // Preserve the gate's hold on possible committed review work unless there
             // is a credits or rate-limit signal that can be handled by recovery.
             const holdsPossibleWork = falseDone && completion.commits > 0 && !['credits', 'rate_limit'].includes(failureClass);
             const mayReplace = gateWorkerFailure(review) && failureClass && failureClass !== 'task'
-              && (!falseDone || (recovery.route !== 'orchestrator' && !holdsPossibleWork));
+              && failure.evidence?.reviewVerdictWaitMs == null
+              && (!falseDone || (recovery?.route !== 'orchestrator' && !holdsPossibleWork));
             if (verdictsClear && (preDispatchClass || mayReplace)) {
-              if (falseDone && failureClass === 'rate_limit' && recovery.delayMinutes
+              if (retry && recovery.delayMinutes
                 && now < Date.parse(failure.at) + recovery.delayMinutes * 60_000) continue;
               const by = 'hermes (review gate)';
               const prior = reviewReplacements(gate, review);
-              const result = replaceGateReview(job, review, { by, roles, preDispatchClass });
+              const result = replaceGateReview(job, review, { by, roles, preDispatchClass, retry });
               if (result.error === 'stale-review-gate') continue reviewGate;
               if (result.ok) {
                 job = store.get(job.id);
                 gate = job.steps.reviewGate;
                 triggered.push({ id: result.job.id, reason: 'review gate replacement' });
-                notifyAutoRecovery(review, { decision: 'reassign', from: review.task.reviewOf.agent, to: result.job.task.reviewOf.agent,
+                notifyAutoRecovery(review, { decision: retry ? 'retry' : 'reassign', from: review.task.reviewOf.agent, to: result.job.task.reviewOf.agent,
                   failureClass, why: preDispatchClass ? 'JEV objected to the gate reviewer' : 'gate reviewer failed before producing a verdict',
                   authority: by, attempt: prior.length + 1, allowed: prior.length || preDispatchClass ? 2 : 1, next: result.job.id });
                 continue;
