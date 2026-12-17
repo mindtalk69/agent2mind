@@ -1,0 +1,35 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "provider-keyenv-per-id-core",
+  "base": "cb11630c8140d836d7083a381346362ae3cfcfc3",
+  "head": "04c395f8bdec3037cbf1361be76877562f0a8c72",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/provider-adapters.mjs",
+      "line": 143,
+      "summary": "scopedBindingKeyEnvName treats auth.envKey equal to the kind default as unset.",
+      "details": "Because normalizeProvider in src/provider-registry.mjs persists meta.envKey into auth.envKey when omitted, scopedBindingKeyEnvName falls back to A2M_<ID>_API_KEY whenever auth.envKey equals kindMeta(provider.kind).envKey.\nThis keeps registered Azure providers isolated without modifying src/provider-registry.mjs, with the tradeoff that explicitly setting auth.envKey to the kind default itself is not honored as an override."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/provider-adapters.test.mjs",
+      "line": 107,
+      "summary": "Adapter tests exercise providerEnv with azure-foundry but not azure-openai directly.",
+      "details": "scopedKeyEnvName is tested for both azure-foundry and azure-openai in test/provider-kinds.test.mjs, and codexProfile is tested for azure-openai in test/provider-registry.test.mjs.\nThe providerEnv tests in test/provider-adapters.test.mjs cover azure-foundry; azure-openai follows the same scopedBindingKeyEnvName code path."
+    }
+  ],
+  "checks": [
+    "git diff --stat cb11630c8140d836d7083a381346362ae3cfcfc3 04c395f8bdec3037cbf1361be76877562f0a8c72 -> only the 5 expected files modified",
+    "node --test test/provider-kinds.test.mjs test/provider-adapters.test.mjs test/provider-registry.test.mjs -> 65 passed, 0 failed, 0 skipped",
+    "node --check src/provider-kinds.mjs src/provider-adapters.mjs -> exited 0",
+    "npm test -> 3044 passed, 0 failed, 0 skipped"
+  ],
+  "unverified": [
+    "Live Codex CLI and OpenCode CLI execution against real Azure endpoints using the generated A2M_<ID>_API_KEY exports and configs"
+  ],
+  "notes": "Reviewed the exact diff from cb11630c8140d836d7083a381346362ae3cfcfc3 to 04c395f8bdec3037cbf1361be76877562f0a8c72.\nAll acceptance criteria and scope constraints are satisfied: scopedKeyEnvName returns A2M_<ID>_API_KEY for azure-foundry and azure-openai (or a valid auth.envKey override, and empty otherwise), codexProfile, opencodeConfig, and providerEnv (for codex and opencode only) isolate Azure provider keys per provider id while preserving $(cat keyFile) vault references, and output for all other agents and kinds is unchanged.\nNone of the restricted files or paths (src/provider-registry.mjs, src/strategy.mjs, src/provider-apply.mjs, bin/agent-project, pi code, providerEnvKey, providerEndpointKey, goose, qwen, dsh, cline) were modified, and tests use temp directories or in-memory fixtures only.\nChanges are minimal, surgical, and pass all 3044 tests in the suite."
+}
