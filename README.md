@@ -274,7 +274,14 @@ menu that would fail.
    environment and does **not** source `env.sh` itself. Source it from the coordinator shell (or a
    wrapper) before dispatch. Variables the generator does not own (for example the
    `AZURE_OPENAI_API_KEY` that codex's `env_key` names) are kept under a **Preserved** comment —
-   a rewrite never silently deletes an operator-set export.
+   a rewrite never silently deletes an operator-set export, with one exception: when pi is bound to an
+   Azure Foundry provider whose endpoint names a resource (a host ending `azure.com`), the launch uses
+   its own key variable `AZURE_OPENAI_API_KEY_<RESOURCE>` and the model flag `azure-<resource>/<model>`,
+   and no longer exports the shared `AZURE_OPENAI_BASE_URL`. While that binding is enabled, Apply removes
+   a preserved `AZURE_OPENAI_BASE_URL` or `AZURE_OPENAI_API_KEY` line only when its value is exactly what
+   an older Apply wrote (the provider's endpoint, or the vault key reference); an operator-edited value or
+   a literal key is kept, and a line another binding still renders is not removed. The Apply preview names
+   each removed export, and shows a kept `AZURE_OPENAI_API_KEY` value as `<redacted>`.
    `env.sh`, `~/.profile` and `~/.bashrc` are sourced as shell code, so Save rejects a model, model flag,
    effort or flags value containing `$`, a backtick, `"`, `\` or `}`; a hand-edited value like that is
    left out of `env.sh` (with a comment saying why) and out of the login files. Provider values
