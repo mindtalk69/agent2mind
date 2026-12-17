@@ -1,0 +1,42 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/sumopod/glm-5.3-flash",
+  "task": "provider-azure-multi-resource-ui",
+  "base": "e6102eb27bc5edea683ec651f2b058ebad5c4238",
+  "head": "aefec37015702a8a6eebea9658e2c7f0815fa685",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 1393,
+      "summary": "The bind-modal logo now passes the decorated display name (\"label · resource\") to CATALOG.icon instead of the plain label.",
+      "details": "icon(kind, label) only reads the first letter of its second argument for the letter tile (public/catalog.js:7), and the label comes first in \"label · resource\", so the rendered icon is identical. Passing label would state the intent more clearly, but there is no behavioral difference."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 12493,
+      "summary": "Surfaces outside the three named ones still show the raw provider id (e.g. the \"Assign · <id>\" button and the provider detail header).",
+      "details": "The brief's parenthetical scope is the routing table headers, the providers list and the binding dialog, and all three were updated. The remaining raw-id spots are consistent with that scope; noting them in case a follow-up wants resource names everywhere."
+    }
+  ],
+  "checks": [
+    "node --test test/provider-display.test.mjs -> 6/6 pass (resource names, empty/invalid/non-Azure endpoints, label+resource, plain label for openrouter, no duplicate when label equals resource, custom-domain fallback)",
+    "node --check public/app.js && node --check public/provider-display.js -> syntax OK",
+    "npm test -> 3010 tests, 0 failures",
+    "Escaping audit of every new interpolation: esc() wraps option text, option title, select title, bind-progress <b> text/title, providers-list th title and span, routing th title and text; provider-display.js returns plain strings and does no HTML of its own",
+    "No id mutation: option value and th/td titles keep the stored id (esc(p.id)/esc(id)); routing body still matches b.provider === id; provider-display.js never writes",
+    "No network call added: public/provider-display.js is pure derivation, no fetch/XHR",
+    "Scope audit: diff touches only public/app.js, public/index.html, public/provider-display.js, test/provider-display.test.mjs (src/, data/, docs/ untouched)",
+    "Script order: provider-display.js (index.html:668) loads before app.js (:683), both defer; render code also guards with a PD null check so a missing module falls back to the previous label behavior",
+    "Kind coverage: isAzureKind's /azure/i matches every Azure kind in the codebase (azure-foundry, azure-openai, azure_foundry, azure); azure-cli is an auth mode, not a kind; live data/providers.json kinds are azure-foundry/azure-openai only",
+    "CATALOG.icon uses only the first letter of the label, so passing the decorated display name changes no rendering"
+  ],
+  "unverified": [
+    "Visual rendering of the three surfaces in a real browser (no browser automation in this review; verified by code reading, syntax checks and unit tests)",
+    "Behavior against a live /api/setup payload with two simultaneously configured Azure providers (fixtures cover the record shape; data/providers.json currently holds one azure-foundry and one azure-openai record)"
+  ],
+  "notes": "Reviewed the exact base..head diff plus surrounding context in app.js, catalog.js, index.html and data/providers.json. azureResourceName handles the brief's cases including trailing-dot hosts, lowercase normalization and non-.azure.com rejection; providerDisplayName keeps the id untouched and only decorates Azure-kind providers with a differing resource. All acceptance criteria are met by the implementation and covered by tests; constraints (display only, no src/data/docs changes, esc() everywhere) hold."
+}
