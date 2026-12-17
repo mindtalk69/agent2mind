@@ -1257,13 +1257,17 @@ export function planSummary(plan = {}) {
   const p = normalizePlan(plan);
   const blocking = p.findings.filter((f) => f.severity === 'blocking' && !f.resolved);
   const advisory = p.findings.filter((f) => f.severity === 'advisory' && !f.resolved);
-  const tasks = p.tasks.map((task) => ({
-    id: task.id,
-    state: task.state,
-    agent: (task.dispatch && task.dispatch.agent) || (task.assignment && task.assignment.agent) || null,
-    attempt: task.attempt,
-    dependsOn: task.dependsOn
-  }));
+  const tasks = p.tasks.map((task) => {
+    const agent = task.dispatch?.agent || task.assignment?.agent || null;
+    return {
+      id: task.id,
+      state: task.state,
+      agent,
+      attempt: task.attempt,
+      dependsOn: task.dependsOn,
+      model: task.dispatch?.model || (task.assignment?.agent === agent ? task.assignment?.model : null) || null
+    };
+  });
   const count = (state) => tasks.filter((task) => task.state === state).length;
   return {
     id: p.id,
@@ -1273,6 +1277,7 @@ export function planSummary(plan = {}) {
     tone: PLAN_TONES[p.state] || 'idle',
     objective: p.objective,
     project: p.project,
+    updatedAt: plan?.updatedAt || null,
     blocking,
     advisory,
     authorization: p.authorization,

@@ -86,13 +86,21 @@
     return [];
   }
 
-  function normalizePlans(rawPlans, coordination) {
-    const list = Array.isArray(rawPlans)
+  function planList(rawPlans) {
+    return Array.isArray(rawPlans)
       ? rawPlans
       : (rawPlans && Array.isArray(rawPlans.plans) ? rawPlans.plans : []);
+  }
+
+  function runtreePlansFor(rawPlans, projectName) {
+    return planList(rawPlans).filter((plan) => plan && typeof plan === 'object' && !Array.isArray(plan)
+      && typeof plan.id === 'string' && plan.id.trim() && (!projectName || plan.project === projectName));
+  }
+
+  function normalizePlans(rawPlans, coordination) {
     const out = [];
     const seen = new Set();
-    for (const p of list) {
+    for (const p of planList(rawPlans)) {
       if (!p || typeof p !== 'object' || !p.id) continue;
       const id = String(p.id);
       if (seen.has(id)) continue;
@@ -1186,7 +1194,7 @@
           agent: planTask.agent || null,
           model: planTask.model || null,
           label: planTask.objective || planTask.title || taskId,
-          state: planTask.state || 'queued',
+          state: planTask.state === 'running' && !planTask.attempt ? 'queued' : (planTask.state || 'queued'),
           attempt: planTask.attempt || 1,
           dependsOn: planTask.dependsOn || [],
           reviewOf: planTask.reviewOf || null
@@ -1569,6 +1577,7 @@
   const api = {
     STAGES,
     EDGE_KINDS,
+    runtreePlansFor,
     buildRunTree
   };
 

@@ -4833,7 +4833,8 @@ function stopArchActivity() {
 
 async function pollArchActivity(name, silent) {
   if (!archVisible() || ARCH_PROJECT !== name || ARCH_UI.paused) return;
-  if (ARCH_UI.activity.name !== name) return;
+  refreshRunTreePlans();
+  if (!name || ARCH_UI.activity.name !== name) return;
   const gen = ++ARCH_UI.activity.gen;
   if (!silent) {
     ARCH_UI.activity = { ...ARCH_UI.activity, loading: true, error: null };
@@ -4864,7 +4865,7 @@ async function pollArchActivity(name, silent) {
 
 function startArchActivity(force) {
   const name = ARCH_PROJECT;
-  if (!archVisible() || !name || ARCH_UI.paused || EXEC.mode === 'sim') { stopArchActivity(); return; }
+  if (!archVisible() || (!name && !runtreeActive()) || ARCH_UI.paused || EXEC.mode === 'sim') { stopArchActivity(); return; }
   if (!force && ARCH_TIMER && ARCH_UI.activity.name === name) return;
   stopArchActivity();
   if (ARCH_UI.activity.name !== name) {
@@ -5249,6 +5250,8 @@ function setFleetView(view) {
   }
   if (ARCH_UI.model) renderArchMap(ARCH_UI.model);
   else { atomicAfterRender(); neuralAfterRender(); }
+  refreshRunTreePlans();
+  if (!ARCH_PROJECT) startArchActivity();
   // Entering ATOMIC frames the entire fleet once; later refreshes preserve pan/zoom.
   if (next === 'atomic') {
     requestAnimationFrame(() => { if (ARCH_UI.fleetView === 'atomic') fitAtomicView(false); });
@@ -5454,14 +5457,14 @@ function neuralSyncSelection() {
 }
 
 /* Run Tree: read-only attempt tree over the recorded run model.
- * Data in: buildRunTree({ tasks, coordination, gates, plans }) from the same
- * live store the other views take; no poller, no second source. Selection
+ * Live tasks, coordination and gates come from the execution store. Recorded
+ * plans refresh on the Architecture activity timer. Selection
  * rides ARCH_UI.selection ({kind:'run-attempt'}); collapsed branches ride
  * ARCH_UI.runtree.collapsed. Both are re-applied on every refresh. Cards
  * open the existing inspector; Hermes owns dispatch, so there are no
  * actions here. */
 let RUNTREE_CTRL = null;
-const RUNTREE = { tree: null, error: '' };
+const RUNTREE = { tree: null, error: '', plans: [], plansLoading: false };
 
 function runtreeMod() {
   return (typeof window !== 'undefined' && window.RUN_TREE_VIEW) || null;
@@ -5473,6 +5476,24 @@ function runtreeModelMod() {
 
 function runtreeActive() {
   return ARCH_UI.fleetView === 'runtree' && !!runtreeMod();
+}
+
+async function refreshRunTreePlans() {
+  const mod = runtreeModelMod();
+  if (!mod || !runtreeActive() || !archVisible() || ARCH_UI.paused || EXEC.mode !== 'live' || RUNTREE.plansLoading) return;
+  RUNTREE.plansLoading = true;
+  let plans = [];
+  try {
+    const r = await fetch('/api/plans', { signal: AbortSignal.timeout(8000) });
+    if (r.ok) plans = mod.runtreePlansFor(await r.json());
+  } catch {
+    // Other recorded evidence remains usable when the plans endpoint is unavailable.
+  } finally {
+    RUNTREE.plansLoading = false;
+  }
+  if (JSON.stringify(plans) === JSON.stringify(RUNTREE.plans)) return;
+  RUNTREE.plans = plans;
+  if (archVisible() && !ARCH_UI.paused && EXEC.mode === 'live') runtreeAfterPaint();
 }
 
 // Pure: covered by test/run-tree-view.test.mjs via standalone eval.
@@ -5536,6 +5557,9 @@ function runtreeBuild() {
   try { tasks = (typeof LIVE !== 'undefined' && LIVE && store) ? LIVE.scopeTasks(store, scope) : []; } catch { tasks = []; }
   let coordination = null;
   try { coordination = execCoordinationSummary(ARCH_PROJECT || null); } catch { coordination = null; }
+  if (scope.project && coordination?.plan?.project && coordination.plan.project !== scope.project) {
+    coordination = { ...coordination, plan: null };
+  }
   let gates = [];
   try {
     const review = (typeof LIVE !== 'undefined' && LIVE && store) ? LIVE.reviewGate(store, scope) : null;
@@ -5544,7 +5568,8 @@ function runtreeBuild() {
   let orchestrator = null;
   try { orchestrator = runtreeResolveOrchestrator(archProject(), S && S.roleProfiles); } catch { orchestrator = null; }
   try {
-    const tree = mod.buildRunTree({ tasks, coordination, gates, plans: [], orchestrator }, { now: Date.now() });
+    const plans = scope.scopeKind === 'simulation' ? [] : mod.runtreePlansFor(RUNTREE.plans, scope.project);
+    const tree = mod.buildRunTree({ tasks, coordination, gates, plans, orchestrator }, { now: Date.now() });
     RUNTREE.tree = tree;
     RUNTREE.error = '';
     return tree;
@@ -9199,6 +9224,7 @@ function renderArchitecture() {
       applyArchView(false);
     }
   });
+  refreshRunTreePlans();
   startArchActivity();
   execSync();
 }
@@ -9220,7 +9246,7 @@ function archSetPaused(paused) {
     stopArchActivity();
     panelFxSetPaused(true);
   } else {
-    if (archVisible() && ARCH_PROJECT) startArchActivity();
+    startArchActivity();
     panelFxSetPaused(false);
     execReconcileFx();
   }
