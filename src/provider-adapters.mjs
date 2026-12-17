@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { foundryBaseUrl, foundryGooseEndpoint, isV1Endpoint, kindMeta, providerEnvKey, providerGooseId, providerLabel, providerEndpointKey, canonicalEndpoint, canonicalKind } from './provider-kinds.mjs';
+import { foundryBaseUrl, foundryGooseEndpoint, isV1Endpoint, kindMeta, piAzureKeyEnvName, piAzureProviderKey, providerEnvKey, providerGooseId, providerLabel, providerEndpointKey, canonicalEndpoint, canonicalKind } from './provider-kinds.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 // Keep this module dependency-free apart from node/providers so it can be used
@@ -259,7 +259,7 @@ export function piSettings(raw, provider, { model = '' } = {}) {
   if (raw) {
     try { j = JSON.parse(raw); } catch { throw new Error('pi settings.json is not valid JSON; refusing to rewrite it'); }
   }
-  j.defaultProvider = provider.kind === 'azure-foundry' ? 'azure' : 'openrouter';
+  j.defaultProvider = provider.kind === 'azure-foundry' ? (piAzureProviderKey(provider) || 'azure') : 'openrouter';
   if (model) j.defaultModel = model;
   return { after: JSON.stringify(j, null, 2) + '\n', kind: 'pi settings' };
 }
@@ -268,6 +268,10 @@ export function piSettings(raw, provider, { model = '' } = {}) {
 // deployments reject function tools with reasoning_effort on Chat Completions
 // (HTTP 400, "use /v1/responses") and plain openai-responses 404s, so they need
 // azure-openai-responses; other deployments (e.g. grok-4.7) use openai-completions.
+// Each Azure Foundry resource writes its own provider entry (`azure-<resource>`)
+// with its own baseUrl and key reference, so two resources coexist and applying
+// one never overwrites the other; a provider whose endpoint names no resource
+// keeps the shared `azure` entry.
 export function piModels(raw, provider, { model = '', home = process.env.HOME } = {}) {
   if (provider.kind !== 'azure-foundry') throw new Error('piModels is only used for azure-foundry');
   const id = String(model || '').trim();
@@ -278,15 +282,21 @@ export function piModels(raw, provider, { model = '', home = process.env.HOME } 
   }
   if (!j || typeof j !== 'object' || Array.isArray(j)) j = {};
   if (!j.providers || typeof j.providers !== 'object' || Array.isArray(j.providers)) j.providers = {};
-  const azure = j.providers.azure && typeof j.providers.azure === 'object' && !Array.isArray(j.providers.azure)
-    ? j.providers.azure : {};
+  const providerKey = piAzureProviderKey(provider) || 'azure';
+  const keyEnv = piAzureKeyEnvName(provider) || 'AZURE_OPENAI_API_KEY';
+  const azure = j.providers[providerKey] && typeof j.providers[providerKey] === 'object' && !Array.isArray(j.providers[providerKey])
+    ? j.providers[providerKey] : {};
   azure.baseUrl = foundryGooseEndpoint(provider.endpoint || provider.baseUrl);
-  if (!azure.apiKey) azure.apiKey = '$AZURE_OPENAI_API_KEY';
+  // A resource entry must reference its own key variable: a stale copy of the
+  // shared reference would go unanswered now that a resource-keyed launch
+  // exports only the per-resource name. An operator-set literal or other
+  // reference is preserved.
+  if (!azure.apiKey || azure.apiKey === '$AZURE_OPENAI_API_KEY') azure.apiKey = `$${keyEnv}`;
   const models = Array.isArray(azure.models) ? azure.models.filter((m) => m && m.id !== id) : [];
   const api = /^(gpt-|o\d)/i.test(id) ? 'azure-openai-responses' : 'openai-completions';
   models.push({ id, name: id, api });
   azure.models = models;
-  j.providers.azure = azure;
+  j.providers[providerKey] = azure;
   return { file: path.join(home, '.pi', 'agent', 'models.json'), after: JSON.stringify(j, null, 2) + '\n', kind: 'pi models' };
 }
 
@@ -483,13 +493,25 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
   }
   const deployment = provider.deployment || (provider.models && provider.models[0] && provider.models[0].deployment);
   if (provider.kind === 'azure-openai' && deployment) out.AZURE_OPENAI_DEPLOYMENT_NAME = deployment;
-  // Pi's native azure provider uses the AZURE_OPENAI_* names and normalizes a
-  // resource-root base URL itself.
+  // Pi's native azure provider uses the AZURE_OPENAI_* names. Each Azure
+  // Foundry resource is its own pi provider whose baseUrl lives in that
+  // resource's models.json entry, and Pi 1.10.0 gives a shared
+  // AZURE_OPENAI_BASE_URL environment variable precedence over the selected
+  // provider's baseUrl — with two resources that sent one resource's key to
+  // the other's endpoint. A resource-keyed launch therefore exports only the
+  // per-resource key variable and never the shared URL; a provider whose
+  // endpoint names no resource keeps the shared names.
   if (agentId === 'pi' && provider.kind === 'azure-foundry') {
-    const root = foundryGooseEndpoint(provider.endpoint || provider.baseUrl);
-    if (root) out.AZURE_OPENAI_BASE_URL = root;
-    if (keyValue) out.AZURE_OPENAI_API_KEY = keyValue;
-    else if (keyFile) out.AZURE_OPENAI_API_KEY = `$(cat "${keyFile}" 2>/dev/null)`;
+    const keyEnv = piAzureKeyEnvName(provider);
+    if (keyEnv) {
+      if (keyValue) out[keyEnv] = keyValue;
+      else if (keyFile) out[keyEnv] = `$(cat "${keyFile}" 2>/dev/null)`;
+    } else {
+      const root = foundryGooseEndpoint(provider.endpoint || provider.baseUrl);
+      if (root) out.AZURE_OPENAI_BASE_URL = root;
+      if (keyValue) out.AZURE_OPENAI_API_KEY = keyValue;
+      else if (keyFile) out.AZURE_OPENAI_API_KEY = `$(cat "${keyFile}" 2>/dev/null)`;
+    }
     if (provider.apiVersion) out.AZURE_OPENAI_API_VERSION = provider.apiVersion;
   }
   // Cline reads its provider keys from the same env names its README documents.
@@ -507,6 +529,21 @@ export function providerFlags(agentId, provider) {
   if (agentId === 'codex' && provider && provider !== 'native') return ['--profile', codexProfileSlug(provider)];
   if (agentId === 'cline' && provider && provider !== 'native') return ['-P', clineProviderId(provider)];
   return [];
+}
+
+// The model flag value the launcher passes for a bound provider. OpenCode
+// selects its config entry as `<provider id>/<model>`; pi selects a
+// resource-keyed Azure provider the same way (`azure-<resource>/<model>`),
+// because the bare deployment id cannot say which resource's models.json
+// entry to run. Every other binding takes the bare model id.
+export function agentModelFlag(agentId, provider, model) {
+  const id = String(model || '').trim();
+  if (!id || !provider || provider === 'native') return id;
+  if (agentId === 'opencode') return `${provider.id || provider.kind}/${id}`;
+  if (agentId === 'pi' && provider.kind === 'azure-foundry' && piAzureProviderKey(provider)) {
+    return `${piAzureProviderKey(provider)}/${id}`;
+  }
+  return id;
 }
 
 // Returns a file change or null. A binding with no writer is still recorded,

@@ -383,3 +383,35 @@ export function foundryGooseEndpoint(endpoint) {
 export function providerLabel(provider) {
   return (provider && provider.label) || kindMeta(provider && provider.kind).label;
 }
+
+// Pi addresses each Azure Foundry resource as its own provider so two
+// resources coexist in one models.json and a lane pin can name the resource
+// (`azure-<resource>/<model>`). The resource is the first host label of an
+// Azure endpoint (`malky-misqeot6-eastus2` of
+// https://malky-misqeot6-eastus2.openai.azure.com, `fender-2765-resource` of
+// https://fender-2765-resource.services.ai.azure.com/openai/v1). An empty,
+// invalid or non-Azure host (`https://api.openai.com/v1`) yields '' and the
+// provider keeps the shared `azure` pi provider.
+export function azureResourceName(endpoint) {
+  let labels = [];
+  try { labels = new URL(String(endpoint || '')).hostname.split('.'); } catch { return ''; }
+  const suffix = labels.slice(-2).join('.');
+  if (suffix !== 'azure.com' || labels.length < 3) return '';
+  return labels[0];
+}
+
+export function piAzureProviderKey(provider) {
+  if (!provider || provider.kind !== 'azure-foundry') return '';
+  const resource = azureResourceName(provider.endpoint || provider.baseUrl);
+  return resource ? `azure-${resource}` : '';
+}
+
+// The env var name a resource-keyed pi launch exports and the models.json
+// apiKey references: `azure-malky-misqeot6-eastus2` ->
+// AZURE_OPENAI_API_KEY_MALKY_MISQEOT6_EASTUS2. The fixed prefix keeps the name
+// a valid identifier even for a resource label that starts with a digit.
+export function piAzureKeyEnvName(provider) {
+  const key = piAzureProviderKey(provider);
+  if (!key) return '';
+  return `AZURE_OPENAI_API_KEY_${key.slice('azure-'.length).toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
+}
