@@ -1387,7 +1387,10 @@ function providerBindModalHtml(providerId) {
     : allModels.length
       ? (BIND_MODEL_FILTER.trim() ? `${filteredModels.length} / ${allModels.length} models` : `${allModels.length} models`)
       : '0 models';
-  const providerLogo = provider ? window.CATALOG.icon(provider.kind, provider.label || provider.id) : '';
+  const PD = (typeof window !== 'undefined' && window.PROVIDER_DISPLAY) || null;
+  const displayName = (p) => (PD ? PD.providerDisplayName(p, state.providers) : (p.label || p.name || p.id));
+  const activeDisplay = provider ? displayName(provider) : activeId;
+  const providerLogo = provider ? window.CATALOG.icon(provider.kind, activeDisplay) : '';
   const modelOptions = (agent) => bindModelOptionsHtml(allModels, BIND_MODEL_FILTER, agent.alreadyAssignedHere ? agent.currentModel : '');
   const rows = visible.map((a) => {
     const fallback = state.providers.filter((p) => p.id !== activeId && p.adapters?.includes(a.agent));
@@ -1406,10 +1409,10 @@ function providerBindModalHtml(providerId) {
     <div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="provider-bind-title">
       <div class="modal-head"><b id="provider-bind-title">Assign provider to fleet agents</b><button class="x" data-close-provider-bind title="close">×</button></div>
       <div class="docs-body"><div class="docs-sec" id="provider-bindings">
-        <div class="bind-provider-row"><label>Provider ${providerLogo}<select id="bind-provider-select">${state.providers.map((p) => `<option value="${esc(p.id)}" ${p.id === activeId ? 'selected' : ''}>${esc(p.label || p.id)}</option>`).join('')}</select></label></div>
+        <div class="bind-provider-row"><label>Provider ${providerLogo}<select id="bind-provider-select" title="${esc(activeId)}">${state.providers.map((p) => `<option value="${esc(p.id)}" title="${esc(p.id)}" ${p.id === activeId ? 'selected' : ''}>${esc(displayName(p))}</option>`).join('')}</select></label></div>
         <label class="bind-option"><input type="checkbox" id="bind-show-assigned" ${BIND_SHOW_EXISTING ? 'checked' : ''} /> Show agents already assigned to another provider</label>
         <div class="actions"><button class="btn ghost mini" id="bind-fetch-models-btn" ${activeId && !BIND_FETCHING_MODELS ? '' : 'disabled'}>${BIND_FETCHING_MODELS ? 'Fetching models…' : 'Fetch models'}</button><button class="btn ghost mini" id="bind-research-btn">Check fleet with Context7</button><button class="btn ghost mini" id="bind-jev-btn">Verify with JEV</button></div>
-        ${BIND_FETCHING_MODELS ? `<div class="bind-progress" id="bind-model-progress" role="status"><span class="bind-spinner" aria-hidden="true"></span><span>Fetching models from <b>${esc(provider?.label || activeId)}</b>… Please wait.</span></div>` : BIND_MODEL_STATUS ? `<div class="bind-progress ${esc(BIND_MODEL_STATUS_TONE)}" id="bind-model-progress" role="status"><span>${esc(BIND_MODEL_STATUS)}</span></div>` : ''}
+        ${BIND_FETCHING_MODELS ? `<div class="bind-progress" id="bind-model-progress" role="status"><span class="bind-spinner" aria-hidden="true"></span><span>Fetching models from <b title="${esc(activeId)}">${esc(activeDisplay)}</b>… Please wait.</span></div>` : BIND_MODEL_STATUS ? `<div class="bind-progress ${esc(BIND_MODEL_STATUS_TONE)}" id="bind-model-progress" role="status"><span>${esc(BIND_MODEL_STATUS)}</span></div>` : ''}
         <p id="bind-check-status" role="status">${compat?.jev ? `JEV: ${esc(compat.jev.outcome)} · ${esc(compat.jev.detail)}` : compat ? 'Local adapter compatibility checked.' : 'Loading fleet compatibility…'}</p>
         <div class="bind-filter-bar">
           <b>Compatible Fleet Agents</b>
@@ -12480,6 +12483,10 @@ function providerCatalogModels(provider) {
 function renderProviderCatalog() {
   const setup = PROVIDER_SETUP;
   const C = window.CATALOG;
+  // Display-only Azure resource names (public/provider-display.js): the
+  // stored id stays in value/data/title attributes so selection still works.
+  const PD = (typeof window !== 'undefined' && window.PROVIDER_DISPLAY) || null;
+  const displayName = (p) => (PD ? PD.providerDisplayName(p, setup.providers) : (p.label || p.name || p.id));
   const validated = setup.providers.filter((p) => p.validationStatus === 'accepted');
   if (validated.length && (!SELECTED_PROVIDER_ID || !validated.some((p) => p.id === SELECTED_PROVIDER_ID))) SELECTED_PROVIDER_ID = validated[0].id;
   if (!validated.length) SELECTED_PROVIDER_ID = '';
@@ -12548,11 +12555,11 @@ function renderProviderCatalog() {
   }).join('')}</div>` : empty;
   $('#providers-list').innerHTML = validated.length ? `<form id="provider-list-selection"></form><div class="catalog-scroll"><table class="overview-table"><caption>Validated providers</caption><thead><tr>${['Provider', 'Kind', 'Endpoint', 'Auth / Method', 'Validation', 'Models', 'Bound agents', 'Actions'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${validated.map((p) => {
     const label = p.label || p.id;
-    return `<tr class="${p.id === SELECTED_PROVIDER_ID ? 'is-selected' : ''}"><th class="provider-list-cell">${radio(p, 'list')}${C.icon(p.kind, label)}<span>${esc(label)}</span></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td class="provider-list-actions">${actions(p, label, false)}${detailsBtn(p, label)}${supportAction(p, label)}</td></tr>`;
+    return `<tr class="${p.id === SELECTED_PROVIDER_ID ? 'is-selected' : ''}"><th class="provider-list-cell" title="${esc(p.id)}">${radio(p, 'list')}${C.icon(p.kind, label)}<span>${esc(displayName(p))}</span></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td class="provider-list-actions">${actions(p, label, false)}${detailsBtn(p, label)}${supportAction(p, label)}</td></tr>`;
   }).join('')}</tbody></table></div>` : empty;
   $('#providers-directory').innerHTML = '';
   const columns = ['native', ...setup.providers.map((p) => p.id)];
-  $('#providers-routing').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Current routing · local account</caption><thead><tr><th>Agent</th>${columns.map((id) => `<th>${esc(id)}</th>`).join('')}</tr></thead><tbody>${setup.bindings.map((b) => `<tr><th>${esc(b.agent)}</th>${columns.map((id) => `<td>${b.provider === id ? `<strong>Current · ${esc(b.model || 'app default')}</strong>` : b.fallback.includes(id) ? `Fallback · ${esc(S.strategy.agents.find((a) => a.id === b.agent)?.providerModels?.[id] || 'unknown')}` : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  $('#providers-routing').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Current routing · local account</caption><thead><tr><th>Agent</th>${columns.map((id) => { const p = setup.providers.find((x) => x.id === id); return `<th title="${esc(id)}">${esc(id === 'native' || !p ? id : displayName(p))}</th>`; }).join('')}</tr></thead><tbody>${setup.bindings.map((b) => `<tr><th>${esc(b.agent)}</th>${columns.map((id) => `<td>${b.provider === id ? `<strong>Current · ${esc(b.model || 'app default')}</strong>` : b.fallback.includes(id) ? `Fallback · ${esc(S.strategy.agents.find((a) => a.id === b.agent)?.providerModels?.[id] || 'unknown')}` : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   if (PROVIDER_SELECTED) showProviderDetail(PROVIDER_SELECTED);
 }
 // Provider action tooltips (data-tip) appear on hover and keyboard focus.
