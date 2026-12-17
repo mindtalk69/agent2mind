@@ -18,7 +18,7 @@ const { plan, apply, verify } = await import('../src/provider-apply.mjs');
 const { providerEnvExports, providerEnvExportInfo } = await import('../src/provider-registry.mjs');
 const { providerEnv } = await import('../src/provider-adapters.mjs');
 const { providerKeyFile } = await import('../src/provider-vault.mjs');
-const { envFileContent, buildPlan, redactPlan } = await import('../src/strategy.mjs');
+const { envFileContent, buildPlan, redactPlan, applyPlan } = await import('../src/strategy.mjs');
 
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
@@ -58,6 +58,66 @@ test('planning is read-only; apply backs up actual existing contents with mode 6
   assert.equal(fs.readFileSync(result.backups[0], 'utf8'), 'old content');
   assert.equal(fs.statSync(result.backups[0]).mode & 0o777, 0o600);
 });
+
+for (const keepOverrides of [false, true]) {
+  test(`Apply ${keepOverrides ? 'preserves Azure overrides and masks a literal key' : 'retires legacy shared Azure exports by name'}`, (t) => {
+    const file = path.join(STATE, 'azure-providers.json');
+    const previous = process.env.AGENT2MIND_PROVIDERS;
+    process.env.AGENT2MIND_PROVIDERS = file;
+    t.after(() => {
+      if (previous === undefined) delete process.env.AGENT2MIND_PROVIDERS;
+      else process.env.AGENT2MIND_PROVIDERS = previous;
+    });
+    const provider = {
+      id: 'azure-main', kind: 'azure-foundry', endpoint: 'https://resource.openai.azure.com/openai/v1',
+      auth: { mode: 'api-key' }, models: [{ id: 'gpt-test' }]
+    };
+    fs.writeFileSync(file, JSON.stringify({ providers: [provider] }));
+    const strategy = { agents: [{ id: 'pi', enabled: true, provider: provider.id, model: 'gpt-test' }], projects: {} };
+    const scan = { agents: [], projects: [] };
+    const env = path.join(STATE, 'env.sh');
+    const url = keepOverrides ? 'https://operator.example' : 'https://resource.openai.azure.com';
+    const literal = 'key x';
+    const ref = '$(cat "$HOME/.config/agent2mind/providers/azure-main.key" 2>/dev/null)';
+    const before = `export AZURE_OPENAI_BASE_URL="${url}"\nexport AZURE_OPENAI_API_KEY="${keepOverrides ? literal : ref}"\n`;
+    fs.writeFileSync(env, before);
+
+    const internalPlan = buildPlan(strategy, scan);
+    const preview = redactPlan(internalPlan);
+    const change = preview.changes.find((c) => c.file === env);
+    assert.ok(change);
+    if (keepOverrides) {
+      const redacted = /^export AZURE_OPENAI_API_KEY=<redacted>$/m;
+      assert.ok(redacted.test(change.before), 'preview masks the previous key');
+      assert.ok(redacted.test(change.after), 'preview masks the preserved key');
+      assert.ok(!JSON.stringify(internalPlan).includes(literal));
+      assert.ok(!JSON.stringify(preview).includes(literal));
+      assert.equal(change.dropped, undefined);
+    } else {
+      assert.deepEqual(change.dropped, ['AZURE_OPENAI_BASE_URL', 'AZURE_OPENAI_API_KEY']);
+      assert.ok(!change.before.includes(url));
+      assert.ok(!change.before.includes(ref));
+      assert.match(preview.warnings.join('\n'), /AZURE_OPENAI_BASE_URL, AZURE_OPENAI_API_KEY/);
+    }
+    const displayOnly = applyPlan({ changes: [change] }, { confirm: true, force: true });
+    assert.deepEqual(displayOnly.refused, [{ file: env, reason: 'preview only' }]);
+    assert.ok(fs.readFileSync(env, 'utf8') === before, 'the display copy cannot be written');
+    const result = applyPlan(internalPlan, { confirm: true });
+    assert.equal(result.applied, true);
+    assert.ok(!JSON.stringify(result).includes(literal));
+    const write = result.written.find((w) => w.file === env);
+    assert.deepEqual(write.dropped, change.dropped);
+    assert.match(write.backup, /env\.sh\.agent2mind\.bak\./);
+    assert.equal(fs.statSync(write.backup).mode & 0o777, 0o600);
+    assert.ok(fs.readFileSync(write.backup, 'utf8') === before, 'backup holds the original contents');
+    const after = fs.readFileSync(env, 'utf8');
+    assert.equal(after.includes(before), keepOverrides, 'operator exports survive intact');
+    assert.equal(after.includes('export AZURE_OPENAI_BASE_URL='), keepOverrides);
+    assert.equal(after.includes('export AZURE_OPENAI_API_KEY='), keepOverrides);
+    assert.ok(after.includes('export AZURE_OPENAI_API_KEY_RESOURCE='));
+    assert.deepEqual(buildPlan(strategy, scan).changes, []);
+  });
+}
 
 test('foreign and non-self-applying targets stay pending even with force', (t) => {
   const f = fixture(t);

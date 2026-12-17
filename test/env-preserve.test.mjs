@@ -69,3 +69,16 @@ test('managed variables are regenerated, not preserved from the old file', () =>
   assert.doesNotMatch(out, /stale-openrouter/);
   assert.doesNotMatch(out, /OPENROUTER_API_KEY="stale/);
 });
+
+test('retirement compares each Azure export with the old generated value', () => {
+  const name = 'AZURE_OPENAI_BASE_URL';
+  const root = 'https://resource.openai.azure.com';
+  const stale = `export ${name}='https://RESOURCE.openai.azure.com:443/'`;
+  const override = `export ${name}="${root}?operator=1"`;
+  fs.writeFileSync(ENV_FILE, [stale, override, ''].join('\n'));
+  const providerInfo = { lines: [], owned: new Set(), defaultOnly: new Map(), retired: new Map([[name, new Set([root])]]) };
+  const first = S.envFileContent(strategy, { providerInfo });
+  assert.deepEqual(first.split('\n').filter((line) => line.startsWith(`export ${name}=`)), [override]);
+  fs.writeFileSync(ENV_FILE, first);
+  assert.equal(withoutStamp(S.envFileContent(strategy, { providerInfo })), withoutStamp(first));
+});
