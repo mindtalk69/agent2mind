@@ -190,6 +190,43 @@
       return !!(root && root.document && typeof root.document.createElement === 'function');
     }
 
+    function dialogContains(node) {
+      if (!node || !state.dialog) return false;
+      try {
+        if (typeof state.dialog.contains === 'function') return state.dialog.contains(node);
+      } catch (err) { /* fall through to the manual walk */ }
+      var cur = node;
+      while (cur) {
+        if (cur === state.dialog) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+
+    // Focusable elements inside the dialog for the Tab trap. Uses a
+    // querySelectorAll lookup when the document provides one and falls back
+    // to the input (the one element that is always focusable).
+    function focusables() {
+      var els = [];
+      try {
+        if (state.dialog && typeof state.dialog.querySelectorAll === 'function') {
+          var found = state.dialog.querySelectorAll(
+            'a[href], button, input, select, textarea, [tabindex]'
+          );
+          for (var i = 0; i < found.length; i++) {
+            var el = found[i];
+            if (!el || el.disabled) continue;
+            if (typeof el.getAttribute === 'function' && el.getAttribute('tabindex') === '-1') continue;
+            if (el.hidden) continue;
+            els.push(el);
+          }
+          if (els.length) return els;
+        }
+      } catch (err) { /* fall through to the input */ }
+      if (state.input) return [state.input];
+      return els;
+    }
+
     function optionHtml(entry, selected, facts) {
       var st = statusFor(entry.id, facts);
       var status = st.level
@@ -303,6 +340,55 @@
       backdrop.addEventListener('mousedown', function (e) {
         if (e && e.target === backdrop) close();
       });
+      // B1: keep focus inside the modal dialog while it is open. Tab and
+      // Shift+Tab wrap between the first and last focusable element (with
+      // only the input focusable, focus stays on the input). Escape closes
+      // the palette from any element inside the dialog. No `inert` is used.
+      dialog.addEventListener('keydown', function (e) {
+        if (!e || state.backdrop.hidden) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          close();
+          return;
+        }
+        if (e.key !== 'Tab') return;
+        var f = focusables();
+        if (!f.length) {
+          e.preventDefault();
+          return;
+        }
+        var first = f[0];
+        var last = f[f.length - 1];
+        var active = null;
+        try { active = root.document.activeElement || null; } catch (err) { active = null; }
+        if (f.length === 1) {
+          e.preventDefault();
+          if (active !== first) {
+            try { first.focus(); } catch (err) { /* focus is a nicety */ }
+          }
+          return;
+        }
+        if (e.shiftKey) {
+          if (active === first || !dialogContains(active)) {
+            e.preventDefault();
+            try { last.focus(); } catch (err) { /* focus is a nicety */ }
+          }
+        } else if (active === last || !dialogContains(active)) {
+          e.preventDefault();
+          try { first.focus(); } catch (err) { /* focus is a nicety */ }
+        }
+      });
+      if (root.document && typeof root.document.addEventListener === 'function') {
+        root.document.addEventListener('focusin', function (e) {
+          if (!isOpen()) return;
+          var t = (e && e.target) || null;
+          if (!t) {
+            try { t = root.document.activeElement || null; } catch (err) { t = null; }
+          }
+          if (dialogContains(t)) return;
+          try { state.input.focus(); } catch (err) { /* focus is a nicety */ }
+        });
+      }
 
       state.backdrop = backdrop;
       state.dialog = dialog;
@@ -326,6 +412,15 @@
     function open() {
       if (!hasDom()) return false;
       if (!state.backdrop) build();
+      if (isOpen()) {
+        // B2: a repeated open keeps the original opener so close() still
+        // returns focus to it; it only refocuses the input and selects text.
+        try { state.input.focus(); } catch (err) { /* focus is a nicety */ }
+        try {
+          if (state.input && typeof state.input.select === 'function') state.input.select();
+        } catch (err) { /* select is a nicety */ }
+        return true;
+      }
       try {
         state.facts = getFacts() || {};
       } catch (err) {

@@ -265,3 +265,172 @@ test('mount is exported and stays inert without a DOM', () => {
   assert.equal(ctl.open(), false);
   assert.equal(ctl.isOpen(), false);
 });
+
+// ---------- T5a fix 1: B1 focus containment, B2 repeated open (stub DOM) ----------
+
+function makeStubDoc() {
+  const doc = {
+    activeElement: null,
+    _listeners: {},
+    addEventListener(type, fn) {
+      (this._listeners[type] ||= []).push(fn);
+    },
+    createElement(tag) {
+      return makeStubEl(String(tag).toUpperCase(), doc);
+    },
+    body: null
+  };
+  doc.body = makeStubEl('BODY', doc);
+  return doc;
+}
+
+function makeStubEl(tag, doc) {
+  const el = {
+    tagName: tag,
+    children: [],
+    parentNode: null,
+    hidden: false,
+    disabled: false,
+    value: '',
+    selected: false,
+    className: '',
+    innerHTML: '',
+    _attrs: {},
+    _listeners: {},
+    _doc: doc,
+    addEventListener(type, fn) {
+      (this._listeners[type] ||= []).push(fn);
+    },
+    setAttribute(k, v) { this._attrs[k] = String(v); },
+    getAttribute(k) {
+      return Object.prototype.hasOwnProperty.call(this._attrs, k) ? this._attrs[k] : null;
+    },
+    removeAttribute(k) { delete this._attrs[k]; },
+    appendChild(child) {
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    },
+    contains(node) {
+      let cur = node;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    },
+    querySelectorAll() {
+      const out = [];
+      const walk = (n) => {
+        for (const c of n.children) {
+          const ti = typeof c.getAttribute === 'function' ? c.getAttribute('tabindex') : null;
+          const focusableTag = c.tagName === 'INPUT' || c.tagName === 'BUTTON' ||
+            c.tagName === 'SELECT' || c.tagName === 'TEXTAREA' || c.tagName === 'A';
+          if ((focusableTag || (ti !== null && ti !== '-1')) && !c.disabled && !c.hidden) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    },
+    closest() { return null; },
+    focus() { this._doc.activeElement = this; },
+    select() { this.selected = true; }
+  };
+  return el;
+}
+
+// Fires listeners on the element and bubbles up through its parents,
+// like a real keydown bubbling from the input to the dialog.
+function fireStub(el, type, over = {}) {
+  const e = { target: el, ...over };
+  if (typeof e.preventDefault !== 'function') {
+    e.preventDefault = () => { e.defaultPrevented = true; };
+  }
+  let cur = el;
+  while (cur) {
+    for (const fn of [...((cur._listeners && cur._listeners[type]) || [])]) fn.call(cur, e);
+    cur = cur.parentNode;
+  }
+  return e;
+}
+
+function fireDocStub(doc, type, over = {}) {
+  const e = { ...over };
+  if (typeof e.preventDefault !== 'function') e.preventDefault = () => {};
+  for (const fn of [...((doc._listeners && doc._listeners[type]) || [])]) fn.call(doc, e);
+  return e;
+}
+
+function withStubDoc(fn) {
+  const prev = globalThis.document;
+  const doc = makeStubDoc();
+  globalThis.document = doc;
+  try {
+    return fn(doc);
+  } finally {
+    if (prev === undefined) delete globalThis.document;
+    else globalThis.document = prev;
+  }
+}
+
+function openStubPalette(doc) {
+  const ctl = PAL.mount({ facts: () => ({}), go: () => {} });
+  const outside = doc.createElement('button');
+  doc.body.appendChild(outside);
+  outside.focus();
+  assert.equal(ctl.open(), true);
+  const backdrop = doc.body.children[doc.body.children.length - 1];
+  const dialog = backdrop.children[0];
+  const input = dialog.children[0];
+  const list = dialog.children[1];
+  assert.equal(doc.activeElement, input);
+  return { ctl, outside, backdrop, dialog, input, list };
+}
+
+test('B1: Tab and Shift+Tab from the input keep focus inside the dialog', () => {
+  withStubDoc((doc) => {
+    const { dialog, input } = openStubPalette(doc);
+    const tab = fireStub(input, 'keydown', { key: 'Tab', shiftKey: false });
+    assert.equal(tab.defaultPrevented, true);
+    assert.equal(doc.activeElement, input);
+    assert.ok(dialog.contains(doc.activeElement));
+    const shiftTab = fireStub(input, 'keydown', { key: 'Tab', shiftKey: true });
+    assert.equal(shiftTab.defaultPrevented, true);
+    assert.equal(doc.activeElement, input);
+    assert.ok(dialog.contains(doc.activeElement));
+  });
+});
+
+test('B1: Escape on an element inside the dialog closes it', () => {
+  withStubDoc((doc) => {
+    const { ctl, dialog } = openStubPalette(doc);
+    fireStub(dialog.children[1], 'keydown', { key: 'Escape' });
+    assert.equal(ctl.isOpen(), false);
+    assert.ok(dialog);
+  });
+});
+
+test('B1: focusin on an outside element returns focus to the input', () => {
+  withStubDoc((doc) => {
+    const { ctl, outside, input } = openStubPalette(doc);
+    outside.focus();
+    assert.equal(doc.activeElement, outside);
+    fireDocStub(doc, 'focusin', { target: outside });
+    assert.equal(doc.activeElement, input);
+    assert.equal(ctl.isOpen(), true);
+  });
+});
+
+test('B2: open(); open(); close() returns focus to the original opener', () => {
+  withStubDoc((doc) => {
+    const { ctl, outside, input } = openStubPalette(doc);
+    input.value = 'need';
+    assert.equal(ctl.open(), true);
+    assert.equal(doc.activeElement, input);
+    assert.equal(input.selected, true);
+    assert.equal(input.value, 'need');
+    ctl.close();
+    assert.equal(doc.activeElement, outside);
+  });
+});
