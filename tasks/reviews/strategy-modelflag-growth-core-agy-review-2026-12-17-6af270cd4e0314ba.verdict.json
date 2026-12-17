@@ -1,0 +1,36 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "strategy-modelflag-growth-core",
+  "base": "230594cad7cb4440b3eb7396c4cdf03bd5ca5858",
+  "head": "23f0fbbf55f2765ed7c6047207be0f8e70b920db",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 250,
+      "summary": "compose() calls stripModel(agent.baseFlags || '') without passing agent.modelFlag or modelForFlag(agent, opts).",
+      "details": "When baseFlagsEdited is false, loadStrategy() already strips both storedFlag and the repaired modelFlag from seen.baseFlags before compose() runs.\nHowever, if an operator sets baseFlagsEdited: true with a custom non-'--model'/'-m' modelFlag (e.g. --llm) and baseFlags still contains that pair, compose() alone will only strip --model/-m."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 103,
+      "summary": "Upstream agent registration in src/agents.mjs still accepts non-dash flag values; loadStrategy() and defaultAgentStrategy() safely sanitize them to ''.",
+      "details": "The bad modelFlag originated from unvalidated dashboard registration (#f-flag in public/index.html -> addAgent() in src/agents.mjs:125), which left freebuff with flag \"gpt5.5\" in data/agents.json and aider with modelFlag \"gpt-5.5\" in data/strategy.json.\nKeeping src/agents.mjs and live data files untouched stays within task scope, and validModelFlag() prevents bad roster or stored flags from propagating."
+    }
+  ],
+  "checks": [
+    "git diff 230594cad7cb4440b3eb7396c4cdf03bd5ca5858 23f0fbbf55f2765ed7c6047207be0f8e70b920db --stat -> 4 files changed (src/scan.mjs, src/strategy.mjs, test/scan.test.mjs, test/strategy.test.mjs); live data/strategy.json, env.sh, src/provider-adapters.mjs, src/provider-registry.mjs, and bin/ untouched",
+    "node --test test/strategy.test.mjs test/scan.test.mjs test/strategy-store.test.mjs test/env-default-flags.test.mjs -> 65 passed, 0 failed",
+    "node --check src/strategy.mjs src/scan.mjs -> exited 0",
+    "npm test -> 3053 passed, 0 failed"
+  ],
+  "unverified": [
+    "Live Apply against the workstation's data/strategy.json and env.sh (excluded by task constraints)",
+    "Browser UI rendering and editing of flags in public/app.js"
+  ],
+  "notes": "Surgical implementation matching all acceptance criteria and karpathy-guidelines. stripModel() in src/scan.mjs removes exact '<modelFlag> <model>' pairs (preserving unrelated flag values that share the model string, such as '--read azure/gpt-5.5') as well as '--model <tok>' / '-m <tok>'. validateStrategy() rejects non-dash modelFlag values while allowing '--model', '-m', '', and null/undefined. loadStrategy() repairs invalid stored modelFlag values to the validated roster default with an explanatory note while preserving baseFlagsEdited when set, and three compose/scan/load cycles are verified idempotent for '--model', '--llm', and repaired 'gpt-5.5'."
+}
