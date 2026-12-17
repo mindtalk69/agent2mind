@@ -1,0 +1,45 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "provider-azure-multi-resource-core-fix1",
+  "base": "beb7eb3c5da62d6f02a2efec1fdea33d2c57875f",
+  "head": "6e364fcbf3130b0de7138282b505f00e050a6f6b",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reviews/provider-azure-multi-resource-core-fix1-opencode-review-2026-12-17-beb7eb3.verdict.json",
+      "line": 1,
+      "summary": "Implementation commit 6e364fcb includes a verdict JSON file outside the brief's Files allowlist.",
+      "details": "The diff between beb7eb3c5da62d6f02a2efec1fdea33d2c57875f and 6e364fcbf3130b0de7138282b505f00e050a6f6b adds tasks/reviews/provider-azure-multi-resource-core-fix1-opencode-review-2026-12-17-beb7eb3.verdict.json (with base and head both set to beb7eb3c5da62d6f02a2efec1fdea33d2c57875f).\nIt does not touch public/, docs/, data/, src/strategy.mjs, or runtime code, so it is non-blocking, though the coordinator may wish to drop it before merging."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "bin/agent-project",
+      "line": 174,
+      "summary": "Omitting AZURE_OPENAI_BASE_URL from providerEnvAdd does not unset an inherited or env.sh AZURE_OPENAI_BASE_URL.",
+      "details": "bin/agent-project builds env as { ...process.env, [result.envVar]: result.flags, ...providerEnvAdd }, and /usr/local/bin/agent-dispatch sources ~/.config/agent2mind/env.sh before running pi.\nIf the parent shell or an un-applied env.sh still exports AZURE_OPENAI_BASE_URL, pi will inherit it. Re-applying strategy.mjs (explicitly out of scope here) or launching from a clean env avoids this."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/provider-adapters.mjs",
+      "line": 43,
+      "summary": "ADAPTERS.pi.note still says settings.json selects azure instead of azure-<resource>.",
+      "details": "Metadata description string only; runtime behavior in piSettings and piModels uses piAzureProviderKey(provider) || 'azure'."
+    }
+  ],
+  "checks": [
+    "git diff --stat beb7eb3c5da62d6f02a2efec1fdea33d2c57875f 6e364fcbf3130b0de7138282b505f00e050a6f6b -> verified 7 changed files (src/provider-kinds.mjs, src/provider-adapters.mjs, bin/agent-project, test/provider-kinds.test.mjs, test/provider-adapters.test.mjs, test/provider-registry.test.mjs, plus opencode verdict file); public/, docs/, data/, src/strategy.mjs, and other agents' providerEnv branches untouched",
+    "node --test test/provider-kinds.test.mjs test/provider-adapters.test.mjs test/provider-registry.test.mjs -> 59 passed, 0 failed, 0 skipped",
+    "node --check bin/agent-project && node --check src/provider-adapters.mjs && node --check src/provider-kinds.mjs -> exit 0",
+    "npm test (node --test) -> 3015 passed, 0 failed, 0 skipped across 3 suites (44.4s)"
+  ],
+  "unverified": [
+    "Live Pi 1.10.0 execution against real Azure Foundry endpoints and keys (per brief, Pi precedence behavior was established offline prior to this fix and not re-derived against a live pi binary)",
+    "End-to-end bin/agent-project --agent pi --dry-run process invocation in an automated test (coverage of the launcher flag change is via unit tests on agentModelFlag and providerEnv plus bin/agent-project syntax check)",
+    "Operator re-pinning of existing fleet.json pi lane pins to azure-<resource>/<model> via Apply"
+  ],
+  "notes": "The implementation in beb7eb3c..6e364fcb satisfies the acceptance criteria of tasks/provider-azure-multi-resource-core-fix1.md and tasks/provider-azure-multi-resource-core.md cleanly and surgically.\nIn src/provider-kinds.mjs, azureResourceName extracts the lowercased first hostname label for *.azure.com hosts (requiring >= 3 labels) and returns '' otherwise; piAzureProviderKey and piAzureKeyEnvName derive azure-<resource> and AZURE_OPENAI_API_KEY_<RESOURCE> consistently for azure-foundry providers.\nIn src/provider-adapters.mjs, piSettings and piModels key entries by piAzureProviderKey(provider) || 'azure', preserve any existing shared azure entry, and upgrade stale '$AZURE_OPENAI_API_KEY' references on resource-keyed entries to the per-resource variable name. providerEnv exports only the per-resource key variable (omitting AZURE_OPENAI_BASE_URL and AZURE_OPENAI_API_KEY) when piAzureKeyEnvName(provider) is non-empty, while keeping AZURE_OPENAI_BASE_URL and AZURE_OPENAI_API_KEY for resource-less azure-foundry providers. agentModelFlag qualifies resource-keyed pi azure-foundry models as azure-<resource>/<model> and leaves opencode, resource-less pi providers, and other agents unchanged, wired cleanly at bin/agent-project line 129."
+}
