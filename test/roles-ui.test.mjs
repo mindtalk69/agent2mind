@@ -152,6 +152,34 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
         assert.ok(f, `${attrName} container present for ${roleId}`);
         els['roles-panels'].innerHTML = f.html.slice(0, f.openEnd) + next + f.html.slice(f.closeStart);
       },
+      querySelector(sel) {
+        if (/data-apply-override-reason/.test(String(sel))) {
+          return { value: '', focus() { focusCalls.push(roleId); } };
+        }
+        if (/data-stale-host/.test(String(sel))) {
+          const hostRe = /<span\b[^>]*data-stale-host[^>]*>((?:<span\b[^>]*>stale<\/span>)?)<\/span>/;
+          return {
+            get innerHTML() {
+              const f = find();
+              if (!f) return '';
+              const m = f.html.slice(f.openEnd, f.closeStart).match(hostRe);
+              return m ? m[1] : '';
+            },
+            set innerHTML(next) {
+              const f = find();
+              assert.ok(f, `stale host container present for ${roleId}`);
+              const inner = f.html.slice(f.openEnd, f.closeStart);
+              const m = inner.match(hostRe);
+              assert.ok(m, `stale host present for ${roleId}`);
+              const tagEnd = m[0].indexOf('>') + 1;
+              const absStart = f.openEnd + m.index + tagEnd;
+              const absEnd = f.openEnd + m.index + m[0].length - '</span>'.length;
+              els['roles-panels'].innerHTML = f.html.slice(0, absStart) + next + f.html.slice(absEnd);
+            },
+          };
+        }
+        return null;
+      },
     };
   }
 
@@ -308,6 +336,55 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
     els['roles-panels'].innerHTML = html.slice(0, start + selStart) + sel + html.slice(start + selEnd);
   }
 
+  // Row stub for a fallback row: querySelector('[data-stale-host]') edits only
+  // that row's host span; querySelector('[data-fb-provider]') reads the live
+  // provider select so the handler refreshes the right chip.
+  function fbRowEl(roleId, index) {
+    const rowHtml = () => {
+      const { chunk } = cardChunk(roleId);
+      const re = new RegExp(`<div\\b[^>]*data-fb-row="${index}"[^>]*>`);
+      const m = chunk.match(re);
+      assert.ok(m, `fallback row ${index} rendered for ${roleId}`);
+      const span = findBalancedDiv(chunk, m.index);
+      assert.ok(span, `balanced fallback row ${index}`);
+      return chunk.slice(span.start, span.end);
+    };
+    return {
+      querySelector(sel) {
+        const s = String(sel);
+        if (/data-stale-host/.test(s)) {
+          const hostRe = /<span\b[^>]*data-stale-host[^>]*>((?:<span\b[^>]*>stale<\/span>)?)<\/span>/;
+          return {
+            get innerHTML() {
+              const m = rowHtml().match(hostRe);
+              return m ? m[1] : '';
+            },
+            set innerHTML(next) {
+              const { html, start, chunk } = cardChunk(roleId);
+              const re = new RegExp(`<div\\b[^>]*data-fb-row="${index}"[^>]*>`);
+              const m = chunk.match(re);
+              assert.ok(m, `fallback row ${index} rendered for ${roleId}`);
+              const span = findBalancedDiv(chunk, m.index);
+              const absRowStart = start + span.start;
+              const rel = chunk.slice(span.start, span.end);
+              const hm = rel.match(hostRe);
+              assert.ok(hm, `stale host present in row ${index} for ${roleId}`);
+              const tagEnd = hm[0].indexOf('>') + 1;
+              const absStart = absRowStart + hm.index + tagEnd;
+              const absEnd = absRowStart + hm.index + hm[0].length - '</span>'.length;
+              els['roles-panels'].innerHTML = html.slice(0, absStart) + next + html.slice(absEnd);
+            },
+          };
+        }
+        if (/data-fb-provider/.test(s)) {
+          const rows = readFallbackRows(roleId);
+          return { value: rows[index] ? rows[index].provider : '' };
+        }
+        return null;
+      },
+    };
+  }
+
   const mk = (id, text = '') => {
     const e = { id, innerHTML: '', textContent: text, hidden: true, attrs: {}, clicks: [],
       setAttribute(k, v) { e.attrs[k] = v; e[k] = v; },
@@ -381,7 +458,7 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(SRC, sandbox, { filename: 'roles.js' });
-  return { els, calls, docListeners, document, panels, cardChunk, cardEl, fieldEl, readField, readFallbackRows, hosts, focusCalls, gateSiblings, consoleCalls, buttonState: (id, kind) => buttons.get(`${id}:${kind}`), setInputValue, setSelected, setSelectedModel, setFallbackSelect, statusOf: (id) => statuses.get(id), fire: async (ev, arg = {}) => { for (const h of (docListeners[ev] || [])) await h(arg); } };
+  return { els, calls, docListeners, document, panels, cardChunk, cardEl, fieldEl, readField, readFallbackRows, hosts, focusCalls, gateSiblings, consoleCalls, buttonState: (id, kind) => buttons.get(`${id}:${kind}`), setInputValue, setSelected, setSelectedModel, setFallbackSelect, fbRowEl, statusOf: (id) => statuses.get(id), fire: async (ev, arg = {}) => { for (const h of (docListeners[ev] || [])) await h(arg); } };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 25));
@@ -1371,6 +1448,11 @@ test('blocked apply with only jev failed shows override form, skips empty submit
   assert.ok(chunk.includes('id="apply-override-reason-orchestrator"'), 'input has matching id');
   assert.ok(chunk.includes('Reason for applying without JEV confirmation'), 'labelled input copy present');
   assert.ok(chunk.includes('required') && chunk.includes('maxlength="500"'), 'input enforces required and maxlength 500');
+  assert.ok(chunk.includes('placeholder="Why apply without JEV? Type a reason, then press Enter"'), 'input hints what to type');
+  assert.ok(chunk.includes('aria-describedby="apply-override-hint-orchestrator"'), 'input points at the hint');
+  assert.ok(chunk.includes('<p class="role-override-hint" id="apply-override-hint-orchestrator">'), 'hint paragraph rendered with matching id');
+  assert.ok(chunk.includes('JEV did not confirm this change. Your reason is recorded with the role. Tab to the field, type, press Enter to apply.'), 'hint explains the keyboard path');
+  assert.deepEqual(t.focusCalls, ['orchestrator'], 'focus moves to the input when the form appears');
   assert.ok(chunk.includes('Apply with override'), 'submit button labelled');
   assert.doesNotMatch(chunk, /\son(?:click|submit|error|load)=/i, 'no inline event handlers');
 
@@ -1411,7 +1493,45 @@ test('blocked apply with only jev failed shows override form, skips empty submit
   assert.ok(st.innerHTML.includes(reason), 'success text includes reason');
   assert.ok(st.innerHTML.includes('(was sonnet-old)'), 'success text includes (was <before>)');
   assert.doesNotMatch(t.cardChunk('orchestrator').chunk, /data-apply-override-form/, 'override form cleared after success');
+  assert.deepEqual(t.focusCalls, ['orchestrator'], 'hiding the form steals no focus');
   assert.equal(t.consoleCalls.some((args) => args.join(' ').includes(reason)), false, 'reason is never logged to console');
+});
+
+test('override form ids are escaped and hiding clears the form without focus', async () => {
+  assert.ok(SRC.includes('esc(inputId)'), 'override input id escaped');
+  assert.ok(SRC.includes('esc(hintId)'), 'override hint id and aria-describedby escaped');
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') {
+      return ok({
+        ok: false,
+        blocked: true,
+        error: 'JEV confirmation required',
+        errors: ['JEV must accept'],
+        checks: { assignment: true, minClass: true, liveTest: true, jev: false },
+      }, 400);
+    }
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  assert.ok(t.cardChunk('hermes').chunk.includes('data-apply-override-form="hermes"'), 'override form shown');
+  assert.deepEqual(t.focusCalls, ['hermes'], 'focus moves to the input when the form appears');
+  // Typing in the model field hides the form; the hide path clears without focus.
+  t.setInputValue('hermes', 'model', 'custom-y');
+  const modelInput = {
+    value: 'custom-y',
+    matches: (sel) => sel === '[data-f="model"]',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelInput : sel === '[data-role]' ? t.cardEl('hermes') : null),
+  };
+  await t.fire('input', { target: modelInput });
+  assert.doesNotMatch(t.cardChunk('hermes').chunk, /data-apply-override-form/, 'hiding clears the form');
+  assert.deepEqual(t.focusCalls, ['hermes'], 'hiding the form steals no focus');
 });
 
 test('blocked apply with liveTest failed and jev failed shows no override form (T20c)', async () => {
@@ -2109,9 +2229,11 @@ test('no stale key renders exactly as before', async () => {
 });
 
 test('stale primary chip escapes interpolated values', async () => {
+  // The stale entry carries the saved provider/model (what the server flags),
+  // so the saved role matches it here; the chip then renders and escaping applies.
   const payload = {
     ...PAYLOAD,
-    roles: { ...PAYLOAD.roles, hermes: { provider: 'p2', model: 'custom-x' } },
+    roles: { ...PAYLOAD.roles, hermes: { provider: '<prov>&', model: '<mod>&' } },
     stale: {
       hermes: [{ kind: 'primary', provider: '<prov>&', model: '<mod>&', reason: 'provider-not-registered' }],
     },
@@ -2129,6 +2251,191 @@ test('stale primary chip escapes interpolated values', async () => {
   for (const id of ['orchestrator', 'jev-decision', 'ms-decision', 'reviewer']) {
     assert.doesNotMatch(t.cardChunk(id).chunk, />stale</, `no stale chip on ${id}`);
   }
+});
+
+test('stale primary chip follows the provider selection', async () => {
+  const payload = {
+    ...PAYLOAD,
+    roles: { ...PAYLOAD.roles, orchestrator: { provider: 'p1', model: 'm2' } },
+    stale: {
+      orchestrator: [{ kind: 'primary', provider: 'p1', model: 'm2', reason: 'model-not-registered' }],
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  assert.equal((t.cardChunk('orchestrator').chunk.match(/>stale</g) || []).length, 1, 'chip shown for the saved stale entry');
+  const onChange = t.docListeners.change[0];
+  const asProviderEvent = (roleId, providerId) => {
+    const prov = { value: providerId, closest: (sel) => (sel === '[data-role]' ? t.cardEl(roleId) : null) };
+    return { target: { closest: (sel) => (sel === '[data-f="provider"]' ? prov : null) } };
+  };
+  // Switching to a registered provider clears the chip; switching back restores it.
+  onChange(asProviderEvent('orchestrator', 'p2'));
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, />stale</, 'chip gone after switching providers');
+  onChange(asProviderEvent('orchestrator', 'p1'));
+  assert.equal((t.cardChunk('orchestrator').chunk.match(/>stale</g) || []).length, 1, 'chip back after restoring the stale provider');
+  // Switching the model away from the stale entry clears the chip too.
+  // The control itself is not rebuilt: only the stable host changes.
+  assert.ok(t.cardChunk('orchestrator').chunk.includes('data-stale-host'), 'primary chip has a stable host');
+  // setSelectedModel moves the `selected` marker like the browser would; strip
+  // it (and the host contents) so the comparison proves the handler rebuilt nothing.
+  const stripNoise = (html) => html
+    .replace(/<span\b[^>]*data-stale-host[^>]*>(?:<span\b[^>]*>stale<\/span>)?<\/span>/, '<span data-stale-host>')
+    .replace(/ selected(?=[ >])/g, '');
+  const fieldBefore = t.cardEl('orchestrator').querySelector('[data-model-field]').innerHTML;
+  const selectBefore = t.fieldEl('orchestrator').outerHTML;
+  t.setSelectedModel('orchestrator', 'm1');
+  const modelSel = {
+    value: 'm1',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelSel : sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+  };
+  await t.fire('change', { target: modelSel });
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, />stale</, 'chip gone after switching to a registered model');
+  assert.equal(stripNoise(t.fieldEl('orchestrator').outerHTML), stripNoise(selectBefore), 'primary model control not replaced');
+  assert.equal(
+    stripNoise(t.cardEl('orchestrator').querySelector('[data-model-field]').innerHTML),
+    stripNoise(fieldBefore),
+    'only the chip host changes on primary model change',
+  );
+  t.setSelectedModel('orchestrator', 'm2');
+  const modelSelBack = {
+    value: 'm2',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelSelBack : sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+  };
+  await t.fire('change', { target: modelSelBack });
+  assert.equal((t.cardChunk('orchestrator').chunk.match(/>stale</g) || []).length, 1, 'chip back after restoring the stale model');
+  assert.equal(stripNoise(t.fieldEl('orchestrator').outerHTML), stripNoise(selectBefore), 'primary model control still not replaced');
+  assert.ok(t.calls.every((c) => !c.url.includes('stale')), 'no network call added for stale flags');
+});
+
+test('stale primary model change keeps the filter text and control', async () => {
+  const bigModels = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'].map((id) => ({ id }));
+  const payload = {
+    ...PAYLOAD,
+    providers: [
+      { id: 'p1', kind: 'openai', label: 'P1', models: bigModels },
+      ...PAYLOAD.providers.slice(1),
+    ],
+    roles: { ...PAYLOAD.roles, orchestrator: { provider: 'p1', model: 'm2' } },
+    stale: {
+      orchestrator: [{ kind: 'primary', provider: 'p1', model: 'm2', reason: 'model-not-registered' }],
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  assert.ok(t.cardChunk('orchestrator').chunk.includes('data-model-filter'), 'filter rendered for a long model list');
+  // Type into the filter, then change the model: the filter text must survive.
+  const { html, start, chunk } = t.cardChunk('orchestrator');
+  const filterTag = chunk.match(/<input\b[^>]*data-model-filter[^>]*>/);
+  assert.ok(filterTag, 'filter input present');
+  const typedTag = filterTag[0].replace(/\/>$/, ' value="m">').replace(/>$/, ' value="m">');
+  t.els['roles-panels'].innerHTML = html.slice(0, start + filterTag.index) + typedTag + html.slice(start + filterTag.index + filterTag[0].length);
+  const selectBefore = t.fieldEl('orchestrator').outerHTML;
+  const filterBefore = t.cardChunk('orchestrator').chunk.match(/<input\b[^>]*data-model-filter[^>]*>/)[0];
+  t.setSelectedModel('orchestrator', 'm1');
+  const modelSel = {
+    value: 'm1',
+    closest: (sel) => (sel === '[data-f="model"]' ? modelSel : sel === '[data-role]' ? t.cardEl('orchestrator') : null),
+  };
+  await t.fire('change', { target: modelSel });
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, />stale</, 'chip gone after switching to a registered model');
+  assert.equal(
+    t.fieldEl('orchestrator').outerHTML.replace(/ selected(?=[ >])/g, ''),
+    selectBefore.replace(/ selected(?=[ >])/g, ''),
+    'model control not replaced',
+  );
+  assert.equal(
+    t.cardChunk('orchestrator').chunk.match(/<input\b[^>]*data-model-filter[^>]*>/)[0],
+    filterBefore,
+    'filter text intact after model change',
+  );
+  assert.ok(filterBefore.includes('value="m"'), 'filter held typed text');
+});
+
+test('stale fallback chip follows the row selection', async () => {
+  const payload = {
+    ...PAYLOAD,
+    roles: {
+      ...PAYLOAD.roles,
+      hermes: { provider: 'p2', model: 'custom-x',
+        fallback: [
+          { provider: 'p1', model: 'm1' },
+          { provider: 'p1', model: 'm2' },
+        ] },
+    },
+    stale: {
+      hermes: [{ kind: 'fallback', index: 1, provider: 'p1', model: 'm2', reason: 'model-not-registered' }],
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  assert.equal((t.cardChunk('hermes').chunk.match(/>stale</g) || []).length, 1, 'chip shown on the stale fallback row');
+  // The rows keep their elements: only the stale row's host changes.
+  assert.ok(t.cardChunk('hermes').chunk.includes('data-stale-host'), 'fallback chips have a stable host');
+  const rowSelects = (idx) => {
+    const rows = t.readFallbackRows('hermes');
+    return JSON.stringify(rows[idx]);
+  };
+  const stripRowHost = (html) => html
+    .replace(/<span\b[^>]*data-stale-host[^>]*>(?:<span\b[^>]*>stale<\/span>)?<\/span>/g, '<span data-stale-host>')
+    .replace(/ selected(?=[ >])/g, '');
+  const rowHtmlOf = (idx) => {
+    const { chunk } = t.cardChunk('hermes');
+    const re = new RegExp(`<div\\b[^>]*data-fb-row="${idx}"[^>]*>`);
+    const m = chunk.match(re);
+    assert.ok(m, `fallback row ${idx} rendered`);
+    return chunk.slice(m.index, chunk.indexOf('</div></div>', m.index) + '</div></div>'.length);
+  };
+  const rowBefore = stripRowHost(rowHtmlOf(1));
+  const otherBefore = stripRowHost(rowHtmlOf(0));
+  // Switching the stale row to a registered model clears the chip; switching back restores it.
+  t.setFallbackSelect('hermes', 1, 'model', 'm1');
+  const fbModel = { value: 'm1', dataset: { fbModel: '1' },
+    closest: (sel) => (sel === '[data-fb-row]' ? t.fbRowEl('hermes', 1) : sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-fb-model]' ? fbModel : null) } });
+  assert.doesNotMatch(t.cardChunk('hermes').chunk, />stale</, 'chip gone after switching to a registered model');
+  assert.equal(rowSelects(1), JSON.stringify({ provider: 'p1', model: 'm1' }), 'stale row keeps its values');
+  assert.equal(stripRowHost(rowHtmlOf(1)), rowBefore, 'stale row elements not replaced');
+  assert.equal(stripRowHost(rowHtmlOf(0)), otherBefore, 'other row untouched');
+  t.setFallbackSelect('hermes', 1, 'model', 'm2');
+  const fbModelBack = { value: 'm2', dataset: { fbModel: '1' },
+    closest: (sel) => (sel === '[data-fb-row]' ? t.fbRowEl('hermes', 1) : sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-fb-model]' ? fbModelBack : null) } });
+  assert.equal((t.cardChunk('hermes').chunk.match(/>stale</g) || []).length, 1, 'chip back after restoring the stale model');
+  assert.equal(stripRowHost(rowHtmlOf(1)), rowBefore, 'stale row elements still not replaced');
+});
+
+test('a /api/roles response without stale clears old flags', async () => {
+  const stalePayload = {
+    ...PAYLOAD,
+    roles: { ...PAYLOAD.roles, orchestrator: { provider: 'p1', model: 'm2' } },
+    stale: {
+      orchestrator: [{ kind: 'primary', provider: 'p1', model: 'm2', reason: 'model-not-registered' }],
+    },
+  };
+  let saved = stalePayload;
+  const t = await boot(stalePayload, { fetch: async (url, opts = {}) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(saved);
+    if (url === '/api/roles/save') {
+      saved = { ...PAYLOAD, roles: { ...PAYLOAD.roles, orchestrator: { provider: 'p1', model: 'm2' } } };
+      return ok({ ok: true });
+    }
+    if (url === '/api/roles/backups') return ok({ backups: [] });
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.equal((t.cardChunk('orchestrator').chunk.match(/>stale</g) || []).length, 1, 'chip shown before reload');
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  assert.doesNotMatch(t.cardChunk('orchestrator').chunk, />stale</, 'old flags cleared after a load without stale');
 });
 
 test('save warnings render in the save status; no warnings shows nothing extra', async () => {
