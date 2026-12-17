@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/sumopod/glm-5.3-flash",
+  "task": "role-stale-entries-core",
+  "base": "4885a3216b8e89c1ff59aa4d4b9b923f24fcefd4",
+  "head": "97d25a26599a62958ee1d72b550bc2af1e756126",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy-store.mjs",
+      "line": 109,
+      "summary": "Strategy snapshot saves still validate roles strictly: an unchanged drifted entry blocks them, as the brief instructed (report, do not edit).",
+      "details": "strategy-store.mjs calls validateRoleAssignment/validateEffortAndFallback without `saved` (lines 105 and 109), so a strategy snapshot save that embeds a role with an unchanged drifted entry still fails with the registry error. This is exactly what the brief asked for (\"report whether it needs the same treatment instead of editing it\"), so no change is required for this task, but the operator should decide whether the strategy-save path should receive the same `saved` tolerance in a follow-up."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/role-gate.mjs",
+      "line": 85,
+      "summary": "A blocked (400) Apply response omits warnings/stale for unchanged stale entries that coexist with a blocking error.",
+      "details": "gateRoleApply's failure body carries only { ok, blocked, error, errors, checks }. If a save is blocked for a changed entry while an unchanged stale entry is also present, the stale warning is not surfaced until the next successful GET /api/roles or a passing save. The brief only requires warnings on the success path, so this is informational, not a defect."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/role-validate.mjs",
+      "line": 182,
+      "summary": "The unchanged comparison is membership-based within the fallback list, matching the brief's \"same slot kind: primary vs fallback\" wording.",
+      "details": "recordRegistryIssue matches a fallback entry against any entry of the saved fallback list, so moving a stale entry to a different index still warns (covered by the \"including after reordering\" test). The fail-closed requirement holds where it matters: provider and model must both be identical, primary and fallback lists are compared separately (moving an entry between the primary and fallback slots errors — verified by probe), and an incompatible orchestrator primary is never tolerated. Recorded so the membership semantics are a deliberate, reviewed decision."
+    }
+  ],
+  "checks": [
+    "node --test test/role-validate.test.mjs test/role-gate.test.mjs test/roles-routes.test.mjs -> 66/66 pass",
+    "npm test -> 3009/3009 pass, 0 fail",
+    "node --check src/role-validate.mjs src/role-gate.mjs src/server.mjs -> syntax OK (repo has no lint script or eslint config, so no lint run is possible)",
+    "git diff base..head -- src/strategy-store.mjs public/ data/ -> empty: out-of-scope paths untouched",
+    "Error-message parity verified: registryIssue reproduces the previous primary and fallback membership error strings byte-for-byte (existing tests unmodified and passing confirm this)",
+    "Fail-closed probes executed against the head: primary changed to an unregistered model errors; a saved stale entry moved from the fallback slot to the primary slot errors; provider or model difference errors; orchestrator non-Anthropic primary never tolerates (error regardless of saved); no `saved` behaves exactly as before; stale fallback reordered within the list warns with the new index; legacy string fallback entries resolve through normalizeRole on both sides so an unchanged string still matches",
+    "Gate behaviour verified: an unchanged stale fallback save still blocks on a missing live test before JEV is called (jev.calls() === 0) and still blocks on JEV no_api_key without an override; checks.assignment stays true in both blocked bodies",
+    "GET /api/roles returns `stale` keyed by role id with empty roles omitted, entries shaped { kind, index?, provider, model, reason } per the UI task contract"
+  ],
+  "unverified": [
+    "No lint tooling exists in the repo (no lint script, no eslint config); \"lint still pass\" could only be checked via node --check and the test suite",
+    "The dashboard rendering of `stale` chips and save warnings (public/, separate task role-stale-entries-ui) was not exercised in a browser — out of scope for this diff",
+    "JEV, live-test, override and minimum-class logic was reviewed by reading the diff (only `saved` threading and warnings/stale passthrough were added) but their external services were not exercised beyond the offline test fixtures"
+  ],
+  "notes": "The diff implements the brief as specified: a shared registryIssue helper now feeds both the primary and fallback membership checks, with recordRegistryIssue routing a failure to errors or to warnings+stale depending on an exact provider AND model match against the saved entry of the same slot kind. validateRoleApply, gateRoleApply and roleApplyResponse carry warnings/stale through to the success response, and GET /api/roles adds the stale map via the new exported staleRoleEntries. With no `saved` the validators are behaviourally identical to before (empty saved lists never match; warnings/stale keys are omitted when empty), so all pre-existing tests pass unmodified. The changed-vs-unchanged comparison fails closed in every probe I ran: any provider or model difference, a move between the primary and fallback slots, a new or replacement entry, and an incompatible orchestrator primary all still error. The three new tests cover the acceptance criteria directly, including the JEV/live-test independence of a stale-but-unchanged save."
+}
