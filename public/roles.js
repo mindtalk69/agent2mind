@@ -351,6 +351,13 @@
     return `<span class="rp-tag" title="${esc(staleEntryTitle(kind, hit))}">stale</span>`;
   }
 
+  // Stable host for the stale chip: the chip itself toggles by replacing only
+  // this host's innerHTML, so the focused select and the model filter keep
+  // their elements and focus is never lost on arrow-key changes.
+  function staleHostHTML(id, kind, index, curProvider, curModel) {
+    return `<span class="rp-stale-host" data-stale-host>${staleChipHTML(id, kind, index, curProvider, curModel)}</span>`;
+  }
+
   function fallbackModelOptions(providerId, current) {
     const cur = current || '';
     const models = sortedModels(providerId);
@@ -376,7 +383,7 @@
       return `<div class="fb-row" data-fb-row="${i}">` +
         `<select data-fb-provider="${i}" aria-label="Fallback ${i + 1} provider">${provOpts}</select>` +
         `<select data-fb-model="${i}" aria-label="Fallback ${i + 1} model">${fallbackModelOptions(row.provider, row.model)}</select>` +
-        staleChipHTML(id, 'fallback', i, row.provider, row.model) +
+        staleHostHTML(id, 'fallback', i, row.provider, row.model) +
         `<div class="fb-btns">` +
         `<button type="button" class="btn ghost fb-btn" data-fb-up="${i}" aria-label="Move fallback ${i + 1} up" title="Move up"${i === 0 ? ' disabled' : ''}>\u2191</button>` +
         `<button type="button" class="btn ghost fb-btn" data-fb-down="${i}" aria-label="Move fallback ${i + 1} down" title="Move down"${i === list.length - 1 ? ' disabled' : ''}>\u2193</button>` +
@@ -615,7 +622,7 @@
         <div class="role-field"><label id="lbl-prov-${id}">Provider</label>
           <div class="role-provider-row"><span data-logo aria-hidden="true">${catalogIcon(r.provider)}</span><select data-f="provider" aria-labelledby="lbl-prov-${id}">${providerOptions(r.provider)}</select></div></div>
         <div class="role-field"><label>Model</label>
-          <div data-model-field>${modelFieldHTML(r.provider, r.model || '')}${staleChipHTML(id, 'primary', undefined, r.provider, r.model || '')}</div></div>
+          <div data-model-field>${modelFieldHTML(r.provider, r.model || '')}${staleHostHTML(id, 'primary', undefined, r.provider, r.model || '')}</div></div>
         <details class="role-adv"><summary>Advanced settings</summary>
           <p class="adv-hint">Only settings the backend stores per role. Secrets stay in the provider registry, never here.</p>
           <div class="role-field" data-fallback-field>${fallbackFieldHTML(id, initialFallbackRows(id), capsState[id])}</div>
@@ -2025,7 +2032,7 @@
       // would strand or duplicate the filter.
       const field = card.querySelector('[data-model-field]');
       const roleIdForChip = card.dataset && card.dataset.role;
-      const chip = staleChipHTML(roleIdForChip, 'primary', undefined, prov.value, related);
+      const chip = staleHostHTML(roleIdForChip, 'primary', undefined, prov.value, related);
       if (field) field.innerHTML = modelFieldHTML(prov.value, related) + chip;
       else cur.outerHTML = modelFieldHTML(prov.value, related);
       const logo = card.querySelector('[data-logo]');
@@ -2051,10 +2058,11 @@
       if (roleId) {
         const provVal = card.querySelector('[data-f="provider"]')?.value ?? '';
         const modelVal = modelEl.value ?? '';
-        // Keep the stale chip in step with the picked model without touching
-        // the submit flow: same re-render the provider change uses.
+        // Refresh only the stale chip host: the select and the filter keep
+        // their elements so arrow-key changes never lose focus or filter text.
         const field = card.querySelector('[data-model-field]');
-        if (field) field.innerHTML = modelFieldHTML(provVal, modelVal) + staleChipHTML(roleId, 'primary', undefined, provVal, modelVal);
+        const host = field ? field.querySelector('[data-stale-host]') : null;
+        if (host) host.innerHTML = staleChipHTML(roleId, 'primary', undefined, provVal, modelVal);
         fetchCapabilities(roleId, provVal, modelVal);
       }
       return;
@@ -2082,9 +2090,21 @@
     }
     const fbModel = t.closest('[data-fb-model]');
     if (fbModel) {
-      // Re-render so the stale chip follows the picked fallback model; the
-      // rows already hold the new value, so this only refreshes the flags.
-      mutateFallback(fbModel.closest('[data-role]'), () => {});
+      const card = fbModel.closest('[data-role]');
+      const roleId = card && card.dataset && card.dataset.role;
+      if (roleId) userEdited[roleId] = true;
+      // Refresh only this row's stale chip host so the focused select keeps
+      // its element and focus is never lost on arrow-key changes.
+      const row = fbModel.closest('[data-fb-row]');
+      if (row && roleId) {
+        const host = row.querySelector('[data-stale-host]');
+        if (host) {
+          const idx = fbIndex(fbModel, 'fbModel', 'data-fb-model');
+          const provVal = row.querySelector('[data-fb-provider]')?.value ?? '';
+          const modelVal = fbModel.value ?? '';
+          host.innerHTML = staleChipHTML(roleId, 'fallback', idx, provVal, modelVal);
+        }
+      }
       markDirty();
       return;
     }
