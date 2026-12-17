@@ -12,7 +12,7 @@ const creditLog = '429 Credits exhausted. Please visit the link below to purchas
 const rateLog = 'HTTP 429 Too Many Requests. Limit resets at 11:00 UTC';
 const waitMs = 60_000;
 
-function setup(t, { fallback = true } = {}) {
+function setup(t, { fallback = true, impact, beforeWorktreeList, readVerdicts } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-review-verdict-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(root, 'jobs.jsonl') });
@@ -42,7 +42,7 @@ function setup(t, { fallback = true } = {}) {
       dispatches.push(lane.agent);
       return { ok: true, branch: `agent/${lane.agent}/${task.id}` };
     },
-    record: (event) => ({ ok: true, event }), inbox: (event) => inbox.push(event), routingLog: () => {},
+    record: (event) => ({ ok: true, event }), inbox: (event) => inbox.push(event), routingLog: () => {}, readVerdicts,
     exec: async (bin, args) => {
       gitCalls.push(args.slice(2));
       assert.equal(bin, 'git');
@@ -50,6 +50,7 @@ function setup(t, { fallback = true } = {}) {
       if (args[2] === 'rev-parse') return { stdout: 'bbbbbbb\n' };
       if (args[2] === 'merge-base') return { stdout: 'aaaaaaa\n' };
       assert.deepEqual(args.slice(2), ['worktree', 'list', '--porcelain', '-z']);
+      beforeWorktreeList?.();
       return { stdout: [...worktrees].map(([branch, dir]) =>
         `worktree ${dir}\0HEAD bbbbbbb\0branch refs/heads/${branch}\0\0`).join('') };
     }
@@ -58,7 +59,7 @@ function setup(t, { fallback = true } = {}) {
   const { job } = assessor.submit({
     id: 'implementation', project: 'fixture', projectRoot: root,
     objective: 'Fix an example', deliverable: 'Working example', acceptance: ['Tests pass'],
-    taskType: 'core', files: ['src/example.mjs'], verify: 'npm test', base: 'main',
+    taskType: 'core', impact, files: ['src/example.mjs'], verify: 'npm test', base: 'main',
     authorization: { by: 'claude', dispatch: true }
   });
   const implementation = store.put({ ...job, state: 'verifying',
@@ -80,7 +81,8 @@ function setup(t, { fallback = true } = {}) {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, JSON.stringify({
         verdict: 'accept', reviewer: 'codebuddy/hy4', task: implementation.taskId,
-        base: 'aaaaaaa', head: 'bbbbbbb', findings: [], checks: ['Inspected diff'], unverified: []
+        base: 'aaaaaaa', head: 'bbbbbbb', findings: [], checks: ['Inspected diff'], unverified: [],
+        ...(verdict === true ? {} : verdict)
       }));
     }
     return store.put({ ...job, state, steps: { dispatch: { branch, agent, at: finished },
@@ -98,7 +100,9 @@ function setup(t, { fallback = true } = {}) {
     const { job } = assessor.submit({ ...task, id, brief: path.join(root, 'review.md') });
     return seedRun(job, options);
   };
-  return { assessor, store, implementation, gateReview, standaloneReview, seedRun, inbox, worktrees, gitCalls, dispatches,
+  const reportsFor = (job) => inbox.filter((event) =>
+    event.status === 'awaiting-orchestrator' && event.data.assessmentId === job.id);
+  return { assessor, store, implementation, gateReview, standaloneReview, seedRun, inbox, reportsFor, worktrees, gitCalls, dispatches,
     qualification: () => ({ fleetHash: fleet.hash, capsHash: capabilitiesHash(readCaps()), proposed: lanes[0], shortlist: [lanes[0]] }),
     tick: () => assessor.tick({ maxRuns: 0 }), advance: (ms) => { now += ms; } };
 }
@@ -278,15 +282,15 @@ test('overdue legacy reviews share one project lookup per tick and report only a
   s.advance(waitMs);
   await s.tick();
   assert.deepEqual(s.gitCalls, [['worktree', 'list', '--porcelain', '-z']]);
-  const reports = (review) => s.inbox.filter((event) =>
-    event.status === 'awaiting-orchestrator' && event.data.assessmentId === review.id);
-  assert.equal(s.store.get(missing.id).state, 'awaiting-orchestrator');
-  for (const review of [present, absent, prunable, storedFalse]) {
+  for (const review of [present, storedFalse]) {
     assert.deepEqual(s.store.get(review.id), review);
-    assert.deepEqual(reports(review), []);
+    assert.deepEqual(s.reportsFor(review), []);
   }
   await s.tick();
-  assert.equal(reports(missing).length, 1);
+  for (const review of [missing, absent, prunable]) {
+    assert.equal(s.store.get(review.id).state, 'awaiting-orchestrator');
+    assert.equal(s.reportsFor(review).length, 1);
+  }
 });
 
 test('an overdue gate review with no verdict can be reassigned through the parent gate', async (t) => {
@@ -306,20 +310,130 @@ test('an overdue gate review with no verdict can be reassigned through the paren
   assert.equal(s.store.get(s.implementation.id).state, 'verifying');
 });
 
+for (const absentFromListing of [true, false]) {
+  test(`a missing review worktree times out and enables reassignment (absent from listing: ${absentFromListing})`, async (t) => {
+    const s = setup(t);
+    const review = await s.gateReview({ state: 'verifying' });
+    const { branch } = review.steps.dispatch;
+    if (absentFromListing) s.worktrees.delete(branch);
+    else fs.rmSync(s.worktrees.get(branch), { recursive: true });
+
+    s.advance(waitMs - 1);
+    await s.tick();
+    assert.equal(s.store.get(review.id).state, 'verifying');
+    assert.equal(s.store.get(s.implementation.id).state, 'verifying');
+    assert.deepEqual(s.reportsFor(review), []);
+
+    s.advance(1);
+    await s.tick();
+    await s.tick();
+    const failed = s.store.get(review.id);
+    assert.equal(failed.state, 'awaiting-orchestrator');
+    assert.equal(failed.failure.evidence.reviewVerdict, false);
+    assert.equal(s.reportsFor(review).length, 1);
+    const held = s.store.get(s.implementation.id);
+    assert.equal(held.state, 'awaiting-orchestrator');
+    assert.equal(held.steps.reviewGate.failureHold, review.id);
+    const replacement = s.assessor.decide({ assessmentId: review.id, decision: 'reassign', by: 'claude' });
+    assert.equal(replacement.ok, true, replacement.error);
+    assert.equal(replacement.job.task.reviewOf.agent, 'dsh');
+    assert.equal(s.store.get(s.implementation.id).state, 'verifying');
+  });
+}
+
 test('a failed worktree lookup leaves an overdue gate review pending and is retried on the next tick', async (t) => {
-  const s = setup(t);
+  let lookupFails = true;
+  const s = setup(t, { beforeWorktreeList: () => {
+    if (lookupFails) throw Object.assign(new Error('cannot start git'), { code: 'ENOENT' });
+  } });
   const review = await s.gateReview({ state: 'verifying' });
-  const { branch } = review.steps.dispatch;
-  const dir = s.worktrees.get(branch);
-  s.worktrees.delete(branch);
   s.advance(waitMs);
   await s.tick();
   assert.equal(s.store.get(review.id).state, 'verifying');
   assert.equal(s.store.get(s.implementation.id).state, 'verifying');
-  s.worktrees.set(branch, dir);
+  assert.deepEqual(s.reportsFor(review), []);
+  lookupFails = false;
   await s.tick();
   assert.equal(s.store.get(review.id).state, 'awaiting-orchestrator');
+  assert.equal(s.reportsFor(review).length, 1);
+  assert.equal(s.gitCalls.filter(([command]) => command === 'worktree').length, 2);
 });
+
+test('a missing worktree times out so the gate can read a sibling blocking verdict', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  const blocker = { id: 'B1', severity: 'blocking', file: 'src/example.mjs', line: 1, summary: 'Example fails' };
+  const review = await s.gateReview({ state: 'verifying', verdict: { verdict: 'reject', findings: [blocker] } });
+  s.store.put({ ...review, steps: { ...review.steps, completion: { ...review.steps.completion, reviewVerdict: true } } });
+  const [, siblingId] = s.store.get(s.implementation.id).steps.reviewGate.jobs;
+  const sibling = s.seedRun(s.store.get(siblingId), { state: 'verifying', agent: 'dsh' });
+  s.worktrees.delete(sibling.steps.dispatch.branch);
+
+  s.advance(waitMs - 1);
+  await s.tick();
+  assert.equal(s.store.get(s.implementation.id).state, 'verifying');
+  assert.equal(s.store.get(sibling.id).state, 'verifying');
+  s.advance(1);
+  await s.tick();
+  await s.tick();
+  const held = s.store.get(s.implementation.id);
+  assert.equal(held.state, 'awaiting-orchestrator');
+  assert.match(held.summary, /B1 blocking: Example fails/);
+  const [result] = held.steps.reviewGate.verdicts;
+  assert.equal(result.jobId, review.id);
+  assert.equal(result.ok, true);
+  assert.equal(result.verdict.verdict, 'reject');
+  assert.equal(s.reportsFor(sibling).length, 1);
+});
+
+test('an overdue standalone review with no worktree is reported once', async (t) => {
+  const s = setup(t);
+  const review = s.standaloneReview({ state: 'verifying' });
+  s.store.put({ ...review, reportedAt: review.steps.dispatch.at, steps: { dispatch: review.steps.dispatch } });
+  s.worktrees.delete(review.steps.dispatch.branch);
+  s.advance(waitMs - 1);
+  await s.tick();
+  assert.equal(s.store.get(review.id).state, 'verifying');
+  assert.deepEqual(s.reportsFor(review), []);
+  s.advance(1);
+  await s.tick();
+  await s.tick();
+  assert.equal(s.store.get(review.id).state, 'awaiting-orchestrator');
+  assert.equal(s.reportsFor(review).length, 1);
+});
+
+test('a transient worktree listing error is retried by the next consumer in the same tick', async (t) => {
+  let listings = 0;
+  const s = setup(t, { beforeWorktreeList: () => {
+    if (++listings === 1) throw new Error('worktree listing timed out');
+  } });
+  const review = await s.gateReview({ state: 'verifying', verdict: true });
+  s.store.put({ ...review, steps: { ...review.steps, completion: { ...review.steps.completion, reviewVerdict: true } } });
+  const overdue = s.standaloneReview({ state: 'verifying' });
+  s.advance(waitMs);
+  await s.tick();
+  assert.equal(s.store.get(s.implementation.id).state, 'accepted');
+  assert.equal(listings, 2);
+  assert.equal(s.store.get(overdue.id).state, 'verifying');
+  assert.deepEqual(s.reportsFor(overdue), []);
+});
+
+for (const overdue of [false, true]) {
+  test(`an injected verdict reader receives legacy verifying reviews without a worktree lookup (overdue: ${overdue})`, async (t) => {
+    const read = [];
+    const s = setup(t, { readVerdicts: async (jobs) => jobs.map(({ id }) => {
+      read.push(id);
+      return { jobId: id, ok: true, verdict: { verdict: 'accept', findings: [] } };
+    }) });
+    const review = await s.gateReview({ state: 'verifying' });
+    s.worktrees.delete(review.steps.dispatch.branch);
+    s.gitCalls.length = 0;
+    if (overdue) s.advance(waitMs);
+    await s.tick();
+    assert.deepEqual(read, [review.id]);
+    assert.deepEqual(s.gitCalls, []);
+    assert.equal(s.store.get(s.implementation.id).state, 'accepted');
+  });
+}
 
 test('a five-minute reset retries the same reviewer after the reset and grace minute', async (t) => {
   const s = setup(t, { fallback: false });

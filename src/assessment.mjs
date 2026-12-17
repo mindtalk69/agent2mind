@@ -190,10 +190,9 @@ async function reviewVerdictOnDisk(job, exec) {
   try {
     const { stdout } = await exec('git', reviewWorktreeArgs(job), reviewWorktreeOptions);
     const worktree = reviewWorktree(job, stdout);
-    if (!worktree) return undefined;
-    if (await hasReviewOutput(job, exec, { worktree, verdictOnly: true })) return true;
-    // Git can still list a worktree whose directory has been removed.
-    if ((await fs.promises.stat(worktree)).isDirectory()) return false;
+    if (!worktree) return false;
+    // The verdict stat also returns missing when Git lists a deleted directory.
+    return await hasReviewOutput(job, exec, { worktree, verdictOnly: true });
   } catch {
     // A failed lookup is inconclusive. The next tick starts with a fresh listing.
   }
@@ -1578,6 +1577,8 @@ export function createAssessor(overrides = {}) {
   };
   const reportOverdueReview = async (job, now, checkReviewVerdict) => {
     const parentId = job.task.reviewOf?.assessmentId;
+    // The gate uses the injected reader as its source of verdicts.
+    if (parentId && overrides.readVerdicts) return;
     const parentVerifying = () => !parentId || store.get(parentId)?.state === 'verifying';
     if (!parentVerifying() || await checkReviewVerdict(job) !== false) return;
     const { reviewVerdictWaitMs } = deps.config;
@@ -2754,7 +2755,10 @@ export function createAssessor(overrides = {}) {
       const listReviewWorktrees = (bin, args, options) => {
         const root = args[1];
         if (!worktreeLists.has(root)) {
-          worktreeLists.set(root, Promise.resolve().then(() => exec(bin, args, options)));
+          worktreeLists.set(root, Promise.resolve().then(() => exec(bin, args, options)).catch((error) => {
+            worktreeLists.delete(root);
+            throw error;
+          }));
         }
         return worktreeLists.get(root);
       };
@@ -2911,7 +2915,7 @@ export function createAssessor(overrides = {}) {
               if (review.state !== 'verifying' && !review.failure?.reviewOutput) continue;
               // A legacy completion can predate the verdict check. Let its
               // timeout handle missing output, while validating any file found.
-              if (review.state === 'verifying' && needsReviewVerdictCheck(review)
+              if (!overrides.readVerdicts && review.state === 'verifying' && needsReviewVerdictCheck(review)
                 && (review.steps.completion || reviewVerdictOverdue(review, now))
                 && await checkReviewVerdict(review) !== true) continue;
               readyVerdicts.push(review);
