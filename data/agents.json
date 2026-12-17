@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-05T08:04:57.199Z",
+  "updated": "2026-12-16T14:12:55.351Z",
   "agents": [
     {
       "id": "codex",
@@ -282,7 +282,7 @@
       "headless": {
         "test": {
           "ok": true,
-          "at": "2026-11-29T13:15:30.587Z",
+          "at": "2026-12-12T10:38:16.292Z",
           "output": "OK\n"
         }
       }
@@ -307,7 +307,7 @@
         ],
         "test": {
           "ok": true,
-          "at": "2026-11-30T08:15:06.613Z",
+          "at": "2026-12-08T10:52:02.911Z",
           "output": "OK\n"
         }
       }
@@ -321,6 +321,85 @@
         "gpt-6-astra"
       ],
       "lane": "review (advisory)",
+      "catalog": null,
+      "flag": "--model",
+      "flagVerified": false,
+      "flagNote": "added from the dashboard",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "",
+      "source": "manual",
+      "addedAt": null,
+      "dispatchable": true
+    },
+    {
+      "id": "freebuff",
+      "bin": "freebuff",
+      "lane": "unassigned",
+      "catalog": null,
+      "flag": "gpt5.5",
+      "flagVerified": false,
+      "flagNote": "added from the dashboard",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "",
+      "source": "manual",
+      "addedAt": null,
+      "dispatchable": true
+    },
+    {
+      "id": "aider",
+      "bin": "aider",
+      "lane": "core implementation",
+      "catalog": null,
+      "flag": "--model",
+      "flagVerified": true,
+      "flagNote": "aider --help: --model; model azure/gpt-5.5 also set in ~/.aider.conf.yml with AZURE_API_BASE/VERSION; AZURE_API_KEY from env",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "",
+      "source": "manual",
+      "addedAt": null,
+      "dispatchable": true,
+      "headless": {
+        "helpArgs": [
+          "--help"
+        ],
+        "required": [
+          "--message",
+          "--yes-always"
+        ],
+        "command": "aider --yes-always --no-auto-commits --no-pretty --no-stream --message \"$prompt\"",
+        "run": [
+          "aider",
+          "--yes-always",
+          "--no-auto-commits",
+          "--no-pretty",
+          "--no-stream",
+          "--message"
+        ],
+        "docs": "https://aider.chat/docs/scripting.html"
+      }
+    },
+    {
+      "id": "cursor",
+      "bin": "cursor-agent",
+      "lane": "unassigned",
+      "catalog": null,
+      "flag": "",
+      "flagVerified": false,
+      "flagNote": "added from the dashboard",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "",
+      "source": "manual",
+      "addedAt": null,
+      "dispatchable": true
+    },
+    {
+      "id": "kiro",
+      "bin": "kiro-cli",
+      "lane": "unassigned",
       "catalog": null,
       "flag": "--model",
       "flagVerified": false,

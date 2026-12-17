@@ -1,24 +1,105 @@
 {
   "version": 1,
   "maxAgents": 3,
-  "coordinators": ["claude", "hermes", "jev"],
+  "coordinators": [
+    "claude",
+    "hermes",
+    "jev"
+  ],
   "rules": {
-    "core": ["codex", "goose", "dsh", "opencode", "grok", "muse", "qwen", "cline", "agy"],
-    "ui": ["agy", "opencode", "codex", "grok"],
-    "tests": ["pi", "dsh", "opencode", "goose", "codex", "omp"],
-    "docs": ["muse", "dsh", "agy", "kimi"],
-    "perf": ["grok", "dsh", "goose", "codex"],
-    "api": ["opencode", "dsh", "goose", "codex", "agy"],
-    "tail": ["dsh", "pi", "goose", "opencode", "grok", "kimi"],
-    "migration": ["muse", "dsh", "opencode", "codex"],
-    "research": ["agy", "muse", "pi", "opencode", "kimi", "omp", "dsh"],
-    "review": ["agy", "codebuddy", "muse", "dsh", "opencode", "kilocode"]
+    "core": [
+      "codex",
+      "goose",
+      "dsh",
+      "opencode",
+      "grok",
+      "muse",
+      "qwen",
+      "cline",
+      "agy",
+      "pi",
+      "kilocode",
+      "kimi",
+      "omp"
+    ],
+    "ui": [
+      "agy",
+      "opencode",
+      "codex",
+      "grok",
+      "muse"
+    ],
+    "tests": [
+      "pi",
+      "dsh",
+      "opencode",
+      "goose",
+      "codex",
+      "omp",
+      "aider",
+      "copilot"
+    ],
+    "docs": [
+      "muse",
+      "dsh",
+      "agy",
+      "kimi"
+    ],
+    "perf": [
+      "grok",
+      "dsh",
+      "goose",
+      "codex"
+    ],
+    "api": [
+      "opencode",
+      "dsh",
+      "goose",
+      "codex",
+      "agy"
+    ],
+    "tail": [
+      "dsh",
+      "pi",
+      "goose",
+      "opencode",
+      "grok",
+      "kimi",
+      "aider"
+    ],
+    "migration": [
+      "muse",
+      "dsh",
+      "opencode",
+      "codex"
+    ],
+    "research": [
+      "agy",
+      "muse",
+      "pi",
+      "opencode",
+      "kimi",
+      "omp",
+      "dsh"
+    ],
+    "review": [
+      "codex",
+      "agy",
+      "codebuddy",
+      "muse",
+      "dsh",
+      "opencode",
+      "kilocode",
+      "copilot"
+    ]
   },
   "autoDispatch": {
     "enabled": false,
     "requireProjectChecked": true,
     "maxAgents": 2,
-    "allowedRisk": ["low"],
+    "allowedRisk": [
+      "low"
+    ],
     "reason": "routing is a recommendation; Claude reviews and dispatches"
   }
 }

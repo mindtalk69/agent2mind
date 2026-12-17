@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-05T11:45:08.173Z",
+  "updated": "2026-12-17T09:52:47.161Z",
   "providers": [
     {
       "id": "azure-openai",
@@ -16,7 +16,7 @@
         "ok": true,
         "status": "accepted",
         "method": "api-key",
-        "validatedAt": "2026-12-03T07:53:44.222Z",
+        "validatedAt": "2026-12-06T16:41:50.853Z",
         "detail": "Credential and endpoint validated"
       },
       "models": [
@@ -56,11 +56,14 @@
         },
         {
           "id": "grok-4.7"
+        },
+        {
+          "id": "gpt-5.5"
         }
       ],
       "source": "manual",
       "createdAt": "2026-11-21T11:01:44.801Z",
-      "updatedAt": "2026-12-04T17:17:35.769Z"
+      "updatedAt": "2026-12-09T10:53:51.039Z"
     },
     {
       "id": "openrouter",
@@ -2686,33 +2689,281 @@
       },
       "models": [
         {
-          "id": "models/nano-banana-pro-preview"
+          "id": "models/gemini-2.5-flash-preview-tts",
+          "label": "Gemini 2.5 Flash Preview TTS"
         },
         {
-          "id": "models/gemini-3.1-flash-image"
+          "id": "models/gemini-2.5-pro-preview-tts",
+          "label": "Gemini 2.5 Pro Preview TTS"
         },
         {
-          "id": "models/gemini-3.7-flash"
+          "id": "models/gemma-4-26b-a4b-it",
+          "label": "Gemma 4 26B A4B IT"
         },
         {
-          "id": "models/gemini-3.8-flash"
+          "id": "models/gemma-4-31b-it",
+          "label": "Gemma 4 31B IT"
         },
         {
-          "id": "models/gemini-4-argon"
+          "id": "models/gemini-flash-latest",
+          "label": "Gemini Flash Latest"
         },
         {
-          "id": "models/gemini-4-carbon"
+          "id": "models/gemini-flash-lite-latest",
+          "label": "Gemini Flash-Lite Latest"
         },
         {
-          "id": "models/gemini-4-hydrogen"
+          "id": "models/gemini-pro-latest",
+          "label": "Gemini Pro Latest"
         },
         {
-          "id": "models/gemini-4-neon"
+          "id": "models/gemini-2.5-pro",
+          "label": "Gemini 2.5 Pro"
+        },
+        {
+          "id": "models/gemini-2.5-flash",
+          "label": "Gemini 2.5 Flash"
+        },
+        {
+          "id": "models/gemini-2.5-flash-lite",
+          "label": "Gemini 2.5 Flash-Lite"
+        },
+        {
+          "id": "models/gemini-2.5-flash-image",
+          "label": "Nano Banana"
+        },
+        {
+          "id": "models/gemini-3-flash-preview",
+          "label": "Gemini 3 Flash Preview"
+        },
+        {
+          "id": "models/gemini-3.1-pro-preview",
+          "label": "Gemini 3.1 Pro Preview"
+        },
+        {
+          "id": "models/gemini-3.1-pro-preview-customtools",
+          "label": "Gemini 3.1 Pro Preview Custom Tools"
+        },
+        {
+          "id": "models/gemini-3.1-flash-lite-preview",
+          "label": "Gemini 3.1 Flash Lite Preview"
+        },
+        {
+          "id": "models/gemini-3.1-flash-lite",
+          "label": "Gemini 3.1 Flash Lite"
+        },
+        {
+          "id": "models/gemini-3-pro-image-preview",
+          "label": "Nano Banana Pro"
+        },
+        {
+          "id": "models/gemini-3-pro-image",
+          "label": "Nano Banana Pro"
+        },
+        {
+          "id": "models/nano-banana-pro-preview",
+          "label": "Nano Banana Pro"
+        },
+        {
+          "id": "models/gemini-3.1-flash-image-preview",
+          "label": "Nano Banana 2"
+        },
+        {
+          "id": "models/gemini-3.1-flash-image",
+          "label": "Nano Banana 2"
+        },
+        {
+          "id": "models/gemini-3.1-flash-lite-image",
+          "label": "Nano Banana 2 Lite"
+        },
+        {
+          "id": "models/gemini-nano-banana-2.1",
+          "label": "Nano Banana 2.1"
+        },
+        {
+          "id": "models/gemini-nano-banana-3",
+          "label": "Nano Banana 3"
+        },
+        {
+          "id": "models/gemini-3.5-flash",
+          "label": "Gemini 3.5 Flash"
+        },
+        {
+          "id": "models/gemini-3.5-flash-lite",
+          "label": "Gemini 3.5 Flash Lite"
+        },
+        {
+          "id": "models/gemini-omni-flash-preview",
+          "label": "Gemini Omni Flash Preview"
+        },
+        {
+          "id": "models/gemini-omni-1.1-flash",
+          "label": "Gemini Omni 1.1 Flash"
+        },
+        {
+          "id": "models/gemini-omni-1.2-flash",
+          "label": "Gemini Omni 1.2 Flash"
+        },
+        {
+          "id": "models/gemini-3.5-transcribe",
+          "label": "Gemini 3.5 Transcribe"
+        },
+        {
+          "id": "models/gemini-3.6-flash",
+          "label": "Gemini 3.6 Flash"
+        },
+        {
+          "id": "models/gemini-3.7-flash",
+          "label": "Gemini 3.7 Flash"
+        },
+        {
+          "id": "models/gemini-3.8-flash",
+          "label": "Gemini 3.8 Flash"
+        },
+        {
+          "id": "models/gemini-4-argon",
+          "label": "Gemini 4 Argon"
+        },
+        {
+          "id": "models/gemini-4-carbon",
+          "label": "Gemini 4 Carbon"
+        },
+        {
+          "id": "models/gemini-4-hydrogen",
+          "label": "Gemini 4 Hydrogen"
+        },
+        {
+          "id": "models/gemini-4-neon",
+          "label": "Gemini 4 Neon"
+        },
+        {
+          "id": "models/lyria-3-clip-preview",
+          "label": "Lyria 3 Clip Preview"
+        },
+        {
+          "id": "models/lyria-3-pro-preview",
+          "label": "Lyria 3 Pro Preview"
+        },
+        {
+          "id": "models/lyria-3.5",
+          "label": "Lyria 3.5"
+        },
+        {
+          "id": "models/gemini-3.1-flash-tts-preview",
+          "label": "Gemini 3.1 Flash TTS Preview"
+        },
+        {
+          "id": "models/gemini-3.8-flash-tts",
+          "label": "Gemini 3.8 Flash TTS"
+        },
+        {
+          "id": "models/gemini-3.8-flash-lite-tts",
+          "label": "Gemini 3.8 Flash Lite TTS"
+        },
+        {
+          "id": "models/gemini-robotics-er-2-preview",
+          "label": "Gemini Robotics-ER 2 Preview"
+        },
+        {
+          "id": "models/gemini-2.5-computer-use-preview-10-2025",
+          "label": "Gemini 2.5 Computer Use Preview 10-2025"
+        },
+        {
+          "id": "models/antigravity-preview-05-2026",
+          "label": "Antigravity Agent Preview"
+        },
+        {
+          "id": "models/antigravity-preview-09-2026",
+          "label": "Antigravity Agent Preview"
+        },
+        {
+          "id": "models/antigravity-preview-latest",
+          "label": "Antigravity Agent Preview Latest"
+        },
+        {
+          "id": "models/deep-research-max-preview-04-2026",
+          "label": "Deep Research Max Preview (Apr-21-2026)"
+        },
+        {
+          "id": "models/deep-research-preview-04-2026",
+          "label": "Deep Research Preview (Apr-21-2026)"
+        },
+        {
+          "id": "models/gemini-embedding-001",
+          "label": "Gemini Embedding 001"
+        },
+        {
+          "id": "models/gemini-embedding-2-preview",
+          "label": "Gemini Embedding 2 Preview"
+        },
+        {
+          "id": "models/gemini-embedding-2",
+          "label": "Gemini Embedding 2"
+        },
+        {
+          "id": "models/aqa",
+          "label": "Model that performs Attributed Question Answering."
+        },
+        {
+          "id": "models/gemini-3.5-transcribe-live",
+          "label": "Gemini 3.5 Transcribe Live"
+        },
+        {
+          "id": "models/gemini-2.5-flash-native-audio-latest",
+          "label": "Gemini 2.5 Flash Native Audio Latest"
+        },
+        {
+          "id": "models/gemini-2.5-flash-native-audio-preview-09-2025",
+          "label": "Gemini 2.5 Flash Native Audio Preview 09-2025"
+        },
+        {
+          "id": "models/gemini-2.5-flash-native-audio-preview-12-2025",
+          "label": "Gemini 2.5 Flash Native Audio Preview 12-2025"
+        },
+        {
+          "id": "models/gemini-3.1-flash-live-preview",
+          "label": "Gemini 3.1 Flash Live Preview"
+        },
+        {
+          "id": "models/gemini-3.8-live",
+          "label": "Gemini 3.8 Live"
+        },
+        {
+          "id": "models/gemini-3.8-live-extended-thinking",
+          "label": "Gemini 3.8 Live Extended Thinking"
+        },
+        {
+          "id": "models/gemini-4-live",
+          "label": "Gemini 4 Live"
+        },
+        {
+          "id": "models/genie-4",
+          "label": "Genie 4"
+        },
+        {
+          "id": "models/gemini-robotics-er-2-streaming-preview",
+          "label": "Gemini Robotics-ER 2 Streaming Preview"
+        },
+        {
+          "id": "models/gemini-3.5-live-translate-preview",
+          "label": "Gemini 3.5 Live Translate Preview"
+        },
+        {
+          "id": "models/gemini-4-live-translate",
+          "label": "Gemini 4 Live Translate"
+        },
+        {
+          "id": "models/lyria-realtime-exp",
+          "label": "Lyria Realtime Experimental"
+        },
+        {
+          "id": "models/gemini-decision-1",
+          "label": "Gemini Decision 1"
         }
       ],
       "source": "manual",
       "createdAt": "2026-11-26T11:47:53.594Z",
-      "updatedAt": "2026-11-26T11:48:01.467Z"
+      "updatedAt": "2026-12-10T15:48:01.309Z"
     },
     {
       "id": "deepseek",
@@ -2858,12 +3109,352 @@
       },
       "models": [
         {
+          "id": "gpt-realtime-mini"
+        },
+        {
+          "id": "gpt-audio-mini"
+        },
+        {
+          "id": "whisper"
+        },
+        {
+          "id": "gpt-5.6-sol"
+        },
+        {
+          "id": "gpt-5.6-terra"
+        },
+        {
+          "id": "gpt-6.1-sol"
+        },
+        {
+          "id": "gpt-6-luna"
+        },
+        {
+          "id": "gpt-5.6-luna"
+        },
+        {
+          "id": "text-embedding-3-small"
+        },
+        {
+          "id": "gpt-6-astra"
+        },
+        {
+          "id": "Decision-1.1",
+          "label": "Microsoft-Decision-1.1"
+        },
+        {
           "id": "grok-4.7"
+        },
+        {
+          "id": "gpt-5.5"
         }
       ],
       "source": "manual",
       "createdAt": "2026-12-04T17:23:33.646Z",
-      "updatedAt": "2026-12-04T17:23:50.881Z"
+      "updatedAt": "2026-12-12T10:29:58.813Z"
+    },
+    {
+      "id": "custom-openai",
+      "label": "subQuadraatic",
+      "kind": "custom-openai",
+      "endpoint": "https://api.subq.ai/v1",
+      "wireApi": "responses",
+      "auth": {
+        "mode": "api-key",
+        "envKey": "CUSTOM_OPENAI_API_KEY"
+      },
+      "registrationMethod": "api-key",
+      "validation": {
+        "ok": true,
+        "status": "accepted",
+        "method": "api-key",
+        "validatedAt": "2026-12-12T11:04:39.924Z",
+        "detail": "Credential and endpoint validated"
+      },
+      "models": [
+        {
+          "id": "subq-savant-1.4",
+          "label": "SubQ Savant 1.4",
+          "deployment": "SubQ Savant 1.4"
+        },
+        {
+          "id": "subq-savant-latest",
+          "label": "SubQ Savant Latest",
+          "deployment": "SubQ Savant Latest"
+        },
+        {
+          "id": "subq-snap-1.1",
+          "label": "SubQ Snap 1.1",
+          "deployment": "SubQ Snap 1.1"
+        },
+        {
+          "id": "subq-snap-1.2",
+          "label": "SubQ Snap 1.2",
+          "deployment": "SubQ Snap 1.2"
+        },
+        {
+          "id": "subq-snap-latest",
+          "label": "SubQ Snap Latest",
+          "deployment": "SubQ Snap Latest"
+        },
+        {
+          "id": "subq-snap-1.3",
+          "label": "SubQ Snap 1.3",
+          "deployment": "SubQ Snap 1.3"
+        },
+        {
+          "id": "subq-snap-preview",
+          "label": "SubQ Snap Preview",
+          "deployment": "SubQ Snap Preview"
+        }
+      ],
+      "source": "manual",
+      "createdAt": "2026-12-08T16:54:31.356Z",
+      "updatedAt": "2026-12-12T18:14:56.070Z"
+    },
+    {
+      "id": "sumopod",
+      "label": "SumoPod",
+      "kind": "sumopod",
+      "endpoint": "https://ai.sumopod.com/v1",
+      "auth": {
+        "mode": "api-key",
+        "envKey": "SUMOPOD_API_KEY"
+      },
+      "registrationMethod": "api-key",
+      "validation": {
+        "ok": true,
+        "status": "accepted",
+        "method": "api-key",
+        "validatedAt": "2026-12-17T09:52:41.074Z",
+        "detail": "Credential and endpoint validated"
+      },
+      "models": [
+        {
+          "id": "gemini/gemini-3.5-flash-lite"
+        },
+        {
+          "id": "grok-4.7"
+        },
+        {
+          "id": "gemini/gemini-3.5-flash"
+        },
+        {
+          "id": "gemini/gemini-3.1-pro-preview"
+        },
+        {
+          "id": "gemini/gemini-embedding-001"
+        },
+        {
+          "id": "gpt-5.6-sol"
+        },
+        {
+          "id": "gpt-5.4-mini"
+        },
+        {
+          "id": "claude-sonnet-5"
+        },
+        {
+          "id": "gpt-5.4"
+        },
+        {
+          "id": "gemini/gemini-3.7-flash"
+        },
+        {
+          "id": "gemini/gemini-3.8-flash"
+        },
+        {
+          "id": "claude-haiku-4-5"
+        },
+        {
+          "id": "jev-1.14.0"
+        },
+        {
+          "id": "gpt-4o"
+        },
+        {
+          "id": "deepseek-v4.1-flash:netra"
+        },
+        {
+          "id": "seed-2-0-mini"
+        },
+        {
+          "id": "text-embedding-3-large"
+        },
+        {
+          "id": "seed-2-0-pro"
+        },
+        {
+          "id": "seed-2-0-code"
+        },
+        {
+          "id": "seed-2-0-lite"
+        },
+        {
+          "id": "text-embedding-3-small"
+        },
+        {
+          "id": "gemini/gemini-3-flash-preview"
+        },
+        {
+          "id": "qwen3.8-flash"
+        },
+        {
+          "id": "hy4-flash"
+        },
+        {
+          "id": "hy4"
+        },
+        {
+          "id": "gpt-5.6-terra"
+        },
+        {
+          "id": "gemini/gemini-3.1-flash-lite"
+        },
+        {
+          "id": "gpt-5.4-nano"
+        },
+        {
+          "id": "claude-sonnet-5-5"
+        },
+        {
+          "id": "claude-haiku-5-5"
+        },
+        {
+          "id": "gpt-5"
+        },
+        {
+          "id": "jev-1.13.0"
+        },
+        {
+          "id": "deepseek-v4.1-flash-1017:tencent"
+        },
+        {
+          "id": "gpt-4.1"
+        },
+        {
+          "id": "gpt-4o-mini"
+        },
+        {
+          "id": "gpt-6-luna"
+        },
+        {
+          "id": "gpt-5.6-luna"
+        },
+        {
+          "id": "gpt-4.1-mini"
+        },
+        {
+          "id": "deepseek-v4-pro"
+        },
+        {
+          "id": "MiniMax-M3.1-Flash"
+        },
+        {
+          "id": "deepseek-v4.1-flash:fast"
+        },
+        {
+          "id": "kimi-k3"
+        },
+        {
+          "id": "glm-5.3-flash"
+        },
+        {
+          "id": "mimo-v2.6-pro"
+        },
+        {
+          "id": "mimo-v2.6-flash"
+        },
+        {
+          "id": "glm-5.3-flash:fast"
+        },
+        {
+          "id": "glm-5.2"
+        },
+        {
+          "id": "glm-5.3"
+        },
+        {
+          "id": "qwen4-max"
+        },
+        {
+          "id": "qwen3.8-max"
+        },
+        {
+          "id": "deepseek-v4-flash"
+        },
+        {
+          "id": "deepseek-v4.1-flash-1017"
+        },
+        {
+          "id": "deepseek-flash"
+        }
+      ],
+      "source": "manual",
+      "createdAt": "2026-12-12T11:07:06.150Z",
+      "updatedAt": "2026-12-17T09:52:47.161Z"
+    },
+    {
+      "id": "ant-linq",
+      "label": "ant-linq",
+      "kind": "custom-openai",
+      "endpoint": "https://api.ant-ling.com/v1",
+      "auth": {
+        "mode": "api-key",
+        "envKey": "CUSTOM_OPENAI_API_KEY"
+      },
+      "registrationMethod": "api-key",
+      "validation": {
+        "ok": true,
+        "status": "accepted",
+        "method": "api-key",
+        "validatedAt": "2026-12-15T17:24:47.213Z",
+        "detail": "Credential and endpoint validated"
+      },
+      "models": [
+        {
+          "id": "AntAngelMed"
+        },
+        {
+          "id": "Ling-3.0-flash"
+        },
+        {
+          "id": "Ling-3.0-flash-VL"
+        },
+        {
+          "id": "Ling-3.0-tiny"
+        },
+        {
+          "id": "Ling-3.1-flash"
+        },
+        {
+          "id": "Ling-3.2-air"
+        },
+        {
+          "id": "Ling-3.2-flash"
+        },
+        {
+          "id": "Ming-3.0-asr-tiny"
+        },
+        {
+          "id": "Ming-3.0-audio-flash"
+        },
+        {
+          "id": "Ming-3.0-tts-0.5B"
+        },
+        {
+          "id": "Ming-Image-0.1-Design"
+        },
+        {
+          "id": "Ming-Image-0.1-Design-Layer"
+        },
+        {
+          "id": "Ming-Image-0.2-Design"
+        }
+      ],
+      "source": "manual",
+      "createdAt": "2026-12-15T17:24:43.021Z",
+      "updatedAt": "2026-12-15T17:24:47.214Z"
     }
   ],
   "models": [],

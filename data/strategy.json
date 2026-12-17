@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-04T17:24:25.983Z",
+  "updated": "2026-12-17T10:01:27.791Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -76,19 +76,18 @@
       "id": "pi",
       "enabled": true,
       "lane": "tests & CI",
-      "model": "grok-4.7",
+      "model": "z-ai/glm-5.3:free",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
       "extraFlags": "",
       "note": "",
-      "provider": "azure-foundry",
-      "providerFallback": [
-        "openrouter"
-      ],
+      "provider": "native",
+      "providerFallback": [],
       "providerModels": {
-        "azure-foundry": "grok-4.7",
-        "openrouter": "upstage/solar-mini-4-5"
+        "azure-foundry": "gpt-6.1-sol",
+        "openrouter": "upstage/solar-mini-4-5",
+        "native": "z-ai/glm-5.3:free"
       }
     },
     {
@@ -117,16 +116,18 @@
       "id": "opencode",
       "enabled": true,
       "lane": "API & integration",
-      "model": "opencode-go/glm-5.3-flash",
+      "model": "sumopod/hy4-flash",
       "effort": "",
       "modelFlag": "-m",
       "baseFlags": "",
       "extraFlags": "",
       "note": "",
-      "provider": "opencode-go",
+      "provider": "sumopod",
       "providerFallback": [],
       "providerModels": {
-        "opencode-go": "glm-5.3-flash"
+        "opencode-go": "glm-5.3-flash",
+        "sumopod": "hy4-flash",
+        "native": "opencode-go/subq-savant-1.4-free"
       }
     },
     {
@@ -155,18 +156,19 @@
       "id": "goose",
       "enabled": true,
       "lane": "core implementation",
-      "model": "gpt-6-luna",
+      "model": "deepseek-v4.1-flash-1017",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
       "extraFlags": "",
       "note": "",
-      "provider": "azure-openai",
+      "provider": "sumopod",
       "providerFallback": [],
       "providerModels": {
         "opencode-go": "glm-5.3-flash",
         "azure-openai": "gpt-5.6-terra",
-        "openrouter": "thinkingmachines/inkling-2-mini"
+        "openrouter": "thinkingmachines/inkling-2-mini",
+        "sumopod": "deepseek-v4.1-flash-1017"
       }
     },
     {
@@ -184,16 +186,19 @@
       "id": "cline",
       "enabled": true,
       "lane": "core implementation",
-      "model": "deepseek-v4.1-flash-1017",
+      "model": "glm-5.3-flash",
       "effort": "",
       "modelFlag": "--model",
-      "baseFlags": "",
+      "baseFlags": "--provider openai-compatible",
       "extraFlags": "",
       "note": "",
       "provider": "sumopod",
       "providerFallback": [],
       "providerModels": {
-        "sumopod": "deepseek-v4.1-flash-1017"
+        "sumopod": "glm-5.3-flash",
+        "custom-openai": "subq-savant-1.4",
+        "openrouter": "stealth/tinsel-alpha",
+        "opencode-go": "mimo-v2.6-flash"
       }
     },
     {
@@ -227,7 +232,7 @@
       "id": "copilot",
       "enabled": true,
       "lane": "core implementation",
-      "model": "fusion",
+      "model": "mai-code-2",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
@@ -241,7 +246,7 @@
       "id": "kilocode",
       "enabled": true,
       "lane": "unassigned",
-      "model": "",
+      "model": "azfoundry/gpt-6-astra",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
@@ -261,6 +266,62 @@
       "baseFlags": "-p --auto-approve",
       "extraFlags": "",
       "note": "oh-my-pi CLI on its own OpenRouter login; added 2026-11-30",
+      "provider": "",
+      "providerFallback": [],
+      "providerModels": {}
+    },
+    {
+      "id": "adk-pilot",
+      "enabled": true,
+      "lane": "review (advisory)",
+      "model": "gpt-6.1-sol",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": "",
+      "provider": "",
+      "providerFallback": [],
+      "providerModels": {}
+    },
+    {
+      "id": "aider",
+      "enabled": true,
+      "lane": "unassigned",
+      "model": "azure/gpt-5.5",
+      "effort": "",
+      "modelFlag": "gpt-5.5",
+      "baseFlags": "gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5 gpt-5.5 azure/gpt-5.5",
+      "extraFlags": "",
+      "note": "",
+      "provider": "",
+      "providerFallback": [],
+      "providerModels": {}
+    },
+    {
+      "id": "cursor",
+      "enabled": true,
+      "lane": "unassigned",
+      "model": "",
+      "effort": "",
+      "modelFlag": "",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": "",
+      "provider": "",
+      "providerFallback": [],
+      "providerModels": {}
+    },
+    {
+      "id": "kiro",
+      "enabled": true,
+      "lane": "unassigned",
+      "model": "",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": "",
       "provider": "",
       "providerFallback": [],
       "providerModels": {}
@@ -403,17 +464,21 @@
       }
     },
     "agent2mind": {
-      "apply": true,
+      "apply": false,
       "agents": [
         "opencode",
-        "goose"
+        "goose",
+        "aider"
       ],
       "lanes": {
         "opencode": {
-          "model": "opencode-go/glm-5.3-flash"
+          "model": "sumopod/glm-5.3-flash"
         },
         "goose": {
-          "model": "gpt-6-luna"
+          "model": "gpt-5.6-terra"
+        },
+        "aider": {
+          "model": "azure/gpt-5.5"
         }
       }
     },
@@ -464,7 +529,62 @@
     },
     "fleet-geo-mcp": {
       "apply": false,
-      "agents": []
+      "agents": [
+        "copilot",
+        "qwen"
+      ],
+      "lanes": {
+        "copilot": {
+          "model": "fusion"
+        },
+        "qwen": {
+          "model": "qwen3.8-flash"
+        }
+      }
+    },
+    "open-agent2mind": {
+      "apply": true,
+      "agents": [
+        "codex",
+        "agy",
+        "dsh",
+        "pi",
+        "opencode",
+        "codebuddy",
+        "copilot",
+        "omp",
+        "kilocode",
+        "kiro"
+      ],
+      "lanes": {
+        "codex": {
+          "model": "gpt-6.1-sol"
+        },
+        "agy": {
+          "model": "gemini-4-carbon-medium"
+        },
+        "dsh": {
+          "model": "deepseek-flash"
+        },
+        "pi": {
+          "model": "grok-4.7"
+        },
+        "opencode": {
+          "model": "opencode-go/glm-5.3-flash"
+        },
+        "codebuddy": {
+          "model": "kimi-k3.1-pro"
+        },
+        "copilot": {
+          "model": "fusion"
+        },
+        "omp": {
+          "model": "openrouter/tencent/hy4-flash"
+        },
+        "kilocode": {
+          "model": "gpt-6-astra"
+        }
+      }
     }
   },
   "prices": {},

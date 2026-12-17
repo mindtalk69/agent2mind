@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-05T14:41:22.562Z",
+  "updated": "2026-12-16T06:29:29.725Z",
   "roles": {
     "orchestrator": {
       "provider": "anthropic",
@@ -75,5 +75,30 @@
       "retries": null,
       "reviewerPolicy": "mandatory"
     }
-  }
+  },
+  "orchestratorProfiles": {
+    "gemini-lead": {
+      "agent": "agy",
+      "provider": "native",
+      "model": "gemini-4-hydrogen-high"
+    },
+    "gpt-lead": {
+      "agent": "codex",
+      "provider": "openai",
+      "model": "gpt-6.2-sol"
+    }
+  },
+  "decisionProfiles": {
+    "default": {
+      "provider": "jev",
+      "fallback": [
+        "mai-decision"
+      ],
+      "options": {
+        "provider": "sumopod",
+        "model": "jev-1.14.0"
+      }
+    }
+  },
+  "defaultDecisionProfile": "default"
 }

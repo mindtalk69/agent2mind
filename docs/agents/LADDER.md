@@ -1,6 +1,6 @@
 # Dispatch ladder — agent2mind
 
-_Compiled by agent2mind from 667 routing-log lines across 6 projects, 2026-10-15 → 2026-11-18._
+_Compiled by agent2mind from 1596 routing-log lines across 9 projects, 2026-10-15 → 2026-12-16._
 
 Order is the fallback order: try rung 1, drop to rung 2 when it fails. `score` is the
 recency-weighted result quality (45-day half-life), shrunk toward 50 by a
@@ -12,272 +12,300 @@ both `ui` and `tests`, because it exercised both.
 
 ## Where the evidence points
 
-- core implementation → **codex** (84, 92 dispatches)
-- tests & CI → **codex** (88, 27 dispatches)
-- docs & writing → **muse** (90, 43 dispatches)
-- perf & refactor → **grok** (80, 26 dispatches)
-- API & integration → **codex** (75, 11 dispatches)
-- long-tail fixes → **dsh** (81, 33 dispatches)
-- migration → **muse** (88, 30 dispatches)
-- research & spikes → **agy** (84, 15 dispatches)
-- review & second opinion → **codebuddy** (91, 15 dispatches)
-- concern: UI & frontend: opencode leads with no history while agy has 1
+- core implementation → **codex** (87, 177 dispatches)
+- UI & frontend → **codex** (77, 7 dispatches)
+- tests & CI → **omp** (74, 6 dispatches)
+- docs & writing → **muse** (84, 11 dispatches)
+- perf & refactor → **codex** (55, 5 dispatches)
+- API & integration → **opencode** (78, 5 dispatches)
+- long-tail fixes → **dsh** (70, 5 dispatches)
+- migration → **muse** (86, 30 dispatches)
+- research & spikes → **muse** (77, 4 dispatches)
+- review & second opinion → **agy** (83, 19 dispatches)
 
-## core implementation — 125 logged
+## core implementation — 580 logged
 
-_Policy names qwen for this type, but it is not dispatchable: no switchable model catalog (vendor-locked)._
+1. **codex** — score 87 · strong · 177 dispatches · last 2026-12-15
+   model `gpt-6.1-sol`, fallback `gpt-6.3-astra`, `gpt-6.2-astra`
+   > 2026-12-15 · verified · jev-provider-registry: scope ok, 75 targeted pass, 9 new tests fail on main (58 pass), full suite 2784/2784; review brief committed, review 
+   > 2026-12-15 · merged · jev-provider-registry (b0bc29e): decision profile options.provider/model, JEV via registry provider (kinds jev,sumopod) with vault key, Sett
 
-_Policy names cline for this type, but it is not dispatchable: no switchable model catalog (vendor-locked)._
+2. **dsh** — score 80 · evidence · 6 dispatches · last 2026-12-05
+   model `deepseek-flash`, fallback `deepseek-v4-pro`
+   > 2026-11-28 · merged · PRD T10a+ (JEV escalate overridden by operator); 4m; codebuddy + muse accept (notes: equal-time boundary untested but block; null run time s
+   > 2026-12-05 · merged · RC5 (RC4 gate N1): absence regex accepts ; as a sentence end. Operator chose dsh for speed; JEV unsure 0.75/0.66 best -> authorized. Done in
 
-1. **codex** — score 84 · evidence · 92 dispatches · last 2026-11-14
-   model `gpt-6.1-sol`, fallback `gpt-6.2-sol`, `gpt-6.2-astra`
-   > 2026-11-14 · ready, held · restore helper, both pinned hashes unchanged & green; whole-S1 gate escalates access 0.21 / tests 0.83 -> owner decision
-   > 2026-11-14 · merged into slice/sisa-sim-koreksi (owne · detail returns {nama} masked as before, extra stored keys dropped; draws proven unchanged (both hashes)
-
-2. **muse** — score 76 · evidence · 7 dispatches · last 2026-11-02
+3. **muse** — score 75 · strong · 11 dispatches · last 2026-12-11
    model `muse-spark-1.3`, fallback `muse-wonder-1.0`, `muse-spark-1.2`
-   > 2026-10-21 · merged · first try, 6 min, 58 tests
-   > 2026-11-02 · merged · 3 min; 137-line token override light+dark, icons 16/32/180, 4 tests incl contrast; gate accept 0.75
+   > 2026-12-11 · merged · ql-gate-cargo-size-async: dirSizeBytes async and stops at the cap (review N2 of ql-gate-cargo-cache); pruned warning only after a successful
+   > 2026-12-11 · merged · stall fix 6: one-pass Set dedupe, output identical (equivalence test vs embedded old algorithm); 3,000 mirrored rows 6.9 s -> 21-53 ms with 
 
-3. **dsh** — score 62 · evidence · 3 dispatches · last 2026-10-18
-   model `deepseek-v4-pro`, fallback `deepseek-flash`
-   > 2026-10-16 · merged · POC 10, clean, 77 cases
-   > 2026-10-18 · merged · POC 16, 8 min, clean, 111 tests
+4. **omp** — score 75 · evidence · 4 dispatches · last 2026-12-12
+   model `openrouter/tencent/hy4-flash`
+   > 2026-12-11 · merged · ql-perf-live-snapshot (stall fix 2): omp continued muse's commit; gate failed on load-sensitive notices.test (green alone 3/3, full suite 26
+   > 2026-12-12 · merged (local main) · probe argv for pi/copilot + flagModel; codex timed out (network), qwen failed (credits), reassigned; omp 2 min; 57+2694 tests; gate accept 0
 
-4. **goose** — score 60 · evidence · 7 dispatches · last 2026-11-14
-   model `glm-5.3-flash`
-   > 2026-11-11 · merged (report) · counts at acc2feb; a second goose run (verify-tes-final) failed in 3 s: agent2mind had put the hyphen provider spelling back (see memory goo
-   > 2026-11-14 · merged · main's katalog.test.ts read build-docx.js deleted by T12 (sapu-dev-ops); Hermes first picked pi (JEV 0.34/conf 0.06), lead reassigned exclud
-
-5. **opencode** — score 50 · no history
-   model `opencode-go/glm-5.3-flash`
-   > no core history — placed by policy
-
-6. **grok** — score 50 · no history
+5. **grok** — score 74 · evidence · 4 dispatches · last 2026-12-02
    model `grok-4.7`, fallback `grok-4.7-build-fast`, `grok-4.6`
-   > no core history — placed by policy
+   > 2026-12-02 · merged · RC1 review report check accepts "No findings." + prose (false hold on TI1 review); 4 rounds: r1 codebuddy accept / kimi reject (B1 later lin
+   > 2026-12-02 · merged · RG2 a gate review held before dispatch keeps its parent verifying (ends the cancel-and-resubmit routine); first attempt exited mid-run (WIP 
 
-## UI & frontend — 202 logged
+6. **qwen** — score 69 · strong · 15 dispatches · last 2026-12-10
+   model `qwen3.8-flash`, fallback `Qwen4-Max`, `qmodel_latest`
+   > 2026-12-10 · reassigned · ql-perf-coord-index: goose stopped at 78 min (60-min rule; cancel did not stop the worker, SIGTERM; dispatcher saved wip bfabdf6) -> qwen fr
+   > 2026-12-10 · failed · ql-perf-coord-index-qwen + ql-perf-assess-readonly-fix2: qwen exit 1 in seconds, 0 commits: 'exclusive pack for this model is running low; c
 
-1. **opencode** — score 50 · no history
-   model `opencode-go/glm-5.3-flash`
+## UI & frontend — 323 logged
+
+1. **codex** — score 77 · evidence · 7 dispatches · last 2026-12-15
+   model `gpt-6.1-sol`, fallback `gpt-6.3-astra`, `gpt-6.2-astra`
+   > 2026-11-21 · merged · P4d separate Assign-to-agents modal (#provider-bind-modal) opened after registration + compact icon buttons (.provider-tool-btn) on Provider
+   > 2026-12-15 · merged · jev-provider-registry (b0bc29e): decision profile options.provider/model, JEV via registry provider (kinds jev,sumopod) with vault key, Sett
+
+2. **muse** — score 72 · strong · 40 dispatches · last 2026-12-14
+   model `muse-spark-1.3`, fallback `muse-wonder-1.0`, `muse-spark-1.2`
+   > 2026-12-10 · merged · R5 8b cleanup; regate passed; opencode accept; out-of-scope 1-line stub in test/architecture-view.test.mjs accepted; note cosmos-horizon fai
+   > 2026-12-14 · auto-retried · timeout: timed out with 1 commit(s); continue from the worker's branch (hermes, pre-authorized by operator)
+
+3. **agy** — score 62 · strong · 8 dispatches · last 2026-12-15
+   model `gemini-3.8-flash-high`, fallback `gemini-4-neon-high`, `gemini-4-neon-xhigh`
+   > 2026-12-15 · dispatched · operator: dispatch T20c to agy now (muse not ready for 1h31m). First submit: Hermes auto-dispatched muse (JEV unsure 0.58 does not hold mode
+   > 2026-12-15 · verified, awaiting review · agy finished in 7 min (01:32-01:39), 1 commit. Mine: diff only the 4 allowed files; after rebase on main node --check ok, targeted 57/57, ba
+
+4. **opencode** — score 50 · no history
+   model `glm-5.3-flash`, fallback `anthropic/caveman-auto`, `anthropic/claude-fable-5`
    > no ui history — placed by policy
 
-2. **codex** — score 50 · no history
-   model `gpt-6.1-sol`, fallback `gpt-6.2-sol`, `gpt-6.2-astra`
+5. **grok** — score 50 · no history
+   model `grok-4.7`, fallback `grok-4.7-build-fast`, `grok-4.6`
    > no ui history — placed by policy
+
+## tests & CI — 192 logged
+
+1. **omp** — score 74 · evidence · 6 dispatches · last 2026-12-13
+   model `openrouter/tencent/hy4-flash`
+   > 2026-12-13 · merged · t27b follow-up: 2 lines, all createAssessor calls pinned, npm test 2728/2728; omp 2 min
+   > 2026-12-13 · merged · t27c: provider key env vars blanked in the provider setup test; bash -lc node --test 55/55, bash -lc npm test 2734/2734. Unblocks the qualit
+
+2. **codex** — score 68 · strong · 9 dispatches · last 2026-12-15
+   model `gpt-6.1-sol`, fallback `gpt-6.3-astra`, `gpt-6.2-astra`
+   > 2026-12-15 · submitted · first real CI run 49580710007 (billing cleared after repo went public): 2772/2775 pass, 2 skipped, 1 fail = muse XDG test reads process.env.
+   > 2026-12-15 · merged · ci-fix-xdg-test (078e170): 3 assertions/tests made hermetic with xdgConfigHome:''; passes with XDG unset / /home/runner/.config / /nonexiste
+
+3. **goose** — score 60 · thin · 2 dispatches · last 2026-12-14
+   model `gpt-5.6-terra`
+   > 2026-12-13 · merged · t27b-pin-roles-tests-r2 (rebased on main, npm test 2728/2728, diff tests-only). Verify grep still flagged test/worker-isolation.test.mjs (po
+   > 2026-12-14 · rejected by independent review (tests on · pi round 2: source ACCEPTED (B1 closed on every public route, only production true literal is submitGateReview). S1 blocking = missing real-
+
+4. **pi** — score 50 · thin · 1 dispatch · last 2026-12-06
+   model `azure/gpt-6.1-sol`, fallback `azure/gpt-6-luna`, `azure/gpt-6-astra`
+   > 2026-12-06 · dispatched · operator: use pi/omp; JEV unsure p=0.43 best; 8 test files
+
+5. **dsh** — score 50 · no history
+   model `deepseek-flash`, fallback `deepseek-v4-pro`
+   > no tests history — placed by policy
+
+6. **aider** — score 50 · no history
+   model `azure/gpt-5.5`
+   > no tests history — placed by policy
+
+## docs & writing — 73 logged
+
+1. **muse** — score 84 · strong · 11 dispatches · last 2026-12-13
+   model `muse-spark-1.3`, fallback `muse-wonder-1.0`, `muse-spark-1.2`
+   > 2026-12-10 · merged · R6 wording fixes; regate passed; opencode accept
+   > 2026-12-13 · merged · prd-sync (3789c20) reviewer accept; orchestrator added D2 decision + T7 unblocked + T6b UI merged
+
+2. **agy** — score 61 · thin · 1 dispatch · last 2026-12-06
+   model `gemini-3.8-flash-high`, fallback `gemini-4-neon-high`, `gemini-4-neon-xhigh`
+   > 2026-12-06 · merged · PPO follow-up G: T8 notes, effort claude-only, run-2 hold corrected; opencode accept
+
+3. **dsh** — score 50 · no history
+   model `deepseek-flash`, fallback `deepseek-v4-pro`
+   > no docs history — placed by policy
+
+4. **kimi** — score 50 · no history
+   model `kimi-code/k3.1-pro`
+   > no docs history — placed by policy
+
+## perf & refactor — 37 logged
+
+1. **codex** — score 55 · evidence · 5 dispatches · last 2026-11-29
+   model `gpt-6.1-sol`, fallback `gpt-6.3-astra`, `gpt-6.2-astra`
+   > 2026-11-29 · sent back · T3 r2: dsh+codebuddy accept; should-fix: own-write count misses submit/claim paths and copies the write format -> store-level write counter 
+   > 2026-11-29 · merged · T3 event-driven supervisor (3 rounds; dsh+codebuddy accept r3): store + .agent-status watchers, 250 ms debounce, store-level own-write count
+
+2. **goose** — score 53 · evidence · 3 dispatches · last 2026-12-13
+   model `gpt-5.6-terra`
+   > 2026-12-13 · sent back · first attempt blocked: port 7319 held by its own leftover server (PID 2109470 in a2m-worker scope, not stopped: rule 15), only scratch files
+   > 2026-12-13 · merged · R2 measurement r2 (ports 7331/7332): orchestrator recomputed CPU%/wall/ticks/mean/empty from the raw files, all match (p95 before 2105.4 vs 
 
 3. **grok** — score 50 · no history
    model `grok-4.7`, fallback `grok-4.7-build-fast`, `grok-4.6`
-   > no ui history — placed by policy
-
-4. **agy** — score 49 · thin · 1 dispatch · last 2026-11-17
-   model `gemini-3.8-flash-high`, fallback `gemini-4-argon-medium`, `gemini-4-argon-high`
-   > 2026-11-17 · fixed · 7/7 acceptance; fetch throttle/await and 'same' issues found by lead + dsh; fixed by dsh at the user's choice; gate accept (offline-only)
-
-## tests & CI — 138 logged
-
-1. **codex** — score 88 · evidence · 27 dispatches · last 2026-11-07
-   model `gpt-6.1-sol`, fallback `gpt-6.2-sol`, `gpt-6.2-astra`
-   > 2026-10-21 · merged · 5 min; read in full and syntax-checked, NOT executed (needs docker, an archive, the offline key); user runs it on a fresh VM
-   > 2026-11-07 · merged · task 2.6a tests; flagged 3 kpi-akses failures as source bugs, but they were my wrong spec (analytics gating); fixed by lead, tests now asser
-
-2. **dsh** — score 81 · evidence · 21 dispatches · last 2026-10-21
-   model `deepseek-v4-pro`, fallback `deepseek-flash`
-   > 2026-10-21 · fixed · lead set n_batch/n_ubatch=n_ctx and BOS/EOS margin
-   > 2026-10-21 · merged · clean first try
-
-3. **pi** — score 79 · evidence · 33 dispatches · last 2026-11-11
-   model `nvidia/nemotron-3-ultra-550b-a55b:free`
-   > 2026-11-10 · merged · all four generators refuse without --paksa, target migration byte-identical; --paksa itself deliberately not run
-   > 2026-11-11 · dropped · timed out after 45 min with no report (free model too slow for the full suites); lead ran the final checks directly: typecheck 0 errors, lin
-
-4. **goose** — score 62 · thin · 1 dispatch · last 2026-11-14
-   model `glm-5.3-flash`
-   > 2026-11-14 · merged · main's katalog.test.ts read build-docx.js deleted by T12 (sapu-dev-ops); Hermes first picked pi (JEV 0.34/conf 0.06), lead reassigned exclud
-
-5. **opencode** — score 56 · evidence · 8 dispatches · last 2026-10-18
-   model `opencode-go/glm-5.3-flash`
-   > 2026-10-18 · merged · POC 16, 1 min
-   > 2026-10-18 · merged · POC 16, 2.5 min
-
-## docs & writing — 54 logged
-
-1. **muse** — score 90 · evidence · 43 dispatches · last 2026-11-14
-   model `muse-spark-1.3`, fallback `muse-wonder-1.0`, `muse-spark-1.2`
-   > 2026-11-14 · dispatched · Hermes pick; JEV escalate 0.40, owner override; lead reviews 050 line by line
-   > 2026-11-14 · merged into slice/sisa-sim-koreksi · 050 reviewed line by line (2 UPDATEs, years untouched); retensi/migrations 34 green; also fixed retensi-penyapu.spec (missed in my Files lin
-
-2. **dsh** — score 69 · evidence · 3 dispatches · last 2026-10-21
-   model `deepseek-v4-pro`, fallback `deepseek-flash`
-   > 2026-10-19 · merged · first try, 36 s
-   > 2026-10-21 · merged · first complex doc task on dsh; 430 lines; 4 'missing' paths are runtime/gitignored; flagged 6 open questions
-
-3. **kimi** — score 61 · thin · 1 dispatch · last 2026-11-10
-   model `kimi-code/k3.1-pro`
-   > 2026-11-10 · merged (report) · R7 numeric conformance against docs/kpi/definisi-kpi-bnn.md: 29/29 hand-computed differential cases pass, "Conforms" (report:58); flags thre
-
-4. **agy** — score 54 · thin · 1 dispatch · last 2026-10-18
-   model `gemini-3.8-flash-high`, fallback `gemini-4-argon-medium`, `gemini-4-argon-high`
-   > 2026-10-18 · done (no edits) · POC 15, 300 labels checked, 7 real problems, precise file:line fixes
-
-## perf & refactor — 26 logged
-
-1. **grok** — score 80 · evidence · 26 dispatches · last 2026-11-14
-   model `grok-4.7`, fallback `grok-4.7-build-fast`, `grok-4.6`
-   > 2026-11-14 · dispatched · Hermes pick; JEV escalate 0.41, owner override
-   > 2026-11-14 · merged into main · TABEL_TETAP + before/after test; demo-hapus + retensi-fakta 9 green; gate accept tests 0.89; not deployed
-
-2. **dsh** — score 50 · no history
-   model `deepseek-v4-pro`, fallback `deepseek-flash`
    > no perf history — placed by policy
 
-3. **goose** — score 50 · no history
-   model `glm-5.3-flash`
+4. **dsh** — score 50 · no history
+   model `deepseek-flash`, fallback `deepseek-v4-pro`
    > no perf history — placed by policy
 
-4. **codex** — score 50 · no history
-   model `gpt-6.1-sol`, fallback `gpt-6.2-sol`, `gpt-6.2-astra`
-   > no perf history — placed by policy
+## API & integration — 59 logged
 
-## API & integration — 44 logged
+1. **opencode** — score 78 · evidence · 5 dispatches · last 2026-12-10
+   model `glm-5.3-flash`, fallback `anthropic/caveman-auto`, `anthropic/claude-fable-5`
+   > 2026-12-06 · merged · PPO follow-up C: profile name default reserved; codebuddy accept
+   > 2026-12-10 · merged · R5 step 2 decision/reviewer profile endpoints with default seeding; codebuddy accept, no findings; suite 2510 pass. Follow-up (orchestrator,
 
-1. **codex** — score 75 · evidence · 11 dispatches · last 2026-10-29
-   model `gpt-6.1-sol`, fallback `gpt-6.2-sol`, `gpt-6.2-astra`
-   > 2026-10-29 · merged · #71 Nomor Laporan search (exact/prefix, scoped, 300 ms debounce); 30 API + 12 dashboard tests; gate access 0.79/tests 0.90; ~6 min on gpt-6.
-   > 2026-10-29 · merged · LibreChat v0.8.7 test stack, RAG lite v0.9.0 on EmbeddingGemma 2, fail-closed uploads; lead moved it off ruang-koreksi_app (could reach api/
+2. **goose** — score 62 · thin · 1 dispatch · last 2026-12-10
+   model `gpt-5.6-terra`
+   > 2026-12-10 · merged · seed default whenever missing; opencode accept (note: stale seed comment)
 
-2. **dsh** — score 74 · evidence · 11 dispatches · last 2026-11-14
-   model `deepseek-v4-pro`, fallback `deepseek-flash`
-   > 2026-11-14 · dispatched · owner: "ask Hermes to pick and dispatch"; Hermes proposed dsh, JEV 0.38 escalate overridden (asm-hapus-keberatan-api-5e3d024da19ee848)
-   > 2026-11-14 · merged (owner override of gate escalatio · 24 min; api 1856 tests, 4 Kepuasan tests kept (keberatan.spec -> kepuasan.spec), new closed-is-final + table-gone tests, demo draw hashes un
+3. **codex** — score 61 · thin · 1 dispatch · last 2026-12-06
+   model `gpt-6.1-sol`, fallback `gpt-6.3-astra`, `gpt-6.2-astra`
+   > 2026-12-06 · merged (fixed) · PPO T3 roles API; JEV held opencode, operator reassigned to codex; codebuddy + opencode accept; orchestrator blocking finding (owner clear d
 
-3. **goose** — score 50 · no history
-   model `glm-5.3-flash`
+4. **dsh** — score 50 · no history
+   model `deepseek-flash`, fallback `deepseek-v4-pro`
    > no api history — placed by policy
 
-4. **agy** — score 50 · no history
-   model `gemini-3.8-flash-high`, fallback `gemini-4-argon-medium`, `gemini-4-argon-high`
+5. **agy** — score 50 · no history
+   model `gemini-3.8-flash-high`, fallback `gemini-4-neon-high`, `gemini-4-neon-xhigh`
    > no api history — placed by policy
 
-5. **opencode** — score 46 · evidence · 8 dispatches · last 2026-11-08
-   model `opencode-go/glm-5.3-flash`
-   > 2026-11-08 · probe passed · model opencode/glm-5.3-flash-free wrote a file with the right HEAD hash in 13 s; fleet.json row updated (the old openrouter nemotron string 
-   > 2026-11-08 · merged · first real task on opencode/mimo-v2.6-flash-free: Polda A/B -> BNNP A/B correct; branch also carried DONE and .vitest output.json, dropped b
+## long-tail fixes — 57 logged
 
-## long-tail fixes — 45 logged
+1. **dsh** — score 70 · evidence · 5 dispatches · last 2026-12-15
+   model `deepseek-flash`, fallback `deepseek-v4-pro`
+   > 2026-11-30 · merged · P2 into integration; 1555/1555, gate-push accept 0.91; new test fails on base
+   > 2026-12-15 · merged · CI workflow: push+PR to main, contents:read, concurrency cancel, 15 min timeout, one ubuntu-latest job, node 22, node --test; YAML validated
 
-1. **dsh** — score 81 · evidence · 33 dispatches · last 2026-11-17
-   model `deepseek-v4-pro`, fallback `deepseek-flash`
-   > 2026-11-14 · sent back (fix to codex) · rank list replaced correctly, 2 new tests; but dropped 'anggota' from all 4 patterns (weakens refusal); committed just before the 30m timeou
-   > 2026-11-17 · merged · 9/9 acceptance, 664/664 suite; stray package-lock.json removed by lead; gate accept (offline-only)
+2. **opencode** — score 68 · thin · 2 dispatches · last 2026-12-05
+   model `glm-5.3-flash`, fallback `anthropic/caveman-auto`, `anthropic/claude-fable-5`
+   > 2026-12-05 · merged · AR3 a2a-aware verify/lane checks; muse accept (N1 research step null bin, latent); advisory adk-pilot accept with own notes (empty a2a name;
+   > 2026-12-05 · merged · AR6-notes; JEV unsure p=0.68 proceeded (moderate policy); agy accept (muse JEV-held 5th time; reassign landed on agy because pi was last in 
 
-2. **kimi** — score 62 · thin · 1 dispatch · last 2026-11-14
-   model `kimi-code/k3.1-pro`
-   > 2026-11-14 · merged · Hermes pick; JEV escalate 0.43/conf 0.22, owner override ("continue with agents help"); 1-line diff, pesan + darurat-eskalasi green, gate ac
+3. **goose** — score 58 · thin · 1 dispatch · last 2026-12-09
+   model `gpt-5.6-terra`
+   > 2026-12-09 · merged · aider-discovery: aider (0.86.2) is a discoverable headless agent via the A2M_RUN_AIDER template (--yes-always --no-auto-commits --no-pretty 
 
-3. **pi** — score 59 · thin · 1 dispatch · last 2026-10-19
-   model `nvidia/nemotron-3-ultra-550b-a55b:free`
-   > 2026-10-19 · merged · first try after key top-up, 3 min
-
-4. **opencode** — score 53 · thin · 2 dispatches · last 2026-10-18
-   model `opencode-go/glm-5.3-flash`
-   > 2026-10-16 · sent up · POC 07, timed out again at 45 min: fixed compile and page, no tests. Second failure → codex. opencode: 3 timeouts in POC 06-07; avoid for an
-   > 2026-10-18 · merged, fixed once · POC 16, swallowed reload error found by agy, fixed in 40 s
-
-5. **goose** — score 50 · no history
-   model `glm-5.3-flash`
+4. **pi** — score 50 · no history
+   model `azure/gpt-6.1-sol`, fallback `azure/gpt-6-luna`, `azure/gpt-6-astra`
    > no tail history — placed by policy
 
-6. **grok** — score 50 · no history
+5. **grok** — score 50 · no history
    model `grok-4.7`, fallback `grok-4.7-build-fast`, `grok-4.6`
+   > no tail history — placed by policy
+
+6. **kimi** — score 50 · no history
+   model `kimi-code/k3.1-pro`
    > no tail history — placed by policy
 
 ## migration — 33 logged
 
-1. **muse** — score 88 · evidence · 30 dispatches · last 2026-11-14
+1. **muse** — score 86 · evidence · 30 dispatches · last 2026-11-14
    model `muse-spark-1.3`, fallback `muse-wonder-1.0`, `muse-spark-1.2`
    > 2026-11-14 · dispatched · Hermes pick; JEV escalate 0.40, owner override; lead reviews 050 line by line
    > 2026-11-14 · merged into slice/sisa-sim-koreksi · 050 reviewed line by line (2 UPDATEs, years untouched); retensi/migrations 34 green; also fixed retensi-penyapu.spec (missed in my Files lin
 
-2. **codex** — score 56 · thin · 2 dispatches · last 2026-10-15
-   model `gpt-6.1-sol`, fallback `gpt-6.2-sol`, `gpt-6.2-astra`
+2. **codex** — score 55 · thin · 2 dispatches · last 2026-10-15
+   model `gpt-6.1-sol`, fallback `gpt-6.3-astra`, `gpt-6.2-astra`
    > 2026-10-15 · merged · POC 05, clean; changed Evolution logging/cache settings beyond what was asked
    > 2026-10-15 · fixed · SSO phase 2; lead made OIDC discovery lazy. Now a never-delegate category (auth, migrations)
 
 3. **dsh** — score 50 · no history
-   model `deepseek-v4-pro`, fallback `deepseek-flash`
+   model `deepseek-flash`, fallback `deepseek-v4-pro`
    > no migration history — placed by policy
 
 4. **opencode** — score 50 · no history
-   model `opencode-go/glm-5.3-flash`
+   model `glm-5.3-flash`, fallback `anthropic/caveman-auto`, `anthropic/claude-fable-5`
    > no migration history — placed by policy
 
-## research & spikes — 22 logged
+## research & spikes — 47 logged
 
-1. **agy** — score 84 · evidence · 15 dispatches · last 2026-11-01
-   model `gemini-3.8-flash-high`, fallback `gemini-4-argon-medium`, `gemini-4-argon-high`
-   > 2026-10-30 · merged · tuning: arena+mempattern off (-940 MB) and direct ort session (-217 MB) kept; multi-stage prune -> image 410 MB / 101 MB compressed vs CPU 1
-   > 2026-11-01 · merged · 13 min; licence text quoted verbatim for both, stack/auth/RAG/footprint/language tables; lead added review notes (3 weak claims marked [I]);
-
-2. **muse** — score 50 · no history
+1. **muse** — score 77 · evidence · 4 dispatches · last 2026-12-07
    model `muse-spark-1.3`, fallback `muse-wonder-1.0`, `muse-spark-1.2`
-   > no research history — placed by policy
+   > 2026-12-06 · merged · PPO T0: agy loads AGENTS.md + GEMINI.md + .agents/rules (precedence unknown); per-run --model; no project config -> T4 launch flag, T6 write
+   > 2026-12-07 · merged · Q7 A2A dispatch research; opencode accept, should-fix citations
 
-3. **pi** — score 50 · no history
-   model `nvidia/nemotron-3-ultra-550b-a55b:free`
-   > no research history — placed by policy
+2. **omp** — score 64 · evidence · 3 dispatches · last 2026-12-12
+   model `openrouter/tencent/hy4-flash`
+   > 2026-12-11 · merged · ql-perf-live-feed-profile-cont: analyzed opencode's captured artifacts. Top cost readAssignmentRecords O(n^2) dedupe 2.4 s per buildState (~
+   > 2026-12-12 · failed · INCIDENT: omp ran pkill -INT -f 'node src/server.mjs' to stop its scratch server; it matched live 7317 (pid 3428655) and killed it plus itse
 
-4. **kimi** — score 50 · no history
+3. **agy** — score 60 · thin · 2 dispatches · last 2026-12-13
+   model `gemini-3.8-flash-high`, fallback `gemini-4-neon-high`, `gemini-4-neon-xhigh`
+   > 2026-12-06 · submitted · gpuicn research (shadercn rejected: React/WebGPU, not GPUI); JEV routine hold authorized per advisory decision
+   > 2026-12-13 · merged · D2 report; reviewer accept; operator approved Option 1
+
+4. **dsh** — score 56 · evidence · 4 dispatches · last 2026-12-07
+   model `deepseek-flash`, fallback `deepseek-v4-pro`
+   > 2026-12-07 · retried · R0-h timed out (pip install laya stalled, 0 commits); R0-i resubmitted with CPU torch, persistent cache, incremental commits, 120m (orchestr
+   > 2026-12-07 · merged · R0: Laya local as per-project fallback over HTTP, not default (CPU 1.7 s/question here); stray ROUTING-LOG edit dropped
+
+5. **pi** — score 50 · thin · 1 dispatch · last 2026-12-06
+   model `azure/gpt-6.1-sol`, fallback `azure/gpt-6-luna`, `azure/gpt-6-astra`
+   > 2026-12-06 · dispatched · role-profiles R0 Laya local/MCP vs JEV
+
+6. **kimi** — score 50 · no history
    model `kimi-code/k3.1-pro`
    > no research history — placed by policy
 
-5. **opencode** — score 43 · evidence · 3 dispatches · last 2026-10-21
-   model `opencode-go/glm-5.3-flash`
-   > 2026-10-21 · done (spike, unmerged) · resend with free minimax model worked; 142 glue lines, 88 new lock entries
-   > 2026-10-21 · done (spike, unmerged) · 9 min; lead reran: 7 tests pass, tsc clean; 215 glue lines, 0 deps
+## review & second opinion — 193 logged
 
-## review & second opinion — 40 logged
+1. **agy** — score 83 · strong · 19 dispatches · last 2026-12-16
+   model `gemini-3.8-flash-high`, fallback `gemini-4-neon-high`, `gemini-4-neon-xhigh`
+   > 2026-12-05 · merged · SR1 security review of Orchestrator-written pilot bearer auth (§5); dsh failed first (stale DEEPSEEK_BASE_URL 404 -> DSH1c); agy accept N1-N
+   > 2026-12-16 · authorized · dsh out of balance; operator approved agy for the T20c queue-fix review despite the JEV outage; agy/gemini-4-hydrogen-high authorized (agy d
 
-1. **codebuddy** — score 91 · evidence · 15 dispatches · last 2026-11-12
-   model `hy3`
-   > 2026-11-11 · merged (report) · which screens and accounts show R1-R7: R1, R5, R7 real, R2-R4 fall back to 12 months at the BNNK
-   > 2026-11-12 · merged (report) · both simulator majors closed, 4 mutations fail as they should; one minor: webhook answers 200 for the simulator range before the secret chec
+2. **codebuddy** — score 78 · strong · 16 dispatches · last 2026-11-30
+   model `kimi-k3.1-pro`, fallback `default-model`, `fast-model`
+   > 2026-11-30 · merged · N2 accept; note (Test checks primary only, Apply checks fallbacks) -> F8
+   > 2026-11-30 · merged · P3 accept; B1 (bare 20097 false match) fixed by lead d4c434f, regression test fails on old regex; B2 billing (pre-existing) -> F9
 
-2. **kimi** — score 82 · evidence · 9 dispatches · last 2026-11-14
-   model `kimi-code/k3.1-pro`
-   > 2026-11-14 · merged (report copied to main; branch si · 5 min: verdict NO access issue at 574fd728; fix complete across all 3 stored-rule callers; unmatched Laporan fall to Penyaluran Manual; test
-   > 2026-11-14 · merged · Hermes pick; JEV escalate 0.43/conf 0.22, owner override ("continue with agents help"); 1-line diff, pesan + darurat-eskalasi green, gate ac
+3. **dsh** — score 62 · strong · 8 dispatches · last 2026-12-16
+   model `deepseek-flash`, fallback `deepseek-v4-pro`
+   > 2026-12-15 · authorized · operator chose dsh for the JEV-provider review and approved proceeding despite the JEV outage; dsh/deepseek-flash authorized; CI task on dsh
+   > 2026-12-16 · authorized · operator approved dsh for the T20c queue-fix review despite the JEV outage; dsh/deepseek-flash authorized (read-only review)
 
-3. **dsh** — score 67 · thin · 2 dispatches · last 2026-11-17
-   model `deepseek-v4-pro`, fallback `deepseek-flash`
-   > 2026-10-18 · merged · POC 15, 45 s, exact
-   > 2026-11-17 · merged · deepseek-flash (V4.1 Flash); 2 medium + 5 low findings, all line-cited
-
-4. **grok** — score 50 · no history
-   model `grok-4.7`, fallback `grok-4.7-build-fast`, `grok-4.6`
-   > no review history — placed by policy
-
-5. **muse** — score 50 · no history
+4. **muse** — score 59 · thin · 1 dispatch · last 2026-11-21
    model `muse-spark-1.3`, fallback `muse-wonder-1.0`, `muse-spark-1.2`
-   > no review history — placed by policy
+   > 2026-11-21 · merged · P1 independent review (muse-spark-1.3); accept, 0 blocking, 8 nonblocking (N2-N4 addressed in P2)
+
+5. **kilocode** — score 50 · thin · 2 dispatches · last 2026-12-15
+   model `azfoundry/gpt-6-astra`
+   > 2026-12-08 · added · operator: kilocode review lane on azure/gpt-6-astra; re-verified
+   > 2026-12-15 · rejected · blocking B1 (stale override form after provider/model change mid-request) and B2 (no in-flight guard on override submit); S1 model input eve
+
+6. **codex** — score 49 · thin · 2 dispatches · last 2026-12-15
+   model `gpt-6.1-sol`, fallback `gpt-6.3-astra`, `gpt-6.2-astra`
+   > 2026-12-15 · rejected x2 · T20c fix: B3 older Apply can overwrite newer (real gate repro), S2 stuck spinner; RT1: six blocking (Date.now, branch<->worktree id, Orca ba
+   > 2026-12-15 · rejected · T20c fix2 2nd reject: B3 transport timeout frees the client guard while the server can still write A over B (reproduced on real route+writer
 
 ## Not on the ladder
 
-- **cline** — no switchable model catalog (vendor-locked)
-- **qwen** — no switchable model catalog (vendor-locked) (2 logged dispatches)
+- **freebuff** — no switchable model catalog (vendor-locked)
+- **cursor** — no switchable model catalog (vendor-locked)
 
 ## Outside the policy vocabulary
 
 These task types have history but no `routing-policy.json` rule, so no ladder can order them:
 
-- `push` × 7 — lead
+- `ops` × 36 — -, claude, lead, muse/pi/agy, operator, orchestrator
+- `-` × 14 — -, claude, codex,muse
+- `lead` × 11 — claude
+- `—` × 9 — lead, ops
+- `gate` × 8 — -, claude
+- `push` × 8 — claude, lead
 - `deploy` × 5 — lead
-- `—` × 4 — lead
+- `config` × 3 — claude, lead
 - `Google tools` × 3 — agy
+- `orchestrator` × 3 — claude, —
 - `coordination` × 2 — lead
+- `decision` × 2 — operator
+- `env` × 2 — lead, ops
 - `foundation` × 2 — lead
 - `orchestrator exception (secrets; owner asked)` × 2 — lead
+- `plan` × 2 — -, —
+- `process` × 2 — claude, lead
 - `access (never delegated)` × 1 — lead
 - `access/identity (never delegated)` × 1 — lead
 - `agent.py citations -> grounding` × 1 — dsh
@@ -285,12 +313,10 @@ These task types have history but no `routing-policy.json` rule, so no ladder ca
 - `auth/access` × 1 — lead
 - `broker` × 1 — hermes
 - `capability probe` × 1 — muse
-- `config` × 1 — lead
 - `crypto` × 1 — lead
 - `data seed` × 1 — codex
 - `deploy/infra` × 1 — claude
 - `email alerting` × 1 — codex
-- `env` × 1 — lead
 - `evidence_render` × 1 — opencode
 - `follow-up` × 1 — lead
 - `guard rules + number post-check (pure TS)` × 1 — codex
@@ -300,7 +326,6 @@ These task types have history but no `routing-policy.json` rule, so no ladder ca
 - `liteparse_parser + LibreOffice conversion` × 1 — dsh
 - `load driver` × 1 — codex
 - `nightly age-encrypted backup job` × 1 — muse
-- `ops` × 1 — lead
 - `ops (LibreChat start)` × 1 — dsh
 - `orchestrator exception (deploy config; owner asked)` × 1 — lead
 - `orchestrator exception (deploy config; owner chose "switch t` × 1 — lead
@@ -315,7 +340,6 @@ These task types have history but no `routing-policy.json` rule, so no ladder ca
 - `phase0 V1/V2` × 1 — codex
 - `phase0 V2 tuned` × 1 — codex
 - `phase0 V3/V4 scratch checks` × 1 — claude
-- `process` × 1 — lead
 - `public-data compilation + generator` × 1 — claude
 - `re-verify branch` × 1 — pi
 - `security config` × 1 — codex
@@ -329,7 +353,7 @@ These task types have history but no `routing-policy.json` rule, so no ladder ca
 ## Notes
 
 - some rungs use fleet-wide history because this project has fewer than 2 dispatches for that task type
-- 72 dispatches use task types the policy has no rule for
+- 157 dispatches use task types the policy has no rule for
 - rung order is a recommendation; the dispatcher still owns the dispatch, and coordinators are never rungs
 
 _Regenerate: `node src/cli.mjs ladder agent2mind --write`. Do not hand-edit — this page is derived._
