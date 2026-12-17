@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
   loadProviders, validateProvider, normalizeProvider, addProvider, updateProvider,
-  providerById, removeProvider, bindProvider, unbindProvider, providerState, providerEnvExports, providersFile,
+  providerById, removeProvider, bindProvider, unbindProvider, providerState, providerEnvExports, providerEnvExportInfo, providersFile,
   providerRouteId, saveProviders, saveTargets, loadTargets, saveModels, loadModels,
   saveBindings, loadBindings, migrateBindings, resolveBinding, resolveBindingRecords, targetPath, resolveProvider
 } from '../src/provider-registry.mjs';
@@ -37,6 +37,37 @@ function azure(overrides = {}) {
     ...overrides
   };
 }
+
+test('only enabled resource-keyed Pi bindings retire the legacy shared Azure exports', (t) => {
+  const dir = tempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'providers.json');
+  const first = azure({ id: 'azure-first', endpoint: 'https://first.openai.azure.com/openai/v1' });
+  const second = azure({ id: 'azure-second', endpoint: 'https://second.openai.azure.com' });
+  const legacy = azure({ id: 'azure-legacy', endpoint: 'https://proxy.example/v1' });
+  const sharedUrl = azure({ id: 'azure-shared-url', auth: { mode: 'api-key', envKey: 'AZURE_OPENAI_BASE_URL' } });
+  saveProviders({ providers: [first, second, legacy, sharedUrl] }, { file });
+  const pi = { id: 'pi', enabled: true, provider: first.id, providerFallback: [second.id] };
+  const info = (...agents) => providerEnvExportInfo({ agents }, { file, stateDir: dir });
+  assert.deepEqual(info(pi).retired, new Map([
+    ['AZURE_OPENAI_BASE_URL', new Set(['https://first.openai.azure.com', second.endpoint])],
+    ['AZURE_OPENAI_API_KEY', new Set([first, second].map((p) => `$(cat "${providerKeyFile(p.id, { stateDir: dir })}" 2>/dev/null)`))]
+  ]));
+  assert.equal(info({ ...pi, enabled: false }).retired.size, 0);
+  assert.equal(info({ ...pi, provider: legacy.id, providerFallback: [] }).retired.size, 0);
+  assert.equal(info({ ...pi, id: 'goose' }).retired.size, 0);
+  assert.ok(info(pi).owned.has('AZURE_OPENAI_API_VERSION'));
+
+  // The env-key override lets a non-Pi binding render the same name.
+  const goose = { id: 'goose', enabled: true, provider: sharedUrl.id };
+  for (const agents of [[pi, goose], [goose, pi]]) {
+    const { retired, owned, lines } = info(...agents);
+    assert.equal(retired.has('AZURE_OPENAI_BASE_URL'), false);
+    assert.ok(retired.has('AZURE_OPENAI_API_KEY'));
+    assert.ok(owned.has('AZURE_OPENAI_BASE_URL'));
+    assert.equal(lines.filter((line) => line.startsWith('export AZURE_OPENAI_BASE_URL=')).length, 1);
+  }
+});
 
 test('provider id and key validation reject unsafe values', () => {
   assert.throws(() => validateProviderKey('short'), /length/);

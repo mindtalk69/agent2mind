@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
-import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint, canonicalKind } from './provider-kinds.mjs';
+import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint, canonicalKind, foundryGooseEndpoint, piAzureProviderKey } from './provider-kinds.mjs';
 import { ADAPTERS, canBind, providerEnv, kindDefaultEndpoint } from './provider-adapters.mjs';
 import { providerKeyInfo, providerKeyFile } from './provider-vault.mjs';
 import { CLOUD_REGIONS, projectEquirectangular } from './geo.mjs';
@@ -475,6 +475,7 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 // only in the probe render: a skipped binding reports a fixed error category,
 // never error text, so nothing of it can leak into a report.
 const PROBE_ENDPOINT = 'https://a2m-owned-names-probe.invalid/v1';
+const vaultReference = (file) => `$(cat "${file}" 2>/dev/null)`;
 
 // `keyMarker` is a random token handed to the adapter in place of the vault path for this call only,
 // so the one command substitution env.sh may contain - the vault reference - cannot be forged by a
@@ -486,8 +487,8 @@ function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
   // One export per line: env.sh rewrites keep operator lines by matching `export X=` per line, so a value
   // with CR/LF would split into a second line that a later rewrite keeps unescaped. Leave it out.
   if (/[\r\n]/.test(raw)) return null;
-  if (keyMarker && keyFile && raw === `$(cat "${keyMarker}" 2>/dev/null)`) {
-    return `export ${name}="$(cat \"${keyFile}\" 2>/dev/null)"`;
+  if (keyMarker && keyFile && raw === vaultReference(keyMarker)) {
+    return `export ${name}="${vaultReference(keyFile)}"`;
   }
   const safe = raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`');
   return `export ${name}="${safe}"`;
@@ -495,7 +496,7 @@ function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
 
 // Exports for env.sh, plus the ownership bookkeeping Apply needs to decide
 // which preserved lines it may drop. One pass over the bindings renders the
-// lines and derives both sets, so ownership always matches exactly what this
+// lines and derives ownership, so it always matches exactly what this
 // same render wrote:
 // - `lines`: the export lines, as `providerEnvExports` returns them.
 // - `owned`: every variable name this pass rendered a line for. A name is
@@ -512,6 +513,8 @@ function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
 //   wrote (compared by the caller with `sameEndpoint`). A kind with no
 //   default endpoint records nothing: an empty default must never compare
 //   equal to a preserved value, or a line nothing replaces would be dropped.
+// - `retired`: shared Azure names no longer written by resource-keyed Pi
+//   bindings, mapped to their former values. Any current export wins.
 // The probe that finds those variables renders the same binding with a
 // placeholder endpoint: a name the probe writes but the configured binding
 // does not is an override-only endpoint variable.
@@ -540,6 +543,10 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
   const lines = [];
   const owned = new Set();
   const defaultOnly = new Map();
+  const retired = new Map([
+    ['AZURE_OPENAI_BASE_URL', new Set()],
+    ['AZURE_OPENAI_API_KEY', new Set()]
+  ]);
   const skipped = [];
   const seen = new Set();
   for (const entry of (strategy && strategy.agents) || []) {
@@ -586,6 +593,11 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
         }
         for (const name of bOwned) owned.add(name);
         for (const [name, def] of bDefault) defaultOnly.set(name, def);
+        if (entry.id === 'pi' && piAzureProviderKey(provider)) {
+          const endpoint = foundryGooseEndpoint(provider.endpoint || provider.baseUrl);
+          if (endpoint && !/[\r\n]/.test(endpoint)) retired.get('AZURE_OPENAI_BASE_URL').add(endpoint);
+          if (keyFile) retired.get('AZURE_OPENAI_API_KEY').add(vaultReference(keyFile));
+        }
       } catch {
         // The category was decided before the throw; nothing of the thrown
         // value is read here, so the catch can never throw itself.
@@ -593,7 +605,10 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
       }
     }
   }
-  return { lines, owned, defaultOnly, skipped };
+  for (const [name, values] of retired) {
+    if (owned.has(name) || !values.size) retired.delete(name);
+  }
+  return { lines, owned, defaultOnly, retired, skipped };
 }
 
 export function providerEnvExports(strategy, opts = {}) {

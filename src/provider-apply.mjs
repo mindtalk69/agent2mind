@@ -24,6 +24,29 @@ const read = (file) => {
   catch (error) { if (error.code === 'ENOENT') return ''; throw error; }
 };
 
+// Keep the env.sh write payload private. The plan carries the display text,
+// and the original digest still guards against edits made after planning.
+const envWrites = new WeakMap();
+const maskSharedAzureKey = (text) => text.replace(/^([ \t]*export[ \t]+AZURE_OPENAI_API_KEY)=.*$/gm, '$1=<redacted>');
+
+export function planEnvChange(file, before, after, retiredLines) {
+  const dropped = [...new Set(retiredLines.values())];
+  const beforePreview = before.split('\n').map((line) => {
+    const name = retiredLines.get(line);
+    return name ? `export ${name}` : line;
+  }).join('\n');
+  const change = {
+    target: 'env', kind: 'env.sh', file,
+    before: maskSharedAzureKey(beforePreview), after: maskSharedAzureKey(after),
+    ...(dropped.length ? { dropped } : {})
+  };
+  if (change.before !== before || change.after !== after) {
+    change.redacted = true;
+    envWrites.set(change, { hash: digest(before), after });
+  }
+  return change;
+}
+
 // Planning reads records and target files only. Credentials never enter a plan.
 export function plan({ targets = [defaultTarget()], agents = [], file, bindings = [] } = {}) {
   const result = { targets: [], pending: [], findings: [] };
@@ -74,21 +97,28 @@ export function apply(preview, { yes = false, force = false } = {}) {
       continue;
     }
     for (const change of entry.changes) {
+      const envWrite = envWrites.get(change);
+      if (change.redacted && !envWrite) {
+        result.refused.push({ file: change.file, reason: 'preview only' });
+        continue;
+      }
       if (change.homeBound && !insideDir(change.homeBound, change.file)) {
         result.refused.push({ file: change.file, reason: 'outside the target home' });
         continue;
       }
       try {
         const current = read(change.file);
-        if (!force && digest(current) !== (change.hash || digest(change.before ?? ''))) {
+        const { before, after, hash } = envWrite || change;
+        if (!force && digest(current) !== (hash || digest(before ?? ''))) {
           result.refused.push({ file: change.file, reason: 'unmanaged drift' });
           continue;
         }
         fs.mkdirSync(path.dirname(change.file), { recursive: true });
         const backup = backupFile(change.file, `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID()}`);
         if (backup) result.backups.push(backup);
-        fs.writeFileSync(change.file, change.after, { mode: 0o600 });
-        result.written.push({ file: change.file, bytes: Buffer.byteLength(change.after), backup });
+        fs.writeFileSync(change.file, after, { mode: 0o600 });
+        result.written.push({ file: change.file, bytes: Buffer.byteLength(after), backup,
+          ...(change.dropped ? { dropped: change.dropped } : {}) });
       } catch (error) { result.errors.push({ file: change.file, error: error.message }); }
     }
   }
