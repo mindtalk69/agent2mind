@@ -2055,3 +2055,110 @@ test('Save of another role during Apply clears Apply spinner while preserving ru
   await flush();
   assert.ok(t.statusOf('reviewer').className.includes('st-ok'), 'reviewer Test finishes cleanly');
 });
+
+test('stale hermes fallback shows a stale chip on that entry only', async () => {
+  const payload = {
+    ...PAYLOAD,
+    providers: [
+      { id: 'openrouter', kind: 'openrouter', label: 'OpenRouter', models: [{ id: 'google/gemini-2.0-flash' }] },
+      ...PAYLOAD.providers,
+    ],
+    roles: {
+      ...PAYLOAD.roles,
+      hermes: { provider: 'openrouter', model: 'google/gemini-2.0-flash',
+        fallback: [
+          { provider: 'p1', model: 'm1' },
+          { provider: 'openrouter', model: 'google/gemini-2.5-flash' },
+        ] },
+    },
+    stale: {
+      hermes: [{ kind: 'fallback', index: 1, provider: 'openrouter', model: 'google/gemini-2.5-flash', reason: 'model-not-registered' }],
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.deepEqual(t.readFallbackRows('hermes').length, 2, 'both fallback rows rendered');
+  const chunk = t.cardChunk('hermes').chunk;
+  assert.equal((chunk.match(/>stale</g) || []).length, 1, 'exactly one stale chip on hermes');
+  assert.ok(chunk.includes('model is not registered'), 'chip title states the reason');
+  assert.ok(chunk.includes('no longer in the provider registry'), 'chip title names the registry');
+  assert.ok(chunk.includes('google/gemini-2.5-flash'), 'chip title names the stale entry');
+  // The chip sits in the second fallback row: nothing stale before it.
+  const row0 = chunk.indexOf('data-fb-row="0"');
+  const row1 = chunk.indexOf('data-fb-row="1"');
+  const chipAt = chunk.indexOf('>stale<');
+  assert.ok(row0 !== -1 && row1 !== -1 && chipAt !== -1, 'rows and chip located');
+  assert.doesNotMatch(chunk.slice(0, row1), />stale</, 'no chip on the primary or the first fallback row');
+  assert.ok(chipAt > row1, 'chip sits in the stale fallback row');
+  for (const id of ['orchestrator', 'jev-decision', 'ms-decision', 'reviewer']) {
+    assert.doesNotMatch(t.cardChunk(id).chunk, />stale</, `no stale chip on ${id}`);
+  }
+  assert.ok(t.calls.every((c) => !c.url.includes('stale')), 'no network call added for stale flags');
+});
+
+test('no stale key renders exactly as before', async () => {
+  const t1 = await boot(PAYLOAD);
+  await t1.fire('DOMContentLoaded');
+  await flush();
+  const t2 = await boot({ ...PAYLOAD, stale: {} });
+  await t2.fire('DOMContentLoaded');
+  await flush();
+  assert.doesNotMatch(t1.panels(), />stale</, 'no stale chip without the key');
+  assert.equal(t2.panels(), t1.panels(), 'empty stale renders exactly as before');
+});
+
+test('stale primary chip escapes interpolated values', async () => {
+  const payload = {
+    ...PAYLOAD,
+    roles: { ...PAYLOAD.roles, hermes: { provider: 'p2', model: 'custom-x' } },
+    stale: {
+      hermes: [{ kind: 'primary', provider: '<prov>&', model: '<mod>&', reason: 'provider-not-registered' }],
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const chunk = t.cardChunk('hermes').chunk;
+  assert.equal((chunk.match(/>stale</g) || []).length, 1, 'one stale chip next to the primary model');
+  assert.ok(chunk.includes('provider is not registered'), 'chip title states the reason');
+  assert.ok(chunk.includes('no longer in the provider registry'), 'chip title names the registry');
+  assert.ok(chunk.includes('&lt;prov&gt;&amp;:&lt;mod&gt;&amp;'), 'provider and model escaped in the title');
+  assert.doesNotMatch(chunk, /<prov>/, 'no raw provider markup in the chip');
+  assert.doesNotMatch(chunk, /<mod>/, 'no raw model markup in the chip');
+  for (const id of ['orchestrator', 'jev-decision', 'ms-decision', 'reviewer']) {
+    assert.doesNotMatch(t.cardChunk(id).chunk, />stale</, `no stale chip on ${id}`);
+  }
+});
+
+test('save warnings render in the save status; no warnings shows nothing extra', async () => {
+  const capsFetch = async (url) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url.startsWith('/api/roles/capabilities?')) {
+      const q = new URL(url, 'http://localhost').searchParams;
+      const roleId = q.get('role') || '';
+      return ok({ ok: true, roleId, maxFallback: MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
+    }
+    if (url === '/api/roles/save') return ok({ ok: true, warnings: ['hermes fallback openrouter:google/gemini-2.5-flash is stale <now>'] });
+    if (url === '/api/roles/backups') return ok({ backups: [] });
+    throw new Error('unexpected fetch ' + url);
+  };
+  const t = await boot(PAYLOAD, { fetch: capsFetch });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  assert.equal(t.els['roles-gate'].hidden, false, 'gate visible for save warnings');
+  assert.ok(t.els['roles-gate'].innerHTML.includes('Saved with warnings'), 'warnings headed in the save status');
+  assert.ok(t.els['roles-gate'].innerHTML.includes('hermes fallback openrouter:google/gemini-2.5-flash is stale &lt;now&gt;'), 'warning text rendered escaped');
+  assert.doesNotMatch(t.els['roles-gate'].innerHTML, /<now>/, 'no raw warning markup in the save status');
+
+  const clean = await boot(PAYLOAD);
+  await clean.fire('DOMContentLoaded');
+  await flush();
+  await clean.els['roles-save'].clicks[0]();
+  await flush();
+  assert.equal(clean.els['roles-gate'].hidden, true, 'no warnings shows nothing extra');
+});

@@ -319,6 +319,33 @@
     });
   }
 
+  // Stale registry entries from GET /api/roles (`state.stale`, keyed by role
+  // id; absent means none). Each entry is { kind, index?, provider, model,
+  // reason } with reason `provider-not-registered` or `model-not-registered`.
+  // A chip flags the saved slot that drifted out of the provider registry:
+  // the primary slot, or a fallback row by its stored index. Slot matching
+  // keeps the flag on the entry even when its model is no longer listed (the
+  // exact drift case); the next load() after a save refreshes the flags.
+  function staleFor(id) {
+    const s = state.stale;
+    if (!s || typeof s !== 'object') return [];
+    const list = s[id];
+    return Array.isArray(list) ? list : [];
+  }
+
+  function staleEntryTitle(kind, entry) {
+    const why = entry.reason === 'provider-not-registered' ? 'provider is not registered'
+      : entry.reason === 'model-not-registered' ? 'model is not registered'
+      : String(entry.reason || 'unknown reason');
+    return `Stale ${kind} entry ${entry.provider || ''}:${entry.model || ''} \u2014 ${why}; no longer in the provider registry`;
+  }
+
+  function staleChipHTML(id, kind, index) {
+    const hit = staleFor(id).find((e) => e && e.kind === kind && (kind !== 'fallback' || e.index === index));
+    if (!hit) return '';
+    return `<span class="rp-tag" title="${esc(staleEntryTitle(kind, hit))}">stale</span>`;
+  }
+
   function fallbackModelOptions(providerId, current) {
     const cur = current || '';
     const models = sortedModels(providerId);
@@ -344,6 +371,7 @@
       return `<div class="fb-row" data-fb-row="${i}">` +
         `<select data-fb-provider="${i}" aria-label="Fallback ${i + 1} provider">${provOpts}</select>` +
         `<select data-fb-model="${i}" aria-label="Fallback ${i + 1} model">${fallbackModelOptions(row.provider, row.model)}</select>` +
+        staleChipHTML(id, 'fallback', i) +
         `<div class="fb-btns">` +
         `<button type="button" class="btn ghost fb-btn" data-fb-up="${i}" aria-label="Move fallback ${i + 1} up" title="Move up"${i === 0 ? ' disabled' : ''}>\u2191</button>` +
         `<button type="button" class="btn ghost fb-btn" data-fb-down="${i}" aria-label="Move fallback ${i + 1} down" title="Move down"${i === list.length - 1 ? ' disabled' : ''}>\u2193</button>` +
@@ -582,7 +610,7 @@
         <div class="role-field"><label id="lbl-prov-${id}">Provider</label>
           <div class="role-provider-row"><span data-logo aria-hidden="true">${catalogIcon(r.provider)}</span><select data-f="provider" aria-labelledby="lbl-prov-${id}">${providerOptions(r.provider)}</select></div></div>
         <div class="role-field"><label>Model</label>
-          <div data-model-field>${modelFieldHTML(r.provider, r.model || '')}</div></div>
+          <div data-model-field>${modelFieldHTML(r.provider, r.model || '')}${staleChipHTML(id, 'primary')}</div></div>
         <details class="role-adv"><summary>Advanced settings</summary>
           <p class="adv-hint">Only settings the backend stores per role. Secrets stay in the provider registry, never here.</p>
           <div class="role-field" data-fallback-field>${fallbackFieldHTML(id, initialFallbackRows(id), capsState[id])}</div>
@@ -1538,8 +1566,15 @@
     try {
       const r = await api('/api/roles/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roles }) });
       if (r.ok) {
+        // A save that passes with warnings (e.g. unchanged entries the
+        // registry has since dropped) carries them on the save response.
+        // Optional: absent means none, and the line stays exactly as before.
+        const warnList = Array.isArray(r.warnings) ? r.warnings.filter(Boolean) : [];
         await load();
         flash('roles-save', 'Saved');
+        if (warnList.length) {
+          showNotice('<div><b>Saved with warnings:</b> ' + esc(warnList.join('; ')) + '</div>', 'warn');
+        }
       } else {
         showNotice('<div><b>Save failed:</b> ' + esc(r.error || 'unknown error') + '. Your edits are preserved.</div>', 'err');
       }
@@ -1974,7 +2009,8 @@
       // and the model control render together, so swapping only the control
       // would strand or duplicate the filter.
       const field = card.querySelector('[data-model-field]');
-      if (field) field.innerHTML = modelFieldHTML(prov.value, related);
+      const chip = staleChipHTML(card.dataset && card.dataset.role, 'primary');
+      if (field) field.innerHTML = modelFieldHTML(prov.value, related) + chip;
       else cur.outerHTML = modelFieldHTML(prov.value, related);
       const logo = card.querySelector('[data-logo]');
       if (logo) logo.innerHTML = catalogIcon(prov.value);
