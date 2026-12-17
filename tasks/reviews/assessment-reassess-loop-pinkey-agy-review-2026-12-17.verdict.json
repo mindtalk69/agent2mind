@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "assessment-reassess-loop-pinkey",
+  "base": "86a1e854938e1d2c811e673677047c61817f5f6a",
+  "head": "ede46abff8bdcf747734f5ae4122d7a5e3e6f84b",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/assessment-reassess-loop-pinkey.test.mjs",
+      "line": 113,
+      "summary": "Case 5 passes on main (86a1e85) as well as head because its pre-change setup puts review second (reviewFirst: false) and its post-change fleet unpins both lanes.",
+      "details": "In `removing the fleet pin enables model-switch reassessment on the new fleet hash`, `setup(t, { proposedLane: 'review' })` defaults to `reviewFirst: false` (`[core, review]`), so `main`'s last-lane-wins `Map` happens to record `review`'s pin before `writeFleet(null)`, and after `writeFleet(null)` both lanes are unpinned in a fresh `tick()`. This test still guards the fleet-change transition (`fleet assignment changed` followed by `model-switched`), while cases 1, 3, and 4 directly distinguish the new `(agent, lane)` keying from `main` (failing on `86a1e85`) and case 2 is the documented guard case."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2988,
+      "summary": "An unnamed lane normalized to `lane: ''` alongside a named pinned lane on the same agent falls back to agent-wide `pinned` per the non-empty string rule.",
+      "details": "`readProjectFleet` normalizes missing `l.lane` to `''`, and `tick()` checks `namedLane = typeof proposal.lane === 'string' && proposal.lane !== ''`. When an agent mixes an unnamed lane (`''`) with a named pinned lane, `proposal.lane === ''` takes the `agentPins?.pinned` fallback (pinned) rather than `byLane.get('')`. This matches the task brief's specification ('when `proposal.lane` is a non-empty string') and is safe (`capsChanged` catches switches at cooldown expiry)."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "git diff --check 86a1e85..ede46ab -> clean",
+    "node --test test/assessment-reassess-loop-pinkey.test.mjs test/assessment-reassess-loop-headroom.test.mjs test/assessment-reassess-loop.test.mjs -> 25/25 passed (5 new + 20 prior)",
+    "Temporary git archive run of test/assessment-reassess-loop-pinkey.test.mjs against 86a1e85 -> 2 passed (case 2 guard, case 5 fleet unpin transition), 3 failed (case 1 unpinned core before pinned review, case 3 pinned review before unpinned core, case 4 legacy lane-less proposal on mixed agent)",
+    "node --test test/assessment-*.test.mjs -> 277/277 passed",
+    "npm test -> 2971/2971 passed (3 suites)",
+    "Probe 1 (Reproduction): two-lane codex agent in both orders ([core, review] and [review, core]); currentModel switch inside cooldown reassesses core immediately in both orders and leaves pinned review untouched with 0 dryAgents calls",
+    "Probe 2 (Semantics): verified model: '', null, and missing model all behave as unpinned in both orders, matching localEligibility (lane.model || agent.currentModel)",
+    "Probe 3 (Lookup rules): verified duplicate lane names with one pinned govern in both orders; absent proposal.lane name in fleet yields pinned===undefined (no model-switched check; real fleet renames change fleet.hash and trigger 'fleet assignment changed' first); proposal.lane === '' falls back to agentPins.pinned (pinned on mixed agent, unpinned when all lanes unpinned); absent agent in fleet yields pinned===undefined",
+    "Probe 4 (Cache & multi-project): verified fleet.lanes iterated once across 50 qualified jobs sharing one fleet.hash in a single tick; verified fleet.hash change between ticks rebuilds fleetPins even without local.fleetHash; verified two projects with opposite codex core/review pins in the same tick (both job orders) remain isolated",
+    "Probe 5 (Regression): verified :headroom-exhausted > :proposal-unconfirmed > :model-switched ordering and untouched memo keys, cooldown, report key, and race check in diff",
+    "Probe 6 (Cost, Node v22.23.3, 200 qualified jobs, 20 agents, 4 lanes, isolated worker runs, 601 ticks after 80 warmup ticks): matching-hash steady median 5.022 -> 4.769 ms (0/0 warmup/measure dryAgents calls); divergent currentModel-switched median (pinned review before unpinned core) 5.281 -> 5.065 ms (200 -> 0 warmup dryAgents calls; 0 measure dryAgents calls)"
+  ],
+  "unverified": [
+    "Multi-process live supervisor daemon run against a shared ~/.config/agent2mind/assessments.jsonl (verified via unit suites and read-only in-process probes in temporary directories)"
+  ],
+  "notes": "Range 86a1e85..ede46ab cleanly closes M1 from the S1 follow-up review: fleetPins in tick() builds { pinned, byLane } once per fleet.hash per tick and resolves proposal.lane with any-pin-governs and legacy lane-less fallback semantics. No blocking or should-fix issues found; steady-state cost does not rise and 2971/2971 tests pass."
+}
