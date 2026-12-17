@@ -83,6 +83,14 @@ export const ADAPTERS = {
     writes: 'env only (DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL when set)',
     note: 'Native uses dsh\'s own credentials store; binding a DeepSeek provider makes headless runs read the key from the environment.'
   },
+  aider: {
+    id: 'aider',
+    label: 'Aider',
+    supports: ['native', 'azure-foundry'],
+    experimental: ['azure-foundry'],
+    writes: 'aider config cleanup + env',
+    note: 'The key comes from the launch environment; Foundry models use the openai/ route.'
+  },
   qwen: {
     id: 'qwen',
     label: 'Qwen Code',
@@ -461,6 +469,14 @@ export function azureOpenAIResourceRoot(endpoint) {
 export function providerEnv(provider, { keyFile = '', keyValue = '', model = '', agentId = '' } = {}) {
   const out = {};
   const meta = kindMeta(provider.kind);
+  if (agentId === 'aider' && provider.kind === 'azure-foundry') {
+    const base = foundryBaseUrl(provider.endpoint || provider.baseUrl);
+    if (keyValue) out.OPENAI_API_KEY = keyValue;
+    else if (keyFile) out.OPENAI_API_KEY = `$(cat "${keyFile}" 2>/dev/null)`;
+    out.OPENAI_API_BASE = base;
+    out.OPENAI_BASE_URL = base;
+    return out;
+  }
   // Qwen Code consumes one OpenAI-compatible triple from the environment; the
   // kind-specific names (OPENROUTER_HOST, SUMOPOD_BASE_URL, …) are not read.
   if (agentId === 'qwen') {
@@ -546,15 +562,48 @@ export function providerFlags(agentId, provider) {
 // selects its config entry as `<provider id>/<model>`; pi selects a
 // resource-keyed Azure provider the same way (`azure-<resource>/<model>`),
 // because the bare deployment id cannot say which resource's models.json
-// entry to run. Every other binding takes the bare model id.
+// entry to run. Aider uses the OpenAI route to avoid Azure deployment paths.
 export function agentModelFlag(agentId, provider, model) {
   const id = String(model || '').trim();
   if (!id || !provider || provider === 'native') return id;
+  if (agentId === 'aider' && provider.kind === 'azure-foundry') {
+    return id.startsWith('openai/') ? id : 'openai/' + id;
+  }
   if (agentId === 'opencode') return `${provider.id || provider.kind}/${id}`;
   if (agentId === 'pi' && provider.kind === 'azure-foundry' && piAzureProviderKey(provider)) {
     return `${piAzureProviderKey(provider)}/${id}`;
   }
   return id;
+}
+
+const aiderOverrides = new Set([
+  'AZURE_API_BASE', 'AZURE_API_VERSION', 'AZURE_API_KEY',
+  'OPENAI_API_BASE', 'OPENAI_BASE_URL', 'OPENAI_API_KEY'
+]);
+
+// Aider applies set-env after launch. Drop only conflicting assignments from
+// a top-level block list, retaining original line endings and operator comments.
+export function aiderConfig(raw, provider, { home = process.env.HOME } = {}) {
+  const lines = q(raw).split(/(?<=\n)/);
+  const start = lines.findIndex(line => /^set-env:\s*(?:#.*)?\s*$/.test(line));
+  if (start !== -1 && provider?.kind === 'azure-foundry') {
+    let indent;
+    let kept = false;
+    for (let i = start + 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (isSkippable(line)) continue;
+      const item = /^( *)-\s+['"]?(?:(\w+)=)?/.exec(line);
+      if (!item || (indent !== undefined && item[1].length !== indent)) break;
+      indent = item[1].length;
+      if (aiderOverrides.has(item[2])) {
+        lines[i] = '';
+      } else {
+        kept = true;
+      }
+    }
+    if (indent !== undefined && !kept) lines[start] = '';
+  }
+  return { file: path.join(home, '.aider.conf.yml'), after: lines.join(''), kind: 'aider config' };
 }
 
 // Returns a file change or null. A binding with no writer is still recorded,
@@ -564,6 +613,10 @@ export function providerConfigChange(agentId, provider, { model = '', home = pro
     const change = codexProfile(provider, { model, home });
     const before = readFile(change.file) || '';
     return { ...change, before };
+  }
+  if (agentId === 'aider') {
+    const before = readFile(path.join(home, '.aider.conf.yml')) || '';
+    return { ...aiderConfig(before, provider, { model, home }), before };
   }
   if (agentId === 'goose') {
     const file = path.join(home, '.config', 'goose', 'config.yaml');

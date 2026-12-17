@@ -6,7 +6,7 @@ const provider = { id: 'azure-main', kind: 'azure-foundry', endpoint: 'https://e
 const target = { home: '/target/account' };
 
 test('all managed renderers use the target, return before hashes and never write', () => {
-  for (const agent of ['codex', 'goose', 'pi', 'opencode', 'cline']) {
+  for (const agent of ['codex', 'goose', 'pi', 'opencode', 'cline', 'aider']) {
     let writes = 0;
     const fs = { readFileSync: () => '', writeFileSync: () => { writes++; }, mkdirSync: () => { writes++; }, renameSync: () => { writes++; } };
     const p = agent === 'cline' ? { ...provider, kind: 'custom-openai' } : provider;
@@ -19,6 +19,30 @@ test('all managed renderers use the target, return before hashes and never write
     }
     assert.deepEqual(adapterFor(agent).render({ provider: p, model: { id: 'model', deployment: 'deployment', wireApi: 'responses' }, target, fs }), changes);
     assert.equal(writes, 0);
+  }
+});
+
+test('Aider binds native and Foundry only and uses the OpenAI model route for Foundry', () => {
+  assert.equal(canBind('aider', 'native').ok, true);
+  assert.equal(canBind('aider', provider).ok, true);
+  assert.equal(canBind('aider', provider).experimental, true);
+  assert.equal(agentModelFlag('aider', provider, 'gpt-5.5'), 'openai/gpt-5.5');
+  assert.equal(agentModelFlag('aider', provider, 'openai/gpt-5.5'), 'openai/gpt-5.5');
+  assert.equal(agentModelFlag('aider', 'native', 'gpt-5.5'), 'gpt-5.5');
+  for (const kind of ['openrouter', 'azure-openai', 'openai']) {
+    assert.equal(canBind('aider', { kind }).ok, false);
+    assert.equal(agentModelFlag('aider', { kind }, 'gpt-5.5'), 'gpt-5.5');
+  }
+});
+
+test('Aider exports only the vault reference and both OpenAI v1 base names', () => {
+  const keyFile = '/state/providers/example.key';
+  for (const endpoint of ['https://example.openai.azure.com', provider.endpoint]) {
+    assert.deepEqual(providerEnv({ ...provider, endpoint }, { agentId: 'aider', model: 'gpt-5.5', keyFile }), {
+      OPENAI_API_KEY: '$(cat "/state/providers/example.key" 2>/dev/null)',
+      OPENAI_API_BASE: provider.endpoint,
+      OPENAI_BASE_URL: provider.endpoint
+    });
   }
 });
 
