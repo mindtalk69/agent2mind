@@ -342,6 +342,13 @@ export function providerEnvKey(provider) {
   return (provider && provider.auth && provider.auth.envKey) || kindMeta(provider && provider.kind).envKey;
 }
 
+export function scopedKeyEnvName(provider) {
+  if (!provider?.id || (provider.kind !== 'azure-foundry' && provider.kind !== 'azure-openai')) return '';
+  const override = provider.auth?.envKey;
+  if (typeof override === 'string' && /^[A-Z_][A-Z0-9_]*$/.test(override)) return override;
+  return `A2M_${String(provider.id).toUpperCase().replace(/-/g, '_')}_API_KEY`;
+}
+
 export function providerEndpointKey(provider) {
   return kindMeta(provider && provider.kind).endpointKey;
 }

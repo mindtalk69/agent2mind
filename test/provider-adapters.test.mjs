@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADAPTERS, adapterFor, canBind, providerEnv, providerConfigChange, piModels, piSettings, sameEndpoint, agentModelFlag } from '../src/provider-adapters.mjs';
+import { ADAPTERS, adapterFor, canBind, codexProfile, opencodeConfig, providerEnv, providerConfigChange, piModels, piSettings, sameEndpoint, agentModelFlag } from '../src/provider-adapters.mjs';
 
 const provider = { id: 'azure-main', kind: 'azure-foundry', endpoint: 'https://example.openai.azure.com/openai/v1', wireApi: 'chat' };
 const target = { home: '/target/account' };
@@ -28,6 +28,69 @@ test('OpenCode model wireApi overrides provider chat protocol', () => {
   assert.equal(config.provider['azure-main'].npm, '@ai-sdk/openai');
   assert.equal(config.model, 'azure-main/deployment');
   assert.equal(provider.wireApi, 'chat');
+});
+
+test('Codex and OpenCode reference separate vault exports for two Foundry providers', () => {
+  const options = { home: target.home, model: 'deployment' };
+  let raw = '';
+  for (const [id, host, envKey] of [
+    ['azure-openai-1', 'first', 'A2M_AZURE_OPENAI_1_API_KEY'],
+    ['azure-foundry-2', 'second', 'A2M_AZURE_FOUNDRY_2_API_KEY']
+  ]) {
+    const endpoint = `https://${host}.openai.azure.com`;
+    const p = { id, kind: 'azure-foundry', endpoint };
+    const keyFile = `/state/providers/${id}.key`;
+    for (const agentId of ['codex', 'opencode']) {
+      assert.deepEqual(providerEnv(p, { agentId, keyFile }), {
+        AZURE_FOUNDRY_ENDPOINT: endpoint,
+        [envKey]: `$(cat "${keyFile}" 2>/dev/null)`
+      });
+    }
+    const profile = codexProfile(p, options);
+    assert.equal(profile.file, `${options.home}/.codex/${id}.config.toml`);
+    assert.ok(profile.after.includes(`env_key = "${envKey}"`));
+    assert.ok(profile.after.includes(`base_url = "${endpoint}/openai/v1"`));
+    raw = opencodeConfig(raw, p, options).after;
+  }
+  const { provider: entries } = JSON.parse(raw);
+  assert.deepEqual(entries['azure-openai-1'].options, {
+    baseURL: 'https://first.openai.azure.com/openai/v1', apiKey: '{env:A2M_AZURE_OPENAI_1_API_KEY}'
+  });
+  assert.deepEqual(entries['azure-foundry-2'].options, {
+    baseURL: 'https://second.openai.azure.com/openai/v1', apiKey: '{env:A2M_AZURE_FOUNDRY_2_API_KEY}'
+  });
+});
+
+test('Azure key exports and configs honor a custom name and fall back for an empty id', () => {
+  const options = { home: target.home, model: 'deployment' };
+  const keyFile = '/state/providers/azure-main.key';
+  const keyRef = `$(cat "${keyFile}" 2>/dev/null)`;
+  const custom = { ...provider, auth: { envKey: 'MY_KEY' } };
+  const empty = { ...provider, id: '' };
+  for (const agentId of ['codex', 'opencode']) {
+    assert.equal(providerEnv(custom, { agentId, keyFile }).MY_KEY, keyRef);
+    assert.equal(providerEnv(empty, { agentId, keyFile }).AZURE_FOUNDRY_API_KEY, keyRef);
+  }
+  assert.match(codexProfile(custom, options).after, /env_key = "MY_KEY"/);
+  assert.equal(JSON.parse(opencodeConfig('', custom, options).after).provider[custom.id].options.apiKey, '{env:MY_KEY}');
+  assert.equal(JSON.parse(opencodeConfig('', empty, options).after).provider['azure-foundry'].options.apiKey, '{env:AZURE_FOUNDRY_API_KEY}');
+});
+
+test('Azure bindings for other agents and non-Azure Codex and OpenCode bindings keep their key names', () => {
+  const keyFile = '/state/providers/example.key';
+  const keyRef = `$(cat "${keyFile}" 2>/dev/null)`;
+  const options = { home: target.home, model: 'deployment' };
+  assert.deepEqual(providerEnv(provider, { agentId: 'goose', keyFile }), {
+    AZURE_FOUNDRY_ENDPOINT: 'https://example.openai.azure.com', AZURE_FOUNDRY_API_KEY: keyRef
+  });
+  const router = { id: 'router-main', kind: 'openrouter' };
+  assert.equal(providerEnv(router, { agentId: 'codex', keyFile }).OPENROUTER_API_KEY, keyRef);
+  assert.match(codexProfile(router, options).after, /env_key = "OPENROUTER_API_KEY"/);
+  for (const [kind, envKey] of [['opencode-go', 'OPENCODE_GO_API_KEY'], ['sumopod', 'SUMOPOD_API_KEY']]) {
+    const p = { id: kind, kind };
+    assert.equal(providerEnv(p, { agentId: 'opencode', keyFile })[envKey], keyRef);
+    assert.equal(JSON.parse(opencodeConfig('', p, options).after).provider[kind].options.apiKey, `{env:${envKey}}`);
+  }
 });
 
 test('unmanaged and native renderers return no changes with a reason', () => {

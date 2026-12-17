@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { foundryBaseUrl, foundryGooseEndpoint, isV1Endpoint, kindMeta, piAzureKeyEnvName, piAzureProviderKey, providerEnvKey, providerGooseId, providerLabel, providerEndpointKey, canonicalEndpoint, canonicalKind } from './provider-kinds.mjs';
+import { foundryBaseUrl, foundryGooseEndpoint, isV1Endpoint, kindMeta, piAzureKeyEnvName, piAzureProviderKey, providerEnvKey, providerGooseId, providerLabel, providerEndpointKey, canonicalEndpoint, canonicalKind, scopedKeyEnvName } from './provider-kinds.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 // Keep this module dependency-free apart from node/providers so it can be used
@@ -48,7 +48,7 @@ export const ADAPTERS = {
     supports: ['native', 'openrouter', 'azure-foundry', 'opencode-go', 'sumopod'],
     experimental: [],
     writes: 'opencode config + env',
-    note: 'Foundry is registered as an OpenAI-compatible provider in opencode.json; the key comes from AZURE_FOUNDRY_API_KEY.'
+    note: 'Foundry is registered as an OpenAI-compatible provider in opencode.json and reads its key from a provider-specific environment variable.'
   },
   cline: {
     id: 'cline',
@@ -140,10 +140,19 @@ function codexBaseUrl(provider) {
   return base;
 }
 
+function scopedBindingKeyEnvName(provider) {
+  const name = scopedKeyEnvName(provider);
+  // The registry persists the kind's default in auth.envKey even when no override was supplied.
+  if (name && name === kindMeta(provider.kind).envKey) {
+    return scopedKeyEnvName({ id: provider.id, kind: provider.kind });
+  }
+  return name;
+}
+
 export function codexProfile(provider, { model = '', home = process.env.HOME } = {}) {
   const slug = codexProfileSlug(provider);
   const meta = kindMeta(provider.kind);
-  const envKey = providerEnvKey(provider);
+  const envKey = scopedBindingKeyEnvName(provider) || providerEnvKey(provider);
   const wire = provider.wireApi || meta.codexWireApi || 'responses';
   const v1 = isV1Endpoint(provider.endpoint || provider.baseUrl);
   const apiVersion = v1 ? '' : (provider.apiVersion || (provider.kind === 'azure-openai' ? '2025-04-01-preview' : ''));
@@ -341,7 +350,7 @@ export function opencodeConfig(raw, provider, { model = '', home = process.env.H
     options: {
       ...(prior.options || {}),
       baseURL: cfg.baseUrl(provider),
-      apiKey: `{env:${cfg.envKey}}`
+      apiKey: `{env:${scopedBindingKeyEnvName(provider) || cfg.envKey}}`
     },
     models
   };
@@ -484,8 +493,10 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
     : canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || meta.baseUrl);
   if (provider.kind === 'azure-openai') endpoint = azureOpenAIResourceRoot(endpoint);
   if (endpoint) out[providerEndpointKey(provider)] = endpoint;
-  if (keyValue) out[providerEnvKey(provider)] = keyValue;
-  else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;
+  if (keyValue || keyFile) {
+    const scoped = agentId === 'codex' || agentId === 'opencode' ? scopedBindingKeyEnvName(provider) : '';
+    out[scoped || providerEnvKey(provider)] = keyValue || `$(cat "${keyFile}" 2>/dev/null)`;
+  }
   if (provider.kind === 'azure-foundry' && model) out.AZURE_FOUNDRY_MODEL = model;
   if (provider.apiVersion && !isV1Endpoint(provider.endpoint)) {
     if (provider.kind === 'azure-foundry') out.AZURE_FOUNDRY_API_VERSION = provider.apiVersion;
