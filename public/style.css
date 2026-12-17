@@ -4691,8 +4691,12 @@ html[data-theme="light"] .role-status .apply-warning{
 .role-override-row input:focus-visible,.role-override-row button:focus-visible{
   outline:2px solid var(--selection);outline-offset:2px;
 }
+.role-override-hint{margin:0;font-size:11px;line-height:1.4;color:var(--text-secondary)}
 :is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .role-override{
   background-color:var(--surface-2);border-top-color:var(--line);
+}
+:is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .role-override-hint{
+  color:var(--text-secondary);
 }
 html[data-theme="light"] .role-override-row input{
   background-color:var(--input-bg);color:var(--input-color);border-color:var(--line);
