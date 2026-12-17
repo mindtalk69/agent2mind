@@ -1,4 +1,4 @@
-# Task: hint and keyboard flow in the "Apply with override" box
+# Task: role editor polish: override box hint and keyboard flow, stale chip follows the current selection
 
 Type: ui
 
@@ -25,6 +25,8 @@ Files:
 
 ## Scope
 - In scope:
+  - (B) Stale chip follows the selection. `staleChipHTML(id, kind, index)` in `public/roles.js` (added by the merged stale-entries UI task) matches by saved slot only, so after the operator changes the primary or a fallback to a valid entry the chip stays until save and reload. Pass the control's CURRENT provider and model to it and render the chip only while they equal the stale entry's `provider` and `model`. Cover the primary re-render in the provider-change handler and the fallback rows. Also reset `state.stale` to `{}` when a `/api/roles` response lacks `stale`, so old flags cannot survive a load.
+  - (A) Override box, as below.
   - `public/roles.js` `setApplyOverrideForm(id, show)` (around line 1665): when `show` is true,
     - give the input `placeholder="Why apply without JEV? Type a reason, then press Enter"`;
     - add a one-line hint paragraph `<p class="role-override-hint" id="apply-override-hint-<id>">JEV did not confirm this change. Your reason is recorded with the role. Tab to the field, type, press Enter to apply.</p>` and set `aria-describedby` on the input to that id (escape the id with the existing `esc`);
@@ -35,6 +37,7 @@ Files:
   - `src/`, `public/app.js`, CSS files (reuse existing classes; if `role-override-hint` needs styling, report it instead of editing CSS), the override request payload, the table view
 
 ## Acceptance criteria
+- [ ] (B) After changing a stale primary or fallback to a registered entry the chip is gone; changing it back to the stale entry shows the chip again; a response without `stale` clears old flags
 - [ ] The override input has the placeholder and `aria-describedby` pointing at the hint paragraph, which is in the DOM next to it
 - [ ] Focus moves to the input when the form appears; nothing steals focus when it is hidden
 - [ ] Submitting with Enter and the button still send the same override request as before
