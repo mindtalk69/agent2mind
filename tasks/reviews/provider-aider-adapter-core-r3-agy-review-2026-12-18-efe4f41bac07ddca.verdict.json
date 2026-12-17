@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "provider-aider-adapter-core-r3",
+  "base": "230594cad7cb4440b3eb7396c4cdf03bd5ca5858",
+  "head": "e8efb0669c330c5363130ebc353086e484ae63a8",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/provider-adapters.mjs",
+      "line": 476,
+      "summary": "providerEnv sets OPENAI_API_BASE and OPENAI_BASE_URL even if foundryBaseUrl returns an empty string.",
+      "details": "In the aider branch of providerEnv, out.OPENAI_API_BASE and out.OPENAI_BASE_URL are assigned unconditionally rather than guarded with `if (base)` as in the adjacent qwen branch (line 484).\nRegistry validation requires endpoint for azure-foundry providers, so registered providers are unaffected; adding `if (base)` would prevent empty-string exports if called directly with an incomplete provider object."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/provider-adapters.mjs",
+      "line": 586,
+      "summary": "aiderConfig ignores the model option passed from providerConfigChange and preserves comments inside an emptied set-env block.",
+      "details": "providerConfigChange passes `{ model, home }` to aiderConfig, which only destructures `{ home }` (harmless).\nWhen all list items under `set-env:` are removed, `aiderConfig` drops the `set-env:` header line while leaving any comment or blank lines inside that block intact, matching the byte-identical comment preservation requirement."
+    }
+  ],
+  "checks": [
+    "git diff --stat 230594cad7cb4440b3eb7396c4cdf03bd5ca5858 e8efb0669c330c5363130ebc353086e484ae63a8 -> only src/provider-adapters.mjs, test/aider-config.test.mjs, test/provider-adapters.test.mjs, and test/provider-registry.test.mjs modified",
+    "node --test test/provider-adapters.test.mjs test/provider-registry.test.mjs test/aider-config.test.mjs -> 70/70 passed",
+    "node --check src/provider-adapters.mjs -> passed (exit 0)",
+    "npm test -> 3053/3053 passed (0 failed, 0 skipped)"
+  ],
+  "unverified": [
+    "Live aider CLI invocation against an Azure Foundry /openai/v1 deployment with real vault credentials",
+    "Live Apply against a real ~/.aider.conf.yml or ~/.config/agent2mind/env.sh (only temp-dir and fixture-string tests ran)",
+    "End-to-end bin/agent-project dispatch test specifically exercising an aider + azure-foundry lane (verified by code inspection of bin/agent-project and src/discovery.mjs)"
+  ],
+  "notes": "Accepting provider-aider-adapter-core-r3 after reviewing the diff between 230594cad7cb4440b3eb7396c4cdf03bd5ca5858 and e8efb0669c330c5363130ebc353086e484ae63a8 and surrounding callers (bin/agent-project, src/provider-registry.mjs, src/provider-apply.mjs, src/strategy.mjs, src/discovery.mjs).\nAll acceptance criteria and scope constraints are met: ADAPTERS.aider restricts support to native and experimental azure-foundry; agentModelFlag prefixes openai/ for azure-foundry without double-prefixing; providerEnv exports OPENAI_API_KEY (vault reference or passed keyValue), OPENAI_API_BASE, and OPENAI_BASE_URL using foundryBaseUrl; aiderConfig surgically removes only conflicting AZURE_API_* and OPENAI_* set-env block items, drops an emptied set-env: header, preserves other lines/comments/CRLF, and is idempotent; no literal keys or out-of-scope files were touched."
+}
