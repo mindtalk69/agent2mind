@@ -659,7 +659,7 @@ const FAILURE_RULES = [
   // "unauthorized" alone is ambiguous: a reviewer's "unauthorized disclosure" is not a login failure.
   // Count it only next to a status/error marker (HTTP 401 Unauthorized, {"error":"Unauthorized"}).
   ['auth', /\b401\b|unauthenticated|(?:\b40[13]\b|status|http|error|code)\W{0,20}unauthori[sz]ed|\bunauthori[sz]ed\W{0,10}(?:error|request|status)|invalid api key|please (re-?)?log ?in|login required|authentication failed/i],
-  ['credits', /(?<=\b(?:(?:http[_ -]?)?status(?:[_ -]?code)?|(?:http(?:\/\d(?:\.\d)?)?|error|code|errcode|openrouter)(?:[_ -]code)?)["':= \t]{1,12})402\b|(?<=\bhttperror\()402\b|\b402(?= payment required\b)|insufficient[ _](credits|funds|balance|quota)|payment required|out of credits|\b(?:billing (?:hard limit|details)|check your billing|billing_not_active)\b|exceeded your current quota|credit balance|quota_balance_exhausted|usage balance exhausted|month allocated quota exceeded|(?:code|error|errcode|status)\W{0,12}20097\b/i],
+  ['credits', /(?<=\b(?:(?:http[_ -]?)?status(?:[_ -]?code)?|(?:http(?:\/\d(?:\.\d)?)?|error|code|errcode|openrouter)(?:[_ -]code)?)["':= \t]{1,12})402\b|(?<=\bhttperror\()402\b|\b402(?= payment required\b)|insufficient[ _](credits|funds|balance|quota)|payment required|\b(?:credits? exhausted|out of credits|purchase add-on packs|no credits|credit balance|billing (?:hard limit|details)|check your billing|billing_not_active)\b|exceeded your current quota|quota_balance_exhausted|usage balance exhausted|month allocated quota exceeded|(?:code|error|errcode|status)\W{0,12}20097\b/i],
   ['model', /\bmodel[ \t]+[^\r\n]{0,100}?\b(?:not found|does not exist|is not supported)\b|\b(?:unknown|invalid) model\b|\bfunction tools with reasoning_effort are not supported\b/i],
   ['context', /context (length|window)( exceeded| is too| too)|maximum context|prompt is too long|too many tokens|max_tokens .{0,40}(exceed|too large)|input too long/i],
   ['rate_limit', /\b429\b|rate.?limit|too many requests|usage limit|at capacity|overloaded|limit resets|frequency limit|quota_token_limit/i],
@@ -673,13 +673,13 @@ const FENCE_MARKER = /^(`{3,}|~{3,})(.*)$/;
 const QUESTION_LOG_NOISE = /^(?:$|hook:|tokens used$|[-+]?\d+(?:,\d{3})*(?:\.\d+)?$)/i;
 const STOP_PHRASE = /\b(?:may i|should i|do you want me to|please confirm|i stopped|stopped as instructed|blocked by the file allowlist|outside (?:the )?(?:allowed )?files|awaiting (?:your )?(?:answer|decision|confirmation))\b/i;
 
-function providerLogBlocks(text) {
+function providerLogBlocks(text, skipLine = () => false) {
   const blocks = [];
   let lines = [];
   let fence = '';
   for (const line of text.split('\n')) {
     const marker = FENCE_MARKER.exec(line.trim());
-    if (!fence && !marker && !QUOTED_PROVIDER_LINE.test(line)) {
+    if (!fence && !marker && !QUOTED_PROVIDER_LINE.test(line) && !skipLine(line)) {
       lines.push(line);
       continue;
     }
@@ -740,12 +740,15 @@ export function classifyFailure({ log = '', exitCode = null, commits = null, orp
       : text;
     let signal = at(re, source);
     if (!signal) continue;
-    if (cls === 'credits' && task) {
-      // A failed test can print provider errors as fixtures or assertion values.
-      const line = providerBlocks.flatMap((block) => block.split('\n'))
-        .find((line) => !TEST_OUTPUT_RULE.test(line) && re.test(line));
-      if (!line) return { class: 'task', signal: task, exitCode, commits };
-      signal = at(re, line);
+    if (cls === 'credits') {
+      // Tests can print provider errors as fixtures or assertion values.
+      const block = providerLogBlocks(text, (line) => TEST_OUTPUT_RULE.test(line) || TEST_SOURCE_RULE.test(line))
+        .find((block) => re.test(block));
+      if (!block) {
+        if (task) return { class: 'task', signal: task, exitCode, commits };
+        continue;
+      }
+      signal = at(re, block);
     }
     const out = { class: cls, signal, exitCode, commits };
     if (cls === 'rate_limit') {
