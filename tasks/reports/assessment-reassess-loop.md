@@ -102,12 +102,27 @@ The first three cases below failed on `main` (`1626808`). The guard cases alread
 
 At 200 qualified jobs, median steady tick time was **5.59 → 5.53 ms** for a matching snapshot and **5.62 → 5.61 ms** for a divergent snapshot. The benchmark used Node v22.23.3, 20 fixture agents, four lanes, on-disk fleet reads, and a temporary journal for each version. Each median covers 401 interleaved ticks per version after 50 warm-up ticks. Both versions ran zero steady-state eligibility checks in either scenario.
 
+### M1 closed
+
+The supervisor checks pins by agent and proposal lane. Any pin among matching lanes governs. Older proposals without a lane name use all lanes for the agent. The supervisor builds the lookup once per fleet hash per tick.
+
+All five cases pass with the fix. Cases 1, 3, and 4 failed against `main` (`afaa543`).
+
+1. Unpinned core reassesses inside the cooldown when listed before pinned review.
+2. Unpinned core reassesses inside the cooldown when listed after pinned review.
+3. Pinned review skips the model-switch check when listed before unpinned core.
+4. A legacy proposal without a lane name uses the pin on a mixed agent.
+5. Removing the fleet pin enables model-switch reassessment on the new fleet hash.
+
+At 200 qualified jobs, median steady tick time was **5.83 → 5.68 ms** for a matching capability hash and **5.77 → 5.54 ms** after a current-model switch on an agent with pinned review and unpinned core lanes. The benchmark used Node v22.23.3, 20 fixture agents, four lanes, on-disk fleet reads, and identical copies of a temporary journal. Each median covers 601 interleaved ticks per version after 80 warm-up ticks. In each scenario the patch avoided 200 eligibility checks during warm-up, and both versions ran zero eligibility checks during measurement.
+
+The syntax check and all three focused suites passed. The assessment suite passed 277 tests and `npm test` passed 2,971 tests.
+
 ## Known limits accepted at merge (orchestrator, 2026-12-16, agy fix1 re-check: accept)
 - N1 (note): within one unchanged qualified run the memo keeps one small entry per distinct hash key until the 6-hour TTL reassessment; it has no size cap.
 - N2 (note): `previousWait` is written transiently on queued records and stripped in `report()`; a terminal path that bypasses `report()` (advisory review dispatch failure via `saveRun`) could leave it on the saved record.
 - Not verified: two live supervisor daemon processes on one shared `assessments.jsonl` (dual in-process stores and file-replacement probes were used).
 
 ## Known limits accepted at merge of the S1 follow-up (orchestrator, 2026-12-17, agy review: accept)
-- M1 (should-fix, deferred): the unpinned-lane test keys the fleet pins by `lane.agent` only (`fleetPins` in `tick()`), while proposals carry a lane name. For an agent with two lanes, one pinned and one not, the last lane wins: a missed model switch when the unpinned lane comes first (the job keeps its proposal until the 5-minute cooldown ends), or one extra memoized check when the pinned lane comes first. Fix when needed: key the pin map by agent and lane name and look it up with `proposal.lane`.
 - A fleet file whose `lanes` is a literal JSON `null` throws at `src/assessment.mjs` line 875; this predates the follow-up.
 - Not verified: two live supervisor daemons on one shared `assessments.jsonl`.

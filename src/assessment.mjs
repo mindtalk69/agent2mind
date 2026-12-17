@@ -2970,10 +2970,24 @@ export function createAssessor(overrides = {}) {
               const fleetKey = fleet.hash ?? fleet;
               let pins = fleetPins.get(fleetKey);
               if (!pins) {
-                pins = new Map(fleet.lanes.map((lane) => [lane.agent, lane.model]));
+                pins = new Map();
+                for (const lane of fleet.lanes) {
+                  let agentPins = pins.get(lane.agent);
+                  if (!agentPins) {
+                    agentPins = { pinned: false, byLane: new Map() };
+                    pins.set(lane.agent, agentPins);
+                  }
+                  // Any pin governs across duplicate lane names and for legacy proposals without a lane.
+                  const pinned = !!lane.model;
+                  agentPins.pinned ||= pinned;
+                  agentPins.byLane.set(lane.lane, pinned || agentPins.byLane.get(lane.lane) === true);
+                }
                 fleetPins.set(fleetKey, pins);
               }
-              if (pins.has(proposal.agent) && !pins.get(proposal.agent)) lossReason = 'model-switched';
+              const agentPins = pins.get(proposal.agent);
+              const namedLane = typeof proposal.lane === 'string' && proposal.lane !== '';
+              const pinned = namedLane ? agentPins?.byLane.get(proposal.lane) : agentPins?.pinned;
+              if (pinned === false) lossReason = 'model-switched';
             }
           }
           const checkAvailability = !!lossReason || (capsChanged && !coolingDown);
