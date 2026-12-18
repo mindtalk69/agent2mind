@@ -81,3 +81,26 @@ npm test
 git diff --stat main...HEAD -- public/run-tree-model.js public/run-tree-layout.js public/arch-motion.js public/arch-fx.js public/style.css public/tokens.css src data | tail -1
 ```
 The last command must print nothing.
+
+## RTM2 worker report
+
+The Run Tree now uses RTM1's fitted org-chart layout, Architecture provider logos, full and
+compact attempt buttons, and rounded links. A compact button exposes its full panel on hover
+or focus. The picker, summary, inspector, Needs-you dialog, and manual branch controls use the
+existing data. Reviewers remain reachable when a worker branch is folded. Run Tree fits its own
+viewport, so Architecture camera controls are hidden in this view.
+
+GSAP draws and retracts links, drops and moves panels, flashes failures, settles completed
+attempts in place, and lifts stopped attempts. Active links carry one packet each. Updates
+clear prior tweens and retain packet progress on links that stay active. Reduced motion,
+hidden tabs, and missing GSAP use the final static state. The controller refits on resize and
+disconnects its observer and stops packet loops on destroy.
+
+- Both requested syntax checks passed.
+- The four focused suites passed all 87 tests.
+- The full `npm test` passed all 3,070 tests with localhost access. The restricted run hit
+  sandbox denials on loopback and subprocess tests.
+- `git diff --check` passed. The requested excluded-path diff was empty, and the working
+  tree has no edits to those paths. No dependency was added.
+
+Nothing was seen in a browser. Rendered layout and motion are unchecked in both dark and light themes.

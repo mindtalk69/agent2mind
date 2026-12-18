@@ -4,10 +4,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import '../public/run-tree-model.js';
+import '../public/run-tree-layout.js';
 import '../public/run-tree-view.js';
 
 const M = globalThis.RUN_TREE_MODEL;
 const V = globalThis.RUN_TREE_VIEW;
+const L = globalThis.RUN_TREE_LAYOUT;
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
@@ -95,23 +97,21 @@ function fixtureTree(overrides = {}) {
 
 test('run-tree module exposes pure helpers and a controller factory', () => {
   for (const key of ['esc', 'toneClass', 'statusGlyph', 'formatElapsed', 'formatCost',
-    'costSummaryLabel', 'nodeHasKids', 'nodeById', 'nodesForTask', 'orphanTaskIds', 'columnsFor',
-    'hiddenCountFor', 'visibleNodes', 'firstMatch', 'renderTree', 'renderSummary',
+    'costSummaryLabel', 'nodeHasKids', 'nodeById', 'nodesForTask', 'orphanTaskIds', 'renderPanel', 'linkPath',
+    'hiddenCountFor', 'firstMatch', 'renderTree', 'renderSummary',
     'renderObjective', 'renderEdges', 'attemptInspector', 'cardLabel', 'createController']) {
     assert.equal(typeof V[key], 'function', key);
   }
 });
 
-test('two parallel branches render side by side with the decision marked Needs you', () => {
+test('parallel root attempts share a tier below the orchestrator and Needs you is marked', () => {
   const tree = fixtureTree();
-  const laid = V.columnsFor(tree);
-  assert.equal(laid.columns.length, 2, 'task-a (+child+review) and task-b are two columns');
-  assert.deepEqual(laid.columns[0].tasks, ['task-a', 'task-c']);
-  assert.deepEqual(laid.columns[1].tasks, ['task-b']);
-  assert.deepEqual((laid.columns[0].reviews || []).map((n) => n.id), ['task-r#1']);
-
+  const layout = L.orgLayout(tree);
+  assert.equal(layout.boxes['task-a#1'].y, layout.boxes['task-b#1'].y);
+  assert.ok(layout.boxes['task-a#1'].y > layout.root.y);
   const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
-  assert.equal((out.match(/data-rt-col=/g) || []).length, 2, 'two branch columns in the markup');
+  assert.match(out, /data-rt-orch="orchestrator"/);
+  assert.match(out, /data-rt-panel="task-b#1"/);
   assert.ok(out.includes('Needs you'), 'operator-decision card carries the words, not colour alone');
   assert.ok(out.includes('data-rt-node="task-b#1"'), 'decision card renders');
   assert.ok(out.includes('aria-label="Needs you:'), 'accessible name starts with "Needs you:"');
@@ -153,7 +153,7 @@ test('collapsing a branch keeps summary totals identical; reopen restores histor
   assert.ok(collapsed.includes('aria-label="Show 1 sub-agent of agy"'), 'accessible name carries the worker count and the current owner, not the retry predecessor');
   assert.ok(collapsed.includes('+1 >'), 'folded toggle reads like the reference');
   assert.ok(before.includes('1 v'), 'open toggle reads like the reference');
-  assert.ok(collapsed.includes('class="rt-kids" hidden'), 'descendants hide behind the hidden container');
+  assert.ok(!collapsed.includes('data-rt-node="task-c#1"'), 'collapsed descendants leave layout');
   assert.ok(collapsed.includes('data-rt-node="task-a#1"'), 'branch root attempts stay');
   assert.ok(collapsed.includes('data-rt-node="task-a#2"'), 'branch root attempts stay');
   // Summary tiles come from tree.summary, never the visible DOM.
@@ -203,7 +203,7 @@ test('an orphan task groups under the objective with no connector invented', () 
   assert.equal(orphan.parentId, 'plan-demo-pricing', 'attached straight to the objective');
   assert.ok(V.orphanTaskIds(tree).has('task-o'), 'model warning marks it parent-not-recorded');
   const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
-  assert.ok(out.includes('data-rt-col="task-o"'), 'orphan gets its own column under the objective');
+  assert.ok(out.includes('data-from="orchestrator" data-to="task-o#1" data-kind="root"'), 'orphan hangs directly under the objective');
   assert.ok(out.includes('parent not recorded'), 'orphan label shown, lineage never guessed');
   const orphanEdges = (tree.edges || []).filter((e) => e.from === 'task-o#1' || e.to === 'task-o#1');
   assert.deepEqual(orphanEdges, [], 'no connector invented for the orphan');
@@ -245,7 +245,7 @@ test('the switcher accepts runtree and the other four views keep working', () =>
   }
   assert.match(css, /#arch-world\[data-fleet-view="runtree"\]/, 'runtree hides the agent grid');
   assert.match(css, /\.rt-card/, 'attempt cards styled');
-  assert.match(css, /@media \(max-width:559px\)/, 'narrow layout stacks below 560px');
+  assert.match(css, /@media \(max-width:559px\)/, 'shared narrow layout rules remain');
   assert.match(css, /prefers-reduced-motion/, 'reduced motion respected');
 });
 
@@ -322,25 +322,6 @@ function fnExpr(fnSrc) {
 }
 
 // Balanced-<div> scan: returns the full element starting at `openIdx`.
-function divBlock(html, openIdx) {
-  const re = /<\/?div\b[^>]*>/g;
-  re.lastIndex = openIdx;
-  let depth = 0;
-  let m;
-  while ((m = re.exec(html))) {
-    depth += m[0][1] === '/' ? -1 : 1;
-    if (depth === 0) return html.slice(openIdx, re.lastIndex);
-  }
-  assert.fail('unbalanced div block');
-  return '';
-}
-
-function hiddenKidsBlock(collapsedHtml) {
-  const openIdx = collapsedHtml.indexOf('<div class="rt-kids" hidden>');
-  assert.ok(openIdx >= 0, 'collapsed markup keeps a hidden kids container');
-  return divBlock(collapsedHtml, openIdx);
-}
-
 // Text of one branch's own fold toggle (not the root fold-all control,
 // which carries data-rt-toggle-all and its own count).
 function taskToggleText(html, taskId) {
@@ -411,111 +392,63 @@ test('B1: one activation through both production handlers toggles exactly once',
 // counted and never hide: they render at column level outside every
 // collapsible container, so no counted card may sit outside the hidden
 // block and no reviewer may sit inside it.
-test('B2: collapsed cards hide inside the counted container', () => {
-  assert.match(css, /\.rt-kids\[hidden\]\s*\{[^}]*display\s*:\s*none/, 'hidden kids leave layout');
+test('collapse removes exactly the counted worker panels and their links', () => {
   const tree = fixtureTree();
   const count = V.hiddenCountFor(tree, 'task-a');
-  assert.equal(count, 1, 'toggle counts worker children only, never reviewers');
-  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
-  const label = shut.match(/aria-label="Show (\d+) sub-agents? of [^"]+"/);
-  assert.ok(label, 'toggle names its worker count');
-  assert.equal(Number(label[1]), count, 'toggle count equals hidden cards');
-  const block = hiddenKidsBlock(shut);
-  const inBlock = block.match(/data-rt-node="[^"]+"/g) || [];
-  assert.equal(inBlock.length, count, 'every counted card sits inside the hidden container');
-  assert.ok(block.includes('data-rt-node="task-c#1"'), 'child attempt hides with the branch');
-  assert.ok(!block.includes('data-rt-node="task-r#1"'), 'reviewer never hides with the branch');
-  assert.ok(shut.includes('data-rt-node="task-r#1"'), 'reviewer stays rendered while the branch folds');
+  assert.equal(count, 1, 'toggle counts worker children only');
+  const open = V.renderTree(tree);
+  const shut = V.renderTree(tree, { collapsed: { 'task-a': true } });
+  const panels = (markup) => [...markup.matchAll(/data-rt-node="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(panels(open).filter((id) => !panels(shut).includes(id)), ['task-c#1']);
+  assert.ok(!shut.includes('data-to="task-c#1"'));
   assert.ok(shut.includes('reviews task-a#2'), 'reviewer keeps its recorded target link');
 });
 
-// B3: the recorded review edge task-a#2 -> task-r#1 crosses task-c#1 at
-// desktop width. Connectors must route through the column gutters (or
-// around any card the straight elbow would cross). Boxes below mirror the
-// fixture at 1200px: two 240px columns, 16px gutter, 120px cards.
-test('B3: recorded connectors detour around unrelated cards', () => {
-  assert.equal(typeof V.routeConnector, 'function', 'pure edge router exists');
-  assert.equal(typeof V.sampleEdgePath, 'function', 'path sampler exists');
-  const boxes = [
-    { id: 'task-a#1', left: 24, top: 80, right: 264, bottom: 200 },
-    { id: 'task-a#2', left: 24, top: 208, right: 264, bottom: 328 },
-    { id: 'task-c#1', left: 24, top: 336, right: 264, bottom: 456 },
-    { id: 'task-r#1', left: 24, top: 464, right: 264, bottom: 584 },
-    { id: 'task-b#1', left: 280, top: 80, right: 520, bottom: 200 }
-  ];
-  const from = { id: 'task-a#2', x: 144, bottom: 328 };
-  const to = { id: 'task-r#1', x: 144, top: 464 };
-  const d = V.routeConnector(from, to, boxes, { width: 1200 });
-  assert.ok(/^M-?\d+ -?\d+/.test(d), 'router returns a path, got ' + d);
-  const pts = V.sampleEdgePath(d, 4);
-  assert.ok(pts.length > 2, 'path samples densely');
-  for (const p of pts) {
-    for (const b of boxes) {
-      if (b.id === from.id || b.id === to.id) continue;
-      const inside = p.x > b.left + 1 && p.x < b.right - 1 && p.y > b.top + 1 && p.y < b.bottom - 1;
-      assert.ok(!inside, 'path stays out of ' + b.id + ' at (' + Math.round(p.x) + ',' + Math.round(p.y) + ')');
-    }
+test('root, parent, retry and review links connect panel centers with rounded orthogonal paths', () => {
+  const layout = L.orgLayout(fixtureTree());
+  const markup = V.renderEdges(layout);
+  const paths = [...markup.matchAll(/data-from="([^"]+)" data-to="([^"]+)" data-kind="([^"]+)" class="([^"]+)" d="([^"]+)"/g)];
+  const kinds = new Set();
+  for (const [, from, to, kind, classes, d] of paths) {
+    const a = from === 'orchestrator' ? layout.root : layout.boxes[from];
+    const b = layout.boxes[to];
+    kinds.add(kind);
+    assert.ok(d.startsWith(`M${a.x + a.w / 2} ${a.y + a.h} `), d);
+    assert.ok(d.endsWith(` V${b.y}`), d);
+    if (a.x + a.w / 2 !== b.x + b.w / 2) assert.ok(d.includes(` ${b.x + b.w / 2} `), d);
+    assert.equal(d.includes(' Q'), a.x + a.w / 2 !== b.x + b.w / 2);
+    assert.equal(classes.includes('is-dashed'), kind === 'retry' || kind === 'review');
   }
-  // An edge with a clear lane keeps the simple two-bend elbow.
-  const clear = V.routeConnector(
-    { id: 'task-b#1', x: 400, bottom: 200 },
-    { id: 'task-z', x: 400, top: 320 },
-    boxes, { width: 1200 });
-  assert.equal(clear, 'M400 200 L400 260 L400 260 L400 320', 'clear lane keeps the straight elbow');
+  assert.deepEqual(kinds, new Set(['root', 'parent', 'retry', 'review']));
+  assert.equal(V.linkPath({ x: 0, y: 0, w: 20, h: 20 }, { x: 0, y: 60, w: 20, h: 20 }), 'M10 20 V60');
 });
 
-test('B3: connector layout uses tree-local coordinates at every camera scale', () => {
-  const tree = fixtureTree();
-  const boxes = [
-    { id: 'task-a#1', left: 20, top: 100, right: 260, bottom: 210 },
-    { id: 'task-a#2', left: 20, top: 230, right: 260, bottom: 320 },
-    { id: 'task-c#1', left: 20, top: 340, right: 260, bottom: 430 },
-    { id: 'task-r#1', left: 276, top: 340, right: 516, bottom: 430 },
-    { id: 'task-b#1', left: 532, top: 100, right: 772, bottom: 190 }
-  ];
-
-  for (const { scale, width } of [{ scale: 1, width: 1200 }, { scale: 0.63, width: 1200 }, { scale: 0.63, width: 680 }]) {
-    const cards = boxes.map((b) => ({
-      dataset: { rtNode: b.id },
-      getBoundingClientRect: () => ({
-        left: b.left * scale, top: b.top * scale,
-        width: (b.right - b.left) * scale, height: (b.bottom - b.top) * scale
-      })
-    }));
-    const paths = (tree.edges || []).map((edge) => ({
-      dataset: { from: edge.from, to: edge.to },
-      setAttribute: function (name, value) { this[name] = value; }
-    }));
-    const svg = {
-      querySelectorAll: () => paths,
-      setAttribute: function (name, value) { this[name] = value; }
-    };
-    const root = fakeEl();
-    root.offsetWidth = width;
-    root.offsetHeight = 600;
-    root.getBoundingClientRect = () => ({
-      left: 0, top: 0, width: width * scale, height: 600 * scale
-    });
-    root.querySelectorAll = (sel) => sel === '[data-rt-node]' ? cards : [];
-    root.querySelector = (sel) => sel === '.rt-edges' ? svg : null;
-
-    const ctl = V.createController({ getTree: () => tree });
-    ctl.mount(root);
-    for (const [from, to] of [['task-a#2', 'task-r#1'], ['task-a#2', 'task-c#1']]) {
-      const path = paths.find((p) => p.dataset.from === from && p.dataset.to === to);
-      assert.ok(path && path.d, `${from} -> ${to} path is laid out at scale ${scale}`);
-      for (const point of V.sampleEdgePath(path.d, 0.25)) {
-        const collision = boxes.find((b) => ![from, to].includes(b.id) &&
-          point.x > b.left + 1 && point.x < b.right - 1 &&
-          point.y > b.top + 1 && point.y < b.bottom - 1);
-        assert.ok(!collision, `${from} -> ${to} crosses ${collision && collision.id} at scale ${scale}`);
-      }
+test('full and compact panels render a logo, escaped text and full details on focus or hover', () => {
+  const node = { ...fixtureTree().nodes[0], agent: 'a<&', model: 'm<&', title: 't<&', elapsedMs: 252000 };
+  const box = { x: 0, y: 0, depth: 1, ...L.PANEL };
+  const calls = [];
+  const agentIcon = (agent, model) => {
+    calls.push([agent, model]);
+    return '<svg data-test-logo></svg>';
+  };
+  for (const compact of [false, true]) {
+    for (const icon of [undefined, agentIcon]) {
+      const markup = V.renderPanel(node, { ...box, compact }, { agentIcon: icon });
+      assert.match(markup, /<button[^>]+data-rt-node=/);
+      assert.match(markup, /a&lt;&amp;/);
+      assert.match(markup, /m&lt;&amp;/);
+      assert.match(markup, /t&lt;&amp;/);
+      assert.match(markup, /04:12/);
+      assert.match(markup, new RegExp(`#${node.attempt}<`));
+      assert.match(markup, /rt-org-dot/);
+      assert.doesNotMatch(markup, /[amt]<&/);
+      assert.equal(markup.includes('rt-org-popover'), compact);
+      assert.equal(markup.includes('data-test-logo'), !!icon);
+      assert.equal(markup.includes('>A</span>'), !icon);
     }
-    assert.equal(svg.viewBox, `0 0 ${width} 600`);
-    if (width === 680) assert.ok(!paths.find((p) => p.dataset.from === 'task-a#2' && p.dataset.to === 'task-r#1').d.startsWith('M12 '),
-      '680px local container stays on desktop SVG routing despite the scaled screen width');
-    ctl.destroy();
   }
+  assert.ok(calls.length >= 2);
+  assert.ok(calls.every(([agent, model]) => agent === node.agent && model === node.model));
 });
 
 // B4: the objective header must read the selected project's applied
@@ -956,21 +889,6 @@ test('RT4b: parents show the branch total with a partial label; leaves show thei
   assert.ok(bare.includes('cost <b>branch not recorded</b>'), 'a parent with no recorded costs says so');
 });
 
-test('RT4b fix3 S2: a leaf retry predecessor carries no child-connector dot', () => {
-  const tree = fixtureTree();
-  assert.equal(V.nodeHasKids(tree, V.nodeById(tree, 'task-a#1')), false, 'the failed retry predecessor is a leaf card');
-  assert.equal(V.nodeHasKids(tree, V.nodeById(tree, 'task-a#2')), true, 'the retry successor owns the child task');
-  const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
-  const btnTag = (id) => {
-    const i = out.indexOf(`data-rt-node="${id}"`);
-    assert.ok(i >= 0, `${id} renders`);
-    return out.slice(out.lastIndexOf('<button', i), out.indexOf('>', i));
-  };
-  assert.ok(!btnTag('task-a#1').includes('has-kids'), 'leaf retry predecessor has no child dot');
-  assert.ok(btnTag('task-a#2').includes('has-kids'), 'the branch owner keeps the child dot');
-  assert.ok(btnTag('task-c#1').includes('has-kids') === false, 'the childless leaf has no child dot');
-});
-
 test('RT4b fix3 S3: empty states render only the bare root, no placeholder copy', () => {
   const forbidden = ['No objective recorded', 'Run Tree follows the recorded plans',
     'No recorded objective found', 'No tasks recorded', 'rt-empty'];
@@ -1149,111 +1067,201 @@ function settleInput(childLifecycle, childState) {
   };
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-test('RT4b: settle folds a finished branch on its own; totals, history and selection survive', async () => {
-  const running = M.buildRunTree(settleInput('running', 'running'), { objectiveId: 'o-settle', now: '2026-12-15T10:06:00.000Z' });
-  const done = M.buildRunTree(settleInput('completed', 'completed'), { objectiveId: 'o-settle', now: '2026-12-15T10:06:00.000Z' });
-  assert.deepEqual(V.settleCandidates(running, done), ['task-p'], 'pure detection names the finished branch');
-  assert.deepEqual(V.settleCandidates(done, done), [], 'no transition means no settle');
-
-  const collapsed = {};
-  let current = running;
-  const ctl = V.createController({
-    getTree: () => current,
-    onSelect: () => {},
-    getSelected: () => 'task-k#1',
-    getCollapsed: () => collapsed,
-    onToggle: (id) => { collapsed[id] = !collapsed[id]; },
-    settleMs: 5
+function motionHarness(t, { reduced = false, hidden = false, missing = false } = {}) {
+  const tweens = [];
+  const observers = [];
+  const oldWindow = globalThis.window;
+  const oldDocument = globalThis.document;
+  globalThis.document = { hidden };
+  globalThis.window = {
+    matchMedia: () => ({ matches: reduced }),
+    gsap: missing ? undefined : {
+      to(value, vars) {
+        const tween = {
+          vars, killed: false,
+          kill() { this.killed = true; },
+          advance(progress) {
+            value.progress = progress;
+            vars.onUpdate();
+            if (progress === 1 && vars.repeat !== -1) vars.onComplete?.();
+          }
+        };
+        tweens.push(tween);
+        return tween;
+      }
+    },
+    ResizeObserver: class {
+      constructor(callback) { this.callback = callback; observers.push(this); }
+      observe(el) { this.el = el; }
+      disconnect() { this.disconnected = true; }
+    }
+  };
+  t.after(() => {
+    if (oldWindow === undefined) delete globalThis.window;
+    else globalThis.window = oldWindow;
+    if (oldDocument === undefined) delete globalThis.document;
+    else globalThis.document = oldDocument;
   });
-  ctl.mount(fakeEl());
-  ctl.update(running);
-  assert.ok(!ctl.state.root.innerHTML.includes('is-settling'), 'nothing settles on first paint');
-  current = done;
-  ctl.update(done);
-  assert.ok(ctl.state.root.innerHTML.includes('is-settling'), 'cards fade while the connector retracts');
-  await sleep(30);
-  assert.equal(collapsed['task-p'], true, 'branch folds on its own after the fade');
-  const html = ctl.state.root.innerHTML;
-  assert.ok(html.includes('aria-expanded="false"'), 'toggle reports the fold');
-  assert.ok(html.includes('+1 >'), 'folded toggle reads like the reference');
-  assert.ok(html.includes('data-rt-node="task-p#1"'), 'branch root stays in history');
-  assert.ok(html.includes('data-rt-node="task-k#1"') || html.includes('rt-kids" hidden'), 'child history is kept, hidden');
-  assert.ok(html.includes('is-selected'), 'selection survives the settle');
-  const sum = (h) => h.slice(h.indexOf('rt-summary'), h.indexOf('rt-objective'));
-  assert.equal(sum(html), sum(V.renderTree(done, { selectedId: 'task-k#1', collapsed: {} })), 'summary totals never come from the visible DOM');
-  ctl.destroy();
-});
+  return { tweens, observers };
+}
 
-test('RT4b: settle is immediate and animation-free under reduced motion', async () => {
-  const running = M.buildRunTree(settleInput('running', 'running'), { objectiveId: 'o-settle', now: '2026-12-15T10:06:00.000Z' });
-  const done = M.buildRunTree(settleInput('completed', 'completed'), { objectiveId: 'o-settle', now: '2026-12-15T10:06:00.000Z' });
-  const savedWindow = globalThis.window;
-  globalThis.window = { matchMedia: () => ({ matches: true }) };
-  try {
-    const collapsed = {};
-    const ctl = V.createController({
-      getTree: () => done,
-      onSelect: () => {},
-      getSelected: () => null,
-      getCollapsed: () => collapsed,
-      onToggle: (id) => { collapsed[id] = !collapsed[id]; },
-      settleMs: 5000
-    });
-    ctl.mount(fakeEl());
-    ctl.update(running);
+function motionMount() {
+  const root = fakeEl();
+  const elements = new Map();
+  Object.defineProperty(root, 'innerHTML', {
+    get() { return this.markup; },
+    set(markup) {
+      this.markup = markup;
+      elements.clear();
+      for (const [, name, encoded] of markup.matchAll(/data-rt-(panel|link|mask|packet|fx)="([^"]+)"/g)) {
+        const id = encoded.replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+        const el = fakeEl();
+        el.parentElement = { remove: () => el.remove() };
+        el.style.setProperty = (key, value) => { el.style[key] = value; };
+        el.attributes = {};
+        el.setAttribute = (key, value) => { el.attributes[key] = value; };
+        el.removeAttribute = (key) => { delete el.attributes[key]; };
+        el.remove = () => { el.removed = true; };
+        el.getTotalLength = () => 120;
+        el.getPointAtLength = (x) => ({ x, y: 10 });
+        el.dataset = { ['rt' + name[0].toUpperCase() + name.slice(1)]: id };
+        elements.set(name + ':' + id, el);
+      }
+    }
+  });
+  root.querySelectorAll = (sel) => [...elements].filter(([name]) => sel === '[data-rt-' + name.split(':')[0] + ']')
+    .map(([, el]) => el);
+  return { root, elements };
+}
+
+const settleTree = (lifecycle, state) => M.buildRunTree(settleInput(lifecycle, state), { objectiveId: 'o-settle', now: NOW });
+
+for (const mode of ['reduced', 'hidden', 'missing']) {
+  test(`updates render the final state with animation disabled by ${mode}`, (t) => {
+    const { tweens } = motionHarness(t, { [mode]: true });
+    const running = settleTree('running', 'running');
+    const done = settleTree('completed', 'completed');
+    const { root } = motionMount();
+    const ctl = V.createController({ getTree: () => running, onToggle: () => assert.fail('settle keeps the branch in place') });
+    ctl.mount(root);
     ctl.update(done);
-    assert.equal(collapsed['task-p'], true, 'same end state, folded at once');
-    assert.ok(!ctl.state.root.innerHTML.includes('is-settling'), 'no animation markup under reduced motion');
+    assert.match(root.innerHTML, /is-settled[^>]*data-rt-panel="task-k#1"/);
+    ctl.update({ ...done, nodes: done.nodes.map((n) => n.id === 'task-k#1' ? { ...n, status: 'cancelled' } : n) });
+    assert.doesNotMatch(root.innerHTML, /data-rt-(panel|node)="task-k#1"/);
+    assert.equal(tweens.length, 0);
     ctl.destroy();
-  } finally {
-    if (savedWindow === undefined) delete globalThis.window;
-    else globalThis.window = savedWindow;
-  }
+  });
+}
+
+test('active links keep one packet, resize refits, and destroy kills the loops and disconnects', (t) => {
+  const { tweens, observers } = motionHarness(t);
+  const tree = fixtureTree();
+  const { root, elements } = motionMount();
+  root.clientWidth = 180;
+  const ctl = V.createController({ getTree: () => tree });
+  ctl.mount(root);
+  assert.match(root.innerHTML, /--rt-scale:0\./);
+  assert.equal(observers.length, 1);
+  assert.equal(observers[0].el, root);
+  const active = L.orgLayout(tree).links.filter(({ to }) => L.isActive(V.nodeById(tree, to).status));
+  const packets = () => tweens.filter((tween) => tween.vars.repeat === -1 && !tween.killed);
+  const first = packets();
+  assert.equal(first.length, active.length);
+  assert.equal([...elements.keys()].filter((key) => key.startsWith('packet:')).length, active.length);
+  first[0].advance(.5);
+  assert.equal(elements.get('packet:' + active[0].id).attributes.cx, 60);
+  assert.ok(first.every(({ vars }) => vars.duration >= 1 && vars.duration <= 1.5));
+  ctl.update(tree);
+  assert.ok(first.every((tween) => tween.killed));
+  assert.equal(packets().length, active.length);
+  assert.equal(elements.get('packet:' + active[0].id).attributes.cx, 60, 'a refresh keeps packet progress');
+  root.clientWidth = 3000;
+  observers[0].callback();
+  assert.match(root.innerHTML, /--rt-scale:1[;"]/);
+  assert.equal(packets().length, active.length);
+  ctl.destroy();
+  assert.equal(packets().length, 0);
+  assert.equal(observers[0].disconnected, true);
 });
 
-test('RT4b: a branch containing a Failed attempt never auto-folds', async () => {
-  const tree = fixtureTree();
-  const finished = M.buildRunTree((() => {
-    const input = fixtureInput();
-    input.tasks['task-c'].lifecycle = 'completed';
-    input.tasks['task-c'].state = 'completed';
-    input.tasks['task-c'].endedAt = '2026-12-15T10:09:00.000Z';
-    input.tasks['task-r'].lifecycle = 'completed';
-    input.tasks['task-r'].state = 'completed';
-    input.tasks['task-r'].endedAt = '2026-12-15T10:09:30.000Z';
-    return input;
-  })(), { objectiveId: 'plan-demo-pricing', now: NOW });
-  assert.deepEqual(V.settleCandidates(tree, finished), [], 'failed task-a#1 keeps the branch open');
-  const collapsed = {};
-  const ctl = V.createController({
-    getTree: () => finished,
-    onSelect: () => {},
-    getSelected: () => null,
-    getCollapsed: () => collapsed,
-    onToggle: (id) => { collapsed[id] = !collapsed[id]; },
-    settleMs: 5
-  });
-  ctl.mount(fakeEl());
-  ctl.update(tree);
-  ctl.update(finished);
-  await sleep(30);
-  assert.deepEqual(collapsed, {}, 'no auto-fold while a Failed attempt sits in the branch');
+test('link draw precedes the drop, settle dims in place, and failure flashes once', (t) => {
+  const { tweens } = motionHarness(t);
+  const running = settleTree('running', 'running');
+  const done = settleTree('completed', 'completed');
+  const child = 'task-k#1';
+  const withoutChild = { ...running, nodes: running.nodes.filter((n) => n.id !== child) };
+  const { root, elements } = motionMount();
+  const ctl = V.createController({ getTree: () => withoutChild });
+  ctl.mount(root);
+  let start = tweens.length;
+  ctl.update(running);
+  const draw = tweens.slice(start).find(({ vars }) => vars.duration === .32);
+  const drop = tweens.slice(start).find(({ vars }) => vars.duration === .65 && vars.delay === .32);
+  assert.ok(draw && drop);
+  const edgeId = 'task-p#1>' + child;
+  assert.equal(elements.get('mask:' + edgeId).attributes['stroke-dashoffset'], 1);
+  assert.equal(elements.get('panel:' + child).style.transform, 'translateY(-16px)');
+  draw.advance(1);
+  drop.advance(1);
+  assert.ok(elements.get('mask:' + edgeId).removed);
+  assert.equal(elements.get('panel:' + child).style.opacity, 1);
+
+  start = tweens.length;
+  ctl.update(done);
+  const settle = tweens.slice(start).find(({ vars }) => vars.duration === 1.1);
+  assert.ok(settle);
+  assert.equal(elements.get('panel:' + child).style['--rt-panel-opacity'], 1);
+  settle.advance(1);
+  assert.equal(elements.get('panel:' + child).style['--rt-panel-opacity'], .6);
+  assert.equal(elements.get('fx:' + child).removed, true);
+  assert.match(root.innerHTML, /data-rt-node="task-k#1"/);
+
+  const failed = { ...running, nodes: running.nodes.map((n) => n.id === child
+    ? { ...n, status: 'failed', tone: 'coral', statusLabel: 'Failed' } : n) };
+  start = tweens.length;
+  ctl.update(failed);
+  const flash = tweens.slice(start).find(({ vars }) => vars.duration === .65);
+  assert.ok(flash);
+  assert.match(root.innerHTML, /tone-coral is-failed[^>]*data-rt-panel="task-k#1"/);
+  const ring = elements.get('fx:' + child);
+  ctl.update(failed);
+  assert.ok(flash.killed && ring.removed, 'refresh clears the old effect');
+  assert.ok(!elements.has('fx:' + child), 'unchanged status does not flash again');
   ctl.destroy();
 });
 
-/* RT4b fix B1: the settle fold never fired in the real app. The pure
- * detection works (settleCandidates names the branch), but the app wiring
- * lost the diff two ways: runtreeAfterRender destroyed the controller on
- * every Architecture repaint (world.innerHTML detaches the mount, so the
- * previous painted tree was lost), and mount() followed by update(tree)
- * diffed the new tree against itself. Both compared a tree with itself, so
- * the fold never fired outside stub-driven controller tests. This test goes
- * through the real app functions (runtreeBuild + runtreeAfterRender,
- * evaluated standalone from source) with the exact repro snapshots:
- * snapshot 1 has task-a running with child task-c and reviewer task-r,
- * snapshot 2 turns task-a accepted. */
+test('a stopped panel lifts after its link retracts and remaining panels glide', (t) => {
+  const { tweens } = motionHarness(t);
+  const running = fixtureTree();
+  const child = 'task-b#1';
+  const cancelled = { ...running, nodes: running.nodes.map(n => n.id === child ? { ...n, status: 'cancelled' } : n) };
+  const { root, elements } = motionMount();
+  const ctl = V.createController({ getTree: () => running });
+  ctl.mount(root);
+  const start = tweens.length;
+  ctl.update(cancelled);
+  const fresh = tweens.slice(start);
+  const retract = fresh.find(({ vars }) => vars.duration === .32 && !vars.delay);
+  const lift = fresh.find(({ vars }) => vars.duration === .65 && vars.delay === .32);
+  const glide = fresh.find(({ vars }) => vars.duration === .65 && !vars.delay);
+  assert.ok(retract && lift && glide);
+  const exit = elements.get('panel:' + child);
+  const path = elements.get('link:orchestrator>' + child);
+  const neighbour = elements.get('panel:task-a#1');
+  const oldLeft = neighbour.style.left;
+  assert.ok(path && exit);
+  assert.doesNotMatch(root.innerHTML, /data-rt-node="task-b#1"/, 'exit is outside keyboard navigation');
+  retract.advance(1);
+  assert.equal(path.removed, true);
+  glide.advance(1);
+  assert.notEqual(neighbour.style.left, oldLeft);
+  lift.advance(.5);
+  assert.equal(exit.style.transform, 'translateY(-12px)');
+  assert.equal(exit.style.opacity, .5);
+  lift.advance(1);
+  assert.equal(exit.removed, true);
+  ctl.destroy();
+});
 
 // Repro-shaped snapshots (tasks/reports/run-tree-rt4b-repro/settle.mjs):
 // arrays, no plans, coordination with recorded Hermes/JEV.
@@ -1279,7 +1287,7 @@ function rt4bFixSnap(aRun) {
 // previous mount. NOTE: the eval() calls below are direct calls in this same
 // scope (never aliased or wrapped): only a direct eval closes over these
 // stub consts, so the evaluated production functions see the stubbed globals.
-function rt4bFixWiring(opts = {}) {
+function rt4bFixWiring() {
   const harness = { snap: null };
   const LIVE = {
     scopeTasks: () => harness.snap.tasks,
@@ -1290,7 +1298,9 @@ function rt4bFixWiring(opts = {}) {
   const execCoordinationSummary = () => harness.snap.coordination;
   const archProject = () => null;
   const ARCH_PROJECT = null;
-  const S = {};
+  const S = { scan: { agents: [{ id: 'agy' }] } };
+  const providerOf = (agent, model) => agent.id === 'agy' ? model : 'fallback';
+  const archProviderGlyph = ({ id, provider }) => `<svg data-test-agent="${id}" data-test-provider="${provider}"></svg>`;
   const archSaveView = () => {};
   const selectArchNode = () => { throw new Error('no selection expected'); };
   const archOpenDrawer = () => { throw new Error('no drawer expected'); };
@@ -1311,7 +1321,7 @@ function rt4bFixWiring(opts = {}) {
     querySelector: (sel) => (sel === '#arch-world' ? world : sel === '#arch-root' ? rootEl : null),
     createElement: () => { const el = fakeEl(); el.isConnected = true; return el; }
   };
-  const window = { RUN_TREE_VIEW: V, RUN_TREE_MODEL: M, matchMedia: () => ({ matches: !!opts.reducedMotion }) };
+  const window = { RUN_TREE_VIEW: V, RUN_TREE_MODEL: M, matchMedia: () => ({ matches: false }) };
   const runtreeMod = eval(fnExpr(extractFn(app, 'runtreeMod')));
   const runtreeModelMod = eval(fnExpr(extractFn(app, 'runtreeModelMod')));
   const runtreeResolveOrchestrator = eval(fnExpr(extractFn(app, 'runtreeResolveOrchestrator')));
@@ -1339,182 +1349,36 @@ function rt4bFixWiring(opts = {}) {
   };
 }
 
-test('RT4b fix B1: settle folds through runtreeAfterRender across an Architecture repaint', async () => {
+test('app wiring keeps the controller and agent logo across an Architecture repaint', () => {
   const w = rt4bFixWiring();
   w.harness.snap = rt4bFixSnap(true);
   w.render();
-  assert.ok(w.ctrl, 'app wiring mounts a controller');
-  assert.deepEqual(w.ctrl.state.settling, [], 'first paint never settles');
-  assert.deepEqual(
-    w.ctrl.state.tree.nodes.map((n) => n.id + '=' + n.status).sort(),
-    ['task-a#2=running', 'task-c#1=done', 'task-r#1=done'],
-    'repro snapshot 1 statuses');
-  assert.equal(taskToggleText(w.ctrl.state.root.innerHTML, 'task-a'), '1 v', 'branch open while the owner runs');
   const first = w.ctrl;
-  // renderArchitecture() rebuilds #arch-world between the snapshots.
+  assert.ok(first, 'app wiring mounts a controller');
+  assert.match(first.state.root.innerHTML, /data-test-agent="agy" data-test-provider="gemini-4"/);
   w.repaint();
   w.harness.snap = rt4bFixSnap(false);
   w.render();
-  assert.equal(w.ctrl, first, 'the live controller survives the repaint with its previous tree');
-  assert.deepEqual(
-    w.ctrl.state.tree.nodes.map((n) => n.id + '=' + n.status).sort(),
-    ['task-a#2=accepted', 'task-c#1=done', 'task-r#1=done'],
-    'repro snapshot 2 statuses');
-  assert.deepEqual(w.ctrl.state.settling, ['task-a'], 'the app diff names the finished branch');
-  assert.ok(w.ctrl.state.root.innerHTML.includes('is-settling'), 'cards fade while the connector retracts');
-  assert.equal(taskToggleText(w.ctrl.state.root.innerHTML, 'task-a'), '1 v', 'toggle still open during the fade');
-  await sleep(700);
-  assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'branch folds on its own after the fade');
-  const html = w.ctrl.state.root.innerHTML;
-  assert.equal(taskToggleText(html, 'task-a'), '+1 >', 'folded toggle counts workers only');
-  assert.ok(html.includes('data-rt-node="task-r#1"'), 'reviewer card stays in the tree');
-  const block = hiddenKidsBlock(html);
-  assert.ok(block.includes('data-rt-node="task-c#1"'), 'child hides with the folded branch');
-  assert.ok(!block.includes('data-rt-node="task-r#1"'), 'reviewer stays outside the hidden container');
-  const sum = (h) => h.slice(h.indexOf('rt-summary'), h.indexOf('rt-objective'));
-  assert.equal(sum(html), sum(V.renderTree(w.ctrl.state.tree, { selectedId: null, collapsed: {} })), 'summary totals never come from the visible DOM');
-  w.ctrl.destroy();
-});
-
-test('RT4b fix B1: settle folds at once through the app wiring under reduced motion', () => {
-  const savedWindow = globalThis.window;
-  globalThis.window = { matchMedia: () => ({ matches: true }) };
-  try {
-    const w = rt4bFixWiring({ reducedMotion: true });
-    w.harness.snap = rt4bFixSnap(true);
-    w.render();
-    w.repaint();
-    w.harness.snap = rt4bFixSnap(false);
-    w.render();
-    assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'same end state, folded at once');
-    assert.ok(!w.ctrl.state.root.innerHTML.includes('is-settling'), 'no animation markup under reduced motion');
-    assert.equal(taskToggleText(w.ctrl.state.root.innerHTML, 'task-a'), '+1 >', 'folded toggle counts workers only');
-    assert.ok(w.ctrl.state.root.innerHTML.includes('data-rt-node="task-r#1"'), 'reviewer card stays in the tree');
-    w.ctrl.destroy();
-  } finally {
-    if (savedWindow === undefined) delete globalThis.window;
-    else globalThis.window = savedWindow;
-  }
-});
-
-test('RT4b fix3 S1: a live tick mid-fade does not cancel the settle fold', async () => {
-  const w = rt4bFixWiring();
-  w.harness.snap = rt4bFixSnap(true);
-  w.render();
-  w.repaint();
-  w.harness.snap = rt4bFixSnap(false);
-  w.render();
-  assert.deepEqual(w.ctrl.state.settling, ['task-a'], 'the app diff names the finished branch');
-  assert.ok(w.ctrl.state.root.innerHTML.includes('is-settling'), 'cards fade while the connector retracts');
-  await sleep(100);
-  // A live tick lands 100 ms into the 450 ms fade with no new transition.
+  assert.equal(w.ctrl, first);
+  assert.deepEqual(w.ARCH_UI.runtree.collapsed, {});
+  assert.equal(taskToggleText(w.ctrl.state.root.innerHTML, 'task-a'), '1 v');
+  assert.match(w.ctrl.state.root.innerHTML, /is-settled[^>]*data-rt-panel="task-a#2"/);
   w.afterPaint();
-  assert.deepEqual(w.ctrl.state.settling, ['task-a'], 'the in-flight branch survives the intermediate update');
-  assert.ok(w.ctrl.state.root.innerHTML.includes('is-settling'), 'the fade continues after the tick');
-  assert.equal(taskToggleText(w.ctrl.state.root.innerHTML, 'task-a'), '1 v', 'no snap back to the open toggle');
-  await sleep(600);
-  assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'the branch still ends folded');
-  assert.equal(taskToggleText(w.ctrl.state.root.innerHTML, 'task-a'), '+1 >', 'folded toggle counts workers only');
-  assert.ok(w.ctrl.state.root.innerHTML.includes('data-rt-node="task-c#1"') || w.ctrl.state.root.innerHTML.includes('rt-kids" hidden'), 'child history is kept, hidden');
+  assert.match(w.ctrl.state.root.innerHTML, /data-rt-node="task-c#1"/);
   w.ctrl.destroy();
 });
 
-/* RT4b fix 2 (operator rule, 2026-12-16): only worker attempt cards move.
- * The reviewer stays visible, selectable, focusable and in the roving tab
- * order while its owner's branch folds, and the `+N` toggle counts workers
- * only. A reviewer whose target is itself a folded worker stays visible in
- * the owner's review strip instead of hiding with the child. */
-
-test('RT4b fix2: fold membership and the +N count are workers only', () => {
-  const tree = fixtureTree();
-  assert.deepEqual(
-    V.branchMemberIds(tree, 'task-a').sort(),
-    ['task-a#1', 'task-a#2', 'task-c#1'],
-    'branch members exclude the reviewer');
-  assert.equal(V.hiddenCountFor(tree, 'task-a'), 1, 'the +N count excludes the reviewer');
-  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
-  assert.equal(taskToggleText(shut, 'task-a'), '+1 >', 'folded toggle counts the worker child only');
-  assert.ok(shut.includes('aria-label="Show 1 sub-agent of agy"'), 'accessible name counts the worker child only');
-  const block = hiddenKidsBlock(shut);
-  assert.ok(block.includes('data-rt-node="task-c#1"'), 'worker child hides with the branch');
-  assert.ok(!block.includes('data-rt-node="task-r#1"'), 'reviewer never hides with the branch');
-  assert.ok(shut.includes('data-rt-node="task-r#1"'), 'reviewer stays rendered while the branch folds');
-  assert.ok(shut.includes('reviews task-a#2'), 'reviewer keeps its recorded target link');
-  const visible = V.visibleNodes(tree, { 'task-a': true }).map((e) => e.node.id);
-  assert.ok(visible.includes('task-r#1'), 'reviewer stays in the roving order while the branch folds');
-  assert.ok(!visible.includes('task-c#1'), 'the folded worker leaves the roving order');
-});
-
-test('RT4b fix2: a reviewer of a folded worker stays visible in the owner strip', () => {
+test('a reviewer of a folded child stays visible and its inspector retains the recorded target', () => {
   const input = fixtureInput();
   input.tasks['task-r'].reviewOf = { taskId: 'task-c', attemptId: 'task-c#1' };
   const tree = M.buildRunTree(input, { objectiveId: 'plan-demo-pricing', now: NOW });
-  assert.equal(V.hiddenCountFor(tree, 'task-a'), 1, 'the +N count still excludes the reviewer');
-  const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true } });
-  assert.equal(taskToggleText(shut, 'task-a'), '+1 >', 'folded toggle still counts the worker child only');
-  assert.ok(shut.includes('data-rt-node="task-r#1"'), 'reviewer of the folded child stays rendered');
-  assert.ok(shut.includes('reviews task-c#1'), 'reviewer keeps its link to the folded child');
-  assert.ok(!hiddenKidsBlock(shut).includes('data-rt-node="task-r#1"'), 'reviewer stays outside the hidden container');
-  const visible = V.visibleNodes(tree, { 'task-a': true }).map((e) => e.node.id);
-  assert.deepEqual(visible, ['task-a#1', 'task-a#2', 'task-r#1', 'task-b#1'], 'reviewer keeps its roving stop');
-});
-
-test('RT4b fix2: settle through the app wiring leaves the reviewer rendered, focusable and selectable', async () => {
-  const w = rt4bFixWiring();
-  w.harness.snap = rt4bFixSnap(true);
-  w.render();
-  w.repaint();
-  w.harness.snap = rt4bFixSnap(false);
-  w.render();
-  assert.deepEqual(w.ctrl.state.settling, ['task-a'], 'the app diff still names the finished worker branch');
-  await sleep(700);
-  assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'branch folds on its own after the fade');
-  const html = w.ctrl.state.root.innerHTML;
-  const tree = w.ctrl.state.tree;
-  const collapsed = w.ARCH_UI.runtree.collapsed;
-  assert.ok(html.includes('data-rt-node="task-a#2"'), 'owner attempt stays visible');
-  assert.ok(html.includes('data-rt-node="task-r#1"'), 'reviewer stays rendered after the settle pass');
-  assert.ok(!hiddenKidsBlock(html).includes('data-rt-node="task-r#1"'), 'reviewer stays outside the hidden container');
-  assert.equal(taskToggleText(html, 'task-a'), '+1 >', 'toggle counts the worker child only');
-  assert.equal(V.hiddenCountFor(tree, 'task-a'), 1, 'count excludes the reviewer through the same wiring');
-  const order = V.visibleNodes(tree, collapsed).map((e) => e.node.id);
-  assert.ok(order.includes('task-a#2') && order.includes('task-r#1'), 'owner and reviewer share the roving list, got ' + order.join(','));
-  assert.ok(!order.includes('task-c#1'), 'the folded worker leaves the roving list');
-  const reviewerBtn = new RegExp('<button[^>]*data-rt-node="task-r#1"[^>]*>');
-  const btnMatch = html.match(reviewerBtn);
-  assert.ok(btnMatch, 'reviewer renders as a card button');
-  assert.match(btnMatch[0], /tabindex="-?\d"/, 'reviewer card stays focusable');
-  const reviewer = V.nodeById(tree, 'task-r#1');
-  assert.ok(reviewer, 'reviewer stays selectable from the recorded tree');
-  const evidence = V.attemptInspector(reviewer, tree);
-  assert.ok(evidence.includes('reviews') && evidence.includes('task-a#2'), 'inspector still links the reviewer to its target');
-  const sum = (h) => h.slice(h.indexOf('rt-summary'), h.indexOf('rt-objective'));
-  assert.equal(sum(html), sum(V.renderTree(tree, { selectedId: null, collapsed: {} })), 'summary totals never come from the visible DOM');
-  w.ctrl.destroy();
-});
-
-test('RT4b fix2: settle at once through the app wiring under reduced motion', () => {
-  const savedWindow = globalThis.window;
-  globalThis.window = { matchMedia: () => ({ matches: true }) };
-  try {
-    const w = rt4bFixWiring({ reducedMotion: true });
-    w.harness.snap = rt4bFixSnap(true);
-    w.render();
-    w.repaint();
-    w.harness.snap = rt4bFixSnap(false);
-    w.render();
-    assert.equal(w.ARCH_UI.runtree.collapsed['task-a'], true, 'same end state, folded at once');
-    const html = w.ctrl.state.root.innerHTML;
-    assert.ok(!html.includes('is-settling'), 'no animation markup under reduced motion');
-    assert.ok(html.includes('data-rt-node="task-a#2"'), 'owner attempt stays visible');
-    assert.ok(html.includes('data-rt-node="task-r#1"'), 'reviewer stays visible with no animation');
-    assert.ok(!hiddenKidsBlock(html).includes('data-rt-node="task-r#1"'), 'reviewer stays outside the hidden container');
-    assert.equal(taskToggleText(html, 'task-a'), '+1 >', 'toggle counts the worker child only');
-    w.ctrl.destroy();
-  } finally {
-    if (savedWindow === undefined) delete globalThis.window;
-    else globalThis.window = savedWindow;
-  }
+  assert.equal(V.hiddenCountFor(tree, 'task-a'), 1);
+  const shut = V.renderTree(tree, { collapsed: { 'task-a': true } });
+  assert.equal(taskToggleText(shut, 'task-a'), '+1 >');
+  assert.match(shut, /<button[^>]*data-rt-node="task-r#1"[^>]*tabindex="-?\d"/);
+  assert.ok(!shut.includes('data-rt-node="task-c#1"'));
+  const evidence = V.attemptInspector(V.nodeById(tree, 'task-r#1'), tree);
+  assert.ok(evidence.includes('reviews') && evidence.includes('task-c#1'));
 });
 
 test('RT4b: orchestration panels never fold or leave while workers do', () => {
@@ -1545,7 +1409,7 @@ test('RT4b: orchestration panels never fold or leave while workers do', () => {
     assert.ok(out.includes('reviews task-a#2'), 'reviewer stays linked in the tree');
   }
   const shut = V.renderTree(tree, { selectedId: null, collapsed: { 'task-a': true, 'task-b': true } });
-  const orchRow = shut.slice(shut.indexOf('data-rt-orch-row'), shut.indexOf('rt-cols'));
+  const orchRow = shut.slice(shut.indexOf('data-rt-orch-row'), shut.indexOf('rt-org-viewport'));
   assert.ok(!orchRow.includes('data-rt-toggle="'), 'no branch fold control touches the orchestration row');
   assert.ok(!orchRow.includes(' hidden'), 'orchestration panels are never hidden');
   assert.ok(!orchRow.includes('is-settling'), 'orchestration panels never settle away');
@@ -1556,16 +1420,14 @@ test('RT4b: orchestration panels never fold or leave while workers do', () => {
   assert.ok(bare.includes('not recorded'), 'missing orchestrator model stays honest');
 });
 
-test('RT4b: equal widths — first level sits side by side from 560px', () => {
+test('wide tiers use compact panels and a single fitted chart', () => {
   const tree = fixtureTree();
-  const laid = V.columnsFor(tree);
-  assert.equal(laid.columns.length, 2, 'two first-level branches, side by side');
-  assert.deepEqual(V.rootTaskIds(tree), ['task-a', 'task-b']);
-  const out = V.renderTree(tree, { selectedId: null, collapsed: {} });
-  assert.equal((out.match(/data-rt-col=/g) || []).length, 2, 'one column per first-level task');
-  assert.match(css, /grid-auto-columns:minmax\(240px,1fr\)/, 'columns share equal widths');
-  assert.match(css, /\.rt-card\{[^}]*width:100%/, 'cards fill their equal columns');
-  assert.match(css, /\.rt-orch-row\{[^}]*grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/, 'orchestration row is three equal cards');
-  assert.match(css, /\.rt-orch \.rt-row1\{[^}]*flex-wrap:wrap/, 'status chip wraps below the agent name instead of overlapping it');
-  assert.match(css, /@media \(max-width:559px\)/, 'a single indented column below 560px');
+  tree.edges = [];
+  tree.nodes = Array.from({ length: 7 }, (_, i) => ({ ...tree.nodes[0], id: `attempt-${i}`, taskId: `task-${i}` }));
+  const out = V.renderTree(tree, { viewWidth: 420 });
+  assert.equal((out.match(/is-compact/g) || []).length, 7);
+  assert.equal((out.match(/class="rt-org-chart"/g) || []).length, 1);
+  assert.match(out, /--rt-scale:0\./);
+  assert.ok(html.indexOf('/run-tree-layout.js') < html.indexOf('/run-tree-view.js'));
+  assert.match(html, /href="\/run-tree\.css"/);
 });

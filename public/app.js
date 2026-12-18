@@ -5644,8 +5644,7 @@ function runtreeAfterRender() {
   // previous render is detached. Re-point the live controller at the fresh
   // mount instead of destroying it: the previous painted tree survives, so
   // the update below still diffs snapshot N-1 against snapshot N and the
-  // settle fold can fire. Destroying here lost the diff on every render —
-  // the controller always compared the new tree against itself.
+  // chart can animate between the two snapshots.
   if (RUNTREE_CTRL && !(RUNTREE_CTRL.state && RUNTREE_CTRL.state.root && RUNTREE_CTRL.state.root.isConnected)) {
     try {
       if (typeof RUNTREE_CTRL.remount === 'function') RUNTREE_CTRL.remount(mount);
@@ -5662,10 +5661,13 @@ function runtreeAfterRender() {
         onSelect: (node, opener) => runtreeSelectNode(node, opener),
         getSelected: runtreeGetSelected,
         getCollapsed: runtreeGetCollapsed,
+        agentIcon: (agent, model) => archProviderGlyph({
+          id: agent,
+          provider: providerOf(S.scan?.agents?.find((a) => a.id === agent) || { id: agent }, model)
+        }),
         onToggle: (taskId) => runtreeToggle(taskId)
       });
-      // mount() already paints the current tree: first paint never settles,
-      // and a second update(tree) here would diff the tree against itself.
+      // mount() already paints the current tree.
       RUNTREE_CTRL.mount(mount);
     } catch (err) {
       if (typeof console !== 'undefined') console.warn('Run Tree view unavailable.', err);
