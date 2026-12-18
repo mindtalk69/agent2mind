@@ -63,3 +63,22 @@ npm test
 git diff --stat HEAD~1...HEAD | tail -1
 ```
 The diff stat after your single fix commit must list only the three files above.
+
+## Fix 3 report (2026-12-18)
+- `public/palette.js` only (no change to `public/app.js`): one
+  `MutationObserver` on the body while the palette is open (`childList`,
+  `subtree`, `attributes`, `attributeFilter: ['hidden', 'aria-modal']`).
+  Its callback only reads `otherModalOpen()` and closes quietly (no focus
+  restore) when another modal is visible. Started in `open()`, disconnected
+  in `close()` and `closeQuiet()`; absent `MutationObserver` keeps the
+  focusin behaviour. `open()` refusal and the focusin guard unchanged.
+- `test/palette.test.mjs`: new B1 test (stub observer; modal visible with
+  no focus change closes the palette, focus unmoved, observer disconnected;
+  `close()` disconnects; reopen observes again). Replaced the fix2 test
+  'fix2: the palette and wait traps settle in at most 2 moves' with three
+  fix3 B2 case tests whose stub `focus()` dispatches `focusin`
+  synchronously and fails past 10 calls; the wait `keep` handler is copied
+  verbatim from `public/app.js` `openWaitModal` (lines 10930-10959).
+- Verify: `node --check public/palette.js` clean;
+  `node --test test/palette.test.mjs` 29/29 pass; full `npm test` green.
+- Nothing was checked in a browser.

@@ -43,3 +43,16 @@ node --check public/palette.js
 node --test test/palette.test.mjs
 npm test
 ```
+
+## Fix 2 report (2026-12-18)
+- `public/palette.js` only (no change to `public/app.js`): added `hiddenAbove` / `isModal` /
+  `otherModalOpen` helpers (any `aria-modal="true"` element outside the palette, not inside a
+  `hidden` ancestor), a `closeQuiet()` that hides the palette without restoring focus, a blocked
+  `open()` (returns `false`, focus untouched, including on repeated open while open), and a
+  `focusin` trap that closes quietly instead of pulling focus when another modal is showing.
+- `test/palette.test.mjs`: 4 new tests (blocked `open()`, hidden modal does not block, `focusin`
+  on another modal closes without moving focus, both-traps settle in at most 2 moves using the
+  wait dialog's `keep` handler as written in `public/app.js`).
+- Verify: `node --check public/palette.js` clean; `node --test test/palette.test.mjs` 26/26 pass
+  (22 existing incl. fix 1's + 4 new); `npm test` 3085/3085 pass.
+- Nothing was checked in a browser.

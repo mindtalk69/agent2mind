@@ -41,3 +41,17 @@ npm test
 git diff --stat HEAD~1...HEAD -- public/app.js public/palette.css public/section-icons.js public/index.html src data | tail -1
 ```
 The last command must print nothing (run it after your single fix commit).
+
+## Fix report (2026-12-18)
+
+- B1 (`public/palette.js`, dialog `keydown` + document `focusin`): Tab / Shift+Tab while open
+  wrap between the first and last focusable element in the dialog (single focusable input keeps
+  focus); Escape on the dialog closes it from any element inside via bubbling; `focusin` on a
+  target outside the dialog refocuses the input. No `inert` used.
+- B2 (`public/palette.js`, `open`): a repeated `open()` while already open returns early after
+  refocusing the input and selecting its text; `state.opener` is untouched so `close()` restores
+  the pre-first-open element.
+- Tests: 4 new stub-DOM tests in `test/palette.test.mjs` (Tab, Shift+Tab, inner Escape, outside
+  `focusin`, repeated-open focus restore). All 18 pre-existing palette tests pass unchanged;
+  `node --check public/palette.js` clean; full `npm test` green.
+- Nothing was checked in a browser.

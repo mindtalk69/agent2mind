@@ -124,3 +124,20 @@ npm test
 git diff --stat main...HEAD -- src data public/tokens.css public/style.css public/titlebar.js public/tab-shortcuts.js | tail -1
 ```
 The last command must print nothing.
+
+## Implementation notes (T5a, done 2026-12-18)
+- Added `public/section-icons.js` (`A2M_ICONS`: 15 outline icons + neutral dot),
+  `public/palette.js` (`A2M_PALETTE`: `ENTRIES`, `openKey`, `filter`, `statusFor`,
+  `pushRecent`/`readRecents`, `mount`), `public/palette.css` (tokens only, glass
+  behind `@supports`, `--dur-base`/`--ease-spring` opening, reduced-motion off),
+  `test/palette.test.mjs` (18 tests).
+- `public/index.html`: one `palette.css` link, `section-icons.js` + `palette.js`
+  scripts before `app.js`, and the six missing ids (`dash-map`, `dash-live`,
+  `dash-why`, `dash-spend`, `projects-apply`, `settings-roles`).
+- `public/app.js` wiring only: `A2M_PALETTE.openKey` listener next to the T4a
+  listener, `paletteFacts()` from the badge counts (`A2M_LAST_DECISIONS`,
+  `A2M_LAST_PENDING_PROJECTS`, `dashAttentionIds().length`), `paletteGo()`.
+  No endpoint, no fetch, no dependency.
+- Verification: `node --check` clean on all touched JS; targeted test files pass;
+  `npm test` passes in full; out-of-scope diff is empty. Nothing was seen in a
+  browser or in the Windows shell: the rendered palette is unchecked.
