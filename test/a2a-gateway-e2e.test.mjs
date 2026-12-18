@@ -307,7 +307,15 @@ test('scoped reads: another caller in the same project sees nothing; an excluded
   const { id } = await g.send(g.tokenA);
 
   const bGet = await g.rpc('GetTask', { tenant: 'alpha', id }, g.tokenB);
-  assert.deepEqual(bGet.body.error, { code: -32001, message: 'task not found' });
+  assert.deepEqual(bGet.body.error, {
+    code: -32001,
+    message: 'task not found',
+    data: [{
+      '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+      reason: 'TASK_NOT_FOUND',
+      domain: 'a2a-protocol.org'
+    }]
+  });
   const bList = await g.rpc('ListTasks', { tenant: 'alpha' }, g.tokenB);
   assert.equal(bList.body.error, undefined);
   assert.deepEqual(bList.body.result.tasks, []);
