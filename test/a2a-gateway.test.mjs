@@ -15,6 +15,9 @@ const REQUEST = 'Caller supplied text: do not put this in any package';
 const message = (messageId, extra = {}) => ({
   messageId, role: 'ROLE_USER', parts: [{ text: REQUEST }], ...extra
 });
+const a2aError = (code, message, reason) => ({
+  code, message, data: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason, domain: 'a2a-protocol.org' }]
+});
 
 async function setup(t, overrides = {}) {
   const root = fs.mkdtempSync(`${process.env.TMPDIR || '/tmp'}/a2a-gateway-`);
@@ -257,7 +260,9 @@ test('the open-proposal cap applies across projects per caller and leaves no rec
   assert.deepEqual(g.journal('receipts'), receipts);
   assert.deepEqual(g.journal('proposals'), proposals);
   assert.equal(g.events.length, 20);
-  assert.deepEqual(audit.at(-1), { caller: 'alice', method: 'SendMessage', tenant: 'alpha', taskId: null, outcome: '429' });
+  assert.deepEqual(audit.at(-1), {
+    caller: 'alice', method: 'SendMessage', tenant: 'alpha', taskId: null, outcome: '429', versionHeader: 'missing'
+  });
 
   assert.equal((await g.send(first)).result.task.id, id);
   await g.send(message('note', { taskId: id }));
@@ -370,7 +375,7 @@ test('a failed proposal write leaves a receipt and a retry cannot reopen intake'
   fs.mkdirSync(`${g.stateDir}/a2a`, { recursive: true });
   // The target is absent on reads, while creating it through the dangling link fails.
   fs.symlinkSync(`${g.stateDir}/missing-parent/proposals.jsonl`, proposalFile);
-  assert.equal((await g.send(message('interrupted'))).error.code, -32603);
+  assert.deepEqual((await g.send(message('interrupted'))).error, { code: -32603, message: 'Internal error' });
   assert.equal(g.journal('receipts').length, 1);
   fs.unlinkSync(proposalFile);
   assert.equal((await g.send(message('interrupted'))).error.code, -32001);
@@ -424,6 +429,9 @@ test('SendMessage validates tenant, role, message id and text parts before recor
     const { error } = await g.rpc('SendMessage', params, headers);
     assert.equal(error.code, code);
     if (code === -32001) assert.equal(error.message, 'task not found');
+    if (code === -32005) {
+      assert.deepEqual(error, a2aError(-32005, 'Content type not supported', 'CONTENT_TYPE_NOT_SUPPORTED'));
+    }
   }
   assert.deepEqual(g.journal('receipts'), []);
   assert.deepEqual(g.journal('proposals'), []);
@@ -441,7 +449,8 @@ test('clarifications are bounded private notes and retries never append twice', 
   assert.deepEqual(g.proposals.get(id).notes, [{ at: AT, text: 'z'.repeat(4000) }]);
   assert.equal(g.events.length, 1);
   g.proposals.update(id, { state: 'rejected', reason: 'Rejected by Claude' });
-  assert.equal((await g.send({ ...note, messageId: 'late' })).error.code, -32004);
+  assert.deepEqual((await g.send({ ...note, messageId: 'late' })).error,
+    a2aError(-32004, 'Unsupported operation', 'UNSUPPORTED_OPERATION'));
   assert.equal(g.proposals.get(id).notes.length, 1);
 });
 
@@ -452,7 +461,7 @@ test('scoped reads and cancellation hide other callers and tenants', async (t) =
   const { id: bob } = (await g.send(message('bob'), {}, { 'x-caller': 'bob' })).result.task;
   for (const method of ['GetTask', 'CancelTask']) {
     for (const params of [{ tenant: 'alpha', id: beta }, { tenant: 'alpha', id: bob }, { tenant: 'beta', id }]) {
-      assert.deepEqual((await g.rpc(method, params)).error, { code: -32001, message: 'task not found' });
+      assert.deepEqual((await g.rpc(method, params)).error, a2aError(-32001, 'task not found', 'TASK_NOT_FOUND'));
     }
   }
   assert.equal((await g.get(id)).id, id);
@@ -475,7 +484,8 @@ test('ListTasks pages newest first with a default of 50 and an upper bound of 10
   assert.equal(second.nextPageToken, '');
   assert.equal(second.pageSize, 100);
   assert.equal((await g.rpc('ListTasks', { tenant: 'alpha', pageSize: 999 })).result.tasks.length, 100);
-  assert.equal((await g.rpc('ListTasks', { tenant: 'alpha', pageToken: 'invalid!' })).error.code, -32602);
+  assert.deepEqual((await g.rpc('ListTasks', { tenant: 'alpha', pageToken: 'invalid!' })).error,
+    { code: -32602, message: 'Invalid params' });
 });
 
 test('cancellation closes a proposal or records a request against approved work', async (t) => {
@@ -484,7 +494,7 @@ test('cancellation closes a proposal or records a request against approved work'
   const cancel = (id) => g.rpc('CancelTask', { tenant: 'alpha', id });
   assert.equal((await cancel(id)).result.task.status.state, 'TASK_STATE_CANCELED');
   assert.equal(g.proposals.get(id).state, 'canceled');
-  assert.equal((await cancel(id)).error.code, -32002);
+  assert.deepEqual((await cancel(id)).error, a2aError(-32002, 'Task not cancelable', 'TASK_NOT_CANCELABLE'));
 
   const { id: approved } = (await g.send(message('cancel-approved'))).result.task;
   g.proposals.update(approved, { state: 'approved', assessmentId: 'asm-one' });
@@ -646,16 +656,36 @@ test('completed artifact includes only verdict fields, with findings scrubbed', 
   assert.doesNotMatch(JSON.stringify(task), /private-|\/home\/|abcdefghijkl/);
 });
 
-test('JSON-RPC returns version, method, parse and invalid request errors', async (t) => {
+test('JSON-RPC version checking allows and audits missing headers during the grace period', async (t) => {
+  const params = { tenant: 'alpha' };
+  const versionError = a2aError(-32009, 'Version not supported', 'VERSION_NOT_SUPPORTED');
+  for (const requireVersion of [undefined, true]) {
+    const entries = [];
+    const g = await setup(t, { requireVersion, audit: (entry) => entries.push(entry) });
+    const noHeader = await g.rpc('ListTasks', params);
+    if (requireVersion) {
+      assert.deepEqual(noHeader.error, versionError);
+    } else {
+      assert.deepEqual(noHeader.result.tasks, []);
+      assert.equal(entries.at(-1).versionHeader, 'missing');
+    }
+    for (const version of ['0.3', '']) {
+      assert.deepEqual((await g.rpc('ListTasks', params, { 'a2a-version': version })).error, versionError);
+      assert.equal(Object.hasOwn(entries.at(-1), 'versionHeader'), false);
+    }
+    assert.deepEqual((await g.rpc('ListTasks', params, { 'a2a-version': '1.0' })).result.tasks, []);
+    assert.equal(Object.hasOwn(entries.at(-1), 'versionHeader'), false);
+  }
+});
+
+test('standard JSON-RPC errors have no data', async (t) => {
   const g = await setup(t);
-  assert.equal((await g.rpc('ListTasks', { tenant: 'alpha' }, { 'a2a-version': '0.3' })).error.code, -32009);
-  assert.equal((await g.rpc('ListTasks', { tenant: 'alpha' }, { 'a2a-version': '1.0' })).result.tasks.length, 0);
-  assert.equal((await g.rpc('toString', {})).error.code, -32601);
+  assert.deepEqual((await g.rpc('toString', {})).error, { code: -32601, message: 'Method not found' });
   const post = (raw) => g.request({ method: 'POST', path: '/rpc', chunks: [raw] });
   assert.deepEqual((await post('{"broken":')).body, {
     jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' }
   });
-  assert.equal((await post('null')).body.error.code, -32600);
+  assert.deepEqual((await post('null')).body.error, { code: -32600, message: 'Invalid request' });
 });
 
 test('a throwing audit receives one entry per response without changing the response', async (t) => {
@@ -685,9 +715,9 @@ test('a throwing audit receives one entry per response without changing the resp
     { caller: 'alice', method: 'GET card', tenant: null, taskId: null, outcome: 'ok' },
     { caller: 'alice', method: 'GET card', tenant: null, taskId: null, outcome: '304' },
     { caller: '-', method: 'PUT /other', tenant: null, taskId: null, outcome: '401' },
-    { caller: 'alice', method: 'SendMessage', tenant: 'alpha', taskId: id, outcome: 'ok' },
-    { caller: 'alice', method: 'GetTask', tenant: 'alpha', taskId: id, outcome: 'ok' },
-    { caller: 'alice', method: 'GetTask', tenant: 'alpha', taskId: 'missing', outcome: '-32001' },
-    { caller: 'alice', method: 'POST /rpc', tenant: null, taskId: null, outcome: '-32700' }
+    { caller: 'alice', method: 'SendMessage', tenant: 'alpha', taskId: id, outcome: 'ok', versionHeader: 'missing' },
+    { caller: 'alice', method: 'GetTask', tenant: 'alpha', taskId: id, outcome: 'ok', versionHeader: 'missing' },
+    { caller: 'alice', method: 'GetTask', tenant: 'alpha', taskId: 'missing', outcome: '-32001', versionHeader: 'missing' },
+    { caller: 'alice', method: 'POST /rpc', tenant: null, taskId: null, outcome: '-32700', versionHeader: 'missing' }
   ]);
 });

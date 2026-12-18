@@ -39,7 +39,7 @@ async function serve() {
   const { createGateway } = await import('../src/a2a-gateway.mjs');
   const gateway = createGateway({
     stateDir: STATE_DIR, authenticate: createAuthenticator({ stateDir: STATE_DIR }), audit: createAuditLog({}),
-    baseUrl, version
+    baseUrl, version, requireVersion: process.env.A2M_A2A_REQUIRE_VERSION === 'on'
   });
   const server = http.createServer(gateway.handle);
   server.on('error', (error) => {

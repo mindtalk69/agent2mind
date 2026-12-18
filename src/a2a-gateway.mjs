@@ -17,6 +17,13 @@ const WAITING = new Set(['queued', 'assessing', 'running', 'qualified']);
 const LOOPBACK = /^(?:::1|(?:::ffff:)?127(?:\.\d{1,3}){3})$/;
 const NON_TEXT = ['raw', 'url', 'data', 'file'];
 const PATCH_FIELDS = ['state', 'brief', 'assessmentId', 'reason', 'summary', 'question', 'mergeCommit', 'cancelRequested', 'closed'];
+const A2A_ERROR_REASONS = new Map([
+  [-32001, 'TASK_NOT_FOUND'],
+  [-32002, 'TASK_NOT_CANCELABLE'],
+  [-32004, 'UNSUPPORTED_OPERATION'],
+  [-32005, 'CONTENT_TYPE_NOT_SUPPORTED'],
+  [-32009, 'VERSION_NOT_SUPPORTED']
+]);
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -346,6 +353,7 @@ export function createGateway({
   stateDir,
   authenticate = localAuth,
   audit = () => {},
+  requireVersion = false,
   maxOpenProposals = 20,
   assessments = createAssessmentStore(),
   record = recordCoordination,
@@ -522,6 +530,8 @@ export function createGateway({
       }
       if (req.method !== 'POST' || path !== RPC_PATH) return emptyResponse(req, res, 404);
 
+      const protocol = req.headers['a2a-version'];
+      if (protocol === undefined && !requireVersion) entry.versionHeader = 'missing';
       const body = await bodyWithinLimit(req);
       if (body === null) return emptyResponse(req, res, 413);
       let id = null;
@@ -540,14 +550,19 @@ export function createGateway({
           throw new RpcError(-32600, 'Invalid request');
         }
         id = packet.id;
-        const protocol = req.headers['a2a-version'];
-        if (protocol !== undefined && protocol !== '1.0') throw new RpcError(-32009, 'Version not supported');
+        if (protocol !== '1.0' && (protocol !== undefined || requireVersion)) {
+          throw new RpcError(-32009, 'Version not supported');
+        }
         response = { result: dispatch(packet.method, packet.params, auth) };
         if (packet.method === 'SendMessage') entry.taskId = response.result.task.id;
       } catch (error) {
         if (error instanceof ProposalLimitError) return emptyResponse(req, res, 429);
         const safe = error instanceof RpcError ? error : new RpcError(-32603, 'Internal error');
         response = { error: { code: safe.code, message: safe.message } };
+        const reason = A2A_ERROR_REASONS.get(safe.code);
+        if (reason) {
+          response.error.data = [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason, domain: 'a2a-protocol.org' }];
+        }
       }
       jsonResponse(res, JSON.stringify({ jsonrpc: '2.0', id, ...response }));
       entry.outcome = response.error ? String(response.error.code) : 'ok';
