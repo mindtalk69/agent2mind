@@ -66,6 +66,8 @@
           kid.offset = end + kid.left;
           end = kid.offset + kid.right + GAP_X;
         }
+        // Round locally: ancestor translations move parent and children together,
+        // so the midpoint error stays at most half a pixel at every depth.
         const mid = kids.length ? Math.round((kids[0].offset + kids.at(-1).offset) / 2) : 0;
         for (const kid of kids) kid.offset -= mid;
         item.left = Math.max(w / 2, mid);
@@ -73,11 +75,9 @@
       }
     }
 
-    top.center = Math.max(top.left, top.right);
-    const width = 2 * top.center;
-    const { viewWidth } = opts;
-    const scale = typeof viewWidth === 'number' && viewWidth > 0 ? Math.min(1, viewWidth / width) : 1;
+    top.center = 0;
     const root = { id: top.id, x: top.center - PANEL.w / 2, y: 0, ...PANEL, depth: 0 };
+    let left = root.x, right = root.x + root.w;
     const boxes = new Map();
     const links = [];
     for (let depth = 1; depth < tiers.length; depth++) {
@@ -86,11 +86,19 @@
         const { id, parent, node } = item;
         const parentId = parent.id;
         item.center = parent.center + item.offset;
-        boxes.set(id, { id, x: item.center - w / 2, y, w, h, depth, compact, parentId,
+        const x = item.center - w / 2;
+        left = Math.min(left, x);
+        right = Math.max(right, x + w);
+        boxes.set(id, { id, x, y, w, h, depth, compact, parentId,
           status: node.status, tone: node.tone });
         links.push({ id: parentId + '>' + id, from: parentId, to: id, kind: parent === top ? 'root' : item.edge.kind });
       }
     }
+    root.x -= left;
+    for (const box of boxes.values()) box.x -= left;
+    const width = right - left;
+    const { viewWidth } = opts;
+    const scale = typeof viewWidth === 'number' && viewWidth > 0 ? Math.min(1, viewWidth / width) : 1;
     return { width, height, scale, root, boxes: Object.fromEntries(boxes), links };
   }
 

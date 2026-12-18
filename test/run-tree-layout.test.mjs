@@ -2,10 +2,48 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../public/run-tree-layout.js';
 
-const { orgLayout, motions, isActive, PANEL, COMPACT, GAP_X, GAP_Y } = globalThis.RUN_TREE_LAYOUT;
+const { motions, isActive, PANEL, COMPACT, GAP_X, GAP_Y } = globalThis.RUN_TREE_LAYOUT;
 const node = (id, status = 'running') => ({ id, status, tone: 'neutral' });
 const edge = (from, to, kind = 'parent') => ({ from, to, kind });
 const center = box => box.x + box.w / 2;
+
+// Check the natural extent on every fixture, including scaled layouts.
+function orgLayout(tree, opts) {
+  const layout = globalThis.RUN_TREE_LAYOUT.orgLayout(tree, opts);
+  const all = [layout.root, ...Object.values(layout.boxes)];
+  assert.equal(Math.min(...all.map(box => box.x)), 0);
+  assert.equal(layout.width, Math.max(...all.map(box => box.x + box.w)));
+  return layout;
+}
+
+for (const depth of [3, 12]) {
+  test(`integer centres stay within half a pixel on ${depth} uneven forks`, () => {
+    // n0..n3 form the spine for three forks; n4..n6 branch off n0..n2.
+    const nodes = Array.from({ length: 2 * depth + 1 }, (_, i) => node(`n${i}`));
+    const edges = [1, depth + 1].flatMap(offset =>
+      Array.from({ length: depth }, (_, i) => edge(`n${i}`, `n${i + offset}`)));
+    const { root, boxes } = orgLayout({ nodes, edges });
+    const all = [root, ...Object.values(boxes)];
+    assert.equal(all.length, nodes.length + 1);
+    for (const box of all) {
+      assert.ok(Number.isInteger(box.x) && Number.isInteger(box.y));
+      const kids = all.filter(k => k.parentId === box.id);
+      if (!kids.length) continue;
+      const midpoint = (center(kids[0]) + center(kids.at(-1))) / 2;
+      assert.ok(Math.abs(center(box) - midpoint) <= 0.5, box.id);
+    }
+  });
+}
+
+test('asymmetric trees fit a viewport as wide as their panels', () => {
+  const nodes = [...'abcd'].map(id => node(id));
+  for (const parent of ['a', 'b']) {
+    const edges = [edge(parent, 'c'), edge(parent, 'd')];
+    const layout = orgLayout({ nodes, edges }, { viewWidth: 708 });
+    assert.equal(layout.width, 708);
+    assert.equal(layout.scale, 1);
+  }
+});
 
 test('empty trees contain only the orchestrator', () => {
   for (const tree of [null, {}, { nodes: [], edges: [] }]) {
@@ -77,7 +115,7 @@ test('uneven fan-out: integer, bounded, disjoint panels centred over children', 
   });
   const all = [root, ...Object.values(boxes)];
   assert.equal(all.length, 12);
-  assert.equal(center(root), width / 2);
+  assert.equal(width, 1440);
   for (const [i, box] of all.entries()) {
     assert.ok(Number.isInteger(box.x) && Number.isInteger(box.y));
     assert.ok(box.x >= 0 && box.x + box.w <= width && box.y >= 0 && box.y + box.h <= height);
