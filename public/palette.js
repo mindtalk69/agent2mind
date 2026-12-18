@@ -190,6 +190,70 @@
       return !!(root && root.document && typeof root.document.createElement === 'function');
     }
 
+    // Fix 2: another modal dialog (e.g. the wait pop-up) owns focus while
+    // it is visible. Any element with aria-modal="true" outside the palette
+    // that is not inside a `hidden` ancestor counts; the palette's own
+    // dialog is skipped.
+    function hiddenAbove(node) {
+      var cur = node;
+      while (cur) {
+        try {
+          if (cur.hidden) return true;
+          if (typeof cur.getAttribute === 'function' && cur.getAttribute('hidden') !== null) return true;
+        } catch (err) { /* treat as visible */ }
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+
+    function isModal(node) {
+      try {
+        if (node && typeof node.getAttribute === 'function' &&
+            node.getAttribute('aria-modal') === 'true') return true;
+      } catch (err) { /* not a modal */ }
+      return false;
+    }
+
+    function otherModalOpen() {
+      var doc = root.document;
+      if (!doc || !doc.body) return false;
+      var cands = null;
+      try {
+        if (typeof doc.querySelectorAll === 'function') {
+          cands = doc.querySelectorAll('[aria-modal="true"]');
+        }
+      } catch (err) { cands = null; }
+      var list = [];
+      var i;
+      if (cands && cands.length) {
+        for (i = 0; i < cands.length; i++) list.push(cands[i]);
+      } else if (!cands || !cands.length) {
+        // Fallback walk for documents without querySelectorAll.
+        var stack = [doc.body];
+        while (stack.length) {
+          var n = stack.pop();
+          if (isModal(n)) list.push(n);
+          var kids = (n && n.children) || [];
+          for (i = 0; i < kids.length; i++) stack.push(kids[i]);
+        }
+      }
+      for (i = 0; i < list.length; i++) {
+        if (dialogContains(list[i])) continue;
+        if (hiddenAbove(list[i])) continue;
+        return true;
+      }
+      return false;
+    }
+
+    // Fix 2: close without restoring focus. Used when another modal dialog
+    // takes over; that dialog owns focus, so focusing the opener would
+    // steal it back and fight the other dialog's own focus trap.
+    function closeQuiet() {
+      if (!state.backdrop || state.backdrop.hidden) return;
+      state.backdrop.hidden = true;
+      state.opener = null;
+    }
+
     function dialogContains(node) {
       if (!node || !state.dialog) return false;
       try {
@@ -386,6 +450,13 @@
             try { t = root.document.activeElement || null; } catch (err) { t = null; }
           }
           if (dialogContains(t)) return;
+          // Fix 2: never pull focus back when another modal dialog is
+          // showing. If the other dialog appeared while the palette was
+          // open, close quietly so the other dialog keeps focus.
+          if (otherModalOpen()) {
+            closeQuiet();
+            return;
+          }
           try { state.input.focus(); } catch (err) { /* focus is a nicety */ }
         });
       }
@@ -413,6 +484,12 @@
       if (!hasDom()) return false;
       if (!state.backdrop) build();
       if (isOpen()) {
+        // Fix 2: another modal dialog takes precedence over a repeated
+        // open too; close quietly instead of pulling focus back.
+        if (otherModalOpen()) {
+          closeQuiet();
+          return false;
+        }
         // B2: a repeated open keeps the original opener so close() still
         // returns focus to it; it only refocuses the input and selects text.
         try { state.input.focus(); } catch (err) { /* focus is a nicety */ }
@@ -421,6 +498,9 @@
         } catch (err) { /* select is a nicety */ }
         return true;
       }
+      // Fix 2: do nothing while another modal dialog (e.g. the wait
+      // pop-up) is showing; that dialog owns focus.
+      if (otherModalOpen()) return false;
       try {
         state.facts = getFacts() || {};
       } catch (err) {

@@ -422,6 +422,85 @@ test('B1: focusin on an outside element returns focus to the input', () => {
   });
 });
 
+// ---------- T5a fix 2: yield to another modal dialog (e.g. #wait-modal) ----------
+
+function addStubModal(doc, { hiddenAncestor = false } = {}) {
+  const wrap = doc.createElement('div');
+  if (hiddenAncestor) wrap.setAttribute('hidden', '');
+  const panel = doc.createElement('div');
+  panel.setAttribute('role', 'alertdialog');
+  panel.setAttribute('aria-modal', 'true');
+  wrap.appendChild(panel);
+  doc.body.appendChild(wrap);
+  return { wrap, panel };
+}
+
+test('fix2: open() does nothing while another modal dialog is showing', () => {
+  withStubDoc((doc) => {
+    const ctl = PAL.mount({ facts: () => ({}), go: () => {} });
+    const outside = doc.createElement('button');
+    doc.body.appendChild(outside);
+    outside.focus();
+    addStubModal(doc);
+    assert.equal(ctl.open(), false);
+    assert.equal(ctl.isOpen(), false);
+    assert.equal(doc.activeElement, outside);
+  });
+});
+
+test('fix2: a hidden modal (inside a hidden ancestor) does not block open()', () => {
+  withStubDoc((doc) => {
+    const ctl = PAL.mount({ facts: () => ({}), go: () => {} });
+    const outside = doc.createElement('button');
+    doc.body.appendChild(outside);
+    outside.focus();
+    addStubModal(doc, { hiddenAncestor: true });
+    assert.equal(ctl.open(), true);
+    assert.equal(ctl.isOpen(), true);
+    ctl.close();
+  });
+});
+
+test('fix2: focusin on another modal closes the palette without moving focus', () => {
+  withStubDoc((doc) => {
+    const { ctl, outside } = openStubPalette(doc);
+    const { panel } = addStubModal(doc);
+    panel.focus();
+    assert.equal(doc.activeElement, panel);
+    fireDocStub(doc, 'focusin', { target: panel });
+    assert.equal(ctl.isOpen(), false);
+    assert.equal(doc.activeElement, panel);
+    assert.notEqual(doc.activeElement, outside);
+  });
+});
+
+test('fix2: the palette and wait traps settle in at most 2 moves', () => {
+  withStubDoc((doc) => {
+    const { ctl, input } = openStubPalette(doc);
+    const { panel } = addStubModal(doc);
+    // The wait dialog's keep handler, as written in public/app.js.
+    const keep = (ev) => {
+      if (panel && !panel.contains(ev.target)) panel.focus();
+    };
+    doc.addEventListener('focusin', keep);
+    let moves = 0;
+    for (const el of [input, panel]) {
+      const focus = el.focus.bind(el);
+      el.focus = () => { moves++; focus(); };
+    }
+    // The wait dialog appears and takes focus while the palette is open.
+    panel.focus();
+    fireDocStub(doc, 'focusin', { target: panel });
+    assert.ok(moves <= 2, 'focus moved ' + moves + ' times');
+    assert.equal(doc.activeElement, panel);
+    assert.equal(ctl.isOpen(), false);
+    // A repeated focusin on the wait panel moves nothing further.
+    fireDocStub(doc, 'focusin', { target: panel });
+    assert.ok(moves <= 2, 'focus moved ' + moves + ' times');
+    assert.equal(doc.activeElement, panel);
+  });
+});
+
 test('B2: open(); open(); close() returns focus to the original opener', () => {
   withStubDoc((doc) => {
     const { ctl, outside, input } = openStubPalette(doc);
