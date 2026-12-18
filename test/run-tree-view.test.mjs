@@ -1230,6 +1230,116 @@ test('link draw precedes the drop, settle dims in place, and failure flashes onc
   ctl.destroy();
 });
 
+function finishTransitions(tweens) {
+  for (const tween of tweens) {
+    if (!tween.killed && tween.vars.repeat !== -1) tween.advance(1);
+  }
+}
+
+test('a failed panel stays when its retry appears', (t) => {
+  const { tweens } = motionHarness(t);
+  const retry = fixtureTree();
+  const failed = { ...retry, nodes: [V.nodeById(retry, 'task-a#1')], edges: [] };
+  const { root, elements } = motionMount();
+  const ctl = V.createController({ getTree: () => failed });
+  ctl.mount(root);
+  assert.match(root.innerHTML, /data-rt-node="task-a#1"/);
+  assert.doesNotMatch(root.innerHTML, /data-rt-node="task-a#2"/);
+  ctl.update(retry);
+  finishTransitions(tweens);
+  assert.match(root.innerHTML, /tone-coral[^>]*is-failed[^>]*data-rt-panel="task-a#1"/);
+  assert.match(root.innerHTML, /data-rt-node="task-a#1"/);
+  assert.match(root.innerHTML, /data-rt-node="task-a#2"/);
+  assert.ok(!elements.get('panel:task-a#1').removed);
+  ctl.destroy();
+});
+
+test('settling preserves node, failed and attempt totals', (t) => {
+  const { tweens } = motionHarness(t);
+  const running = settleTree('running', 'running');
+  const done = settleTree('completed', 'completed');
+  const { root, elements } = motionMount();
+  const ctl = V.createController({ getTree: () => running });
+  ctl.mount(root);
+  const totals = (tree) => [tree.nodes.length, tree.summary.failed, tree.summary.cost.attemptsTotal];
+  const before = totals(running);
+  assert.deepEqual(before, [2, 0, 2]);
+  ctl.update(done);
+  finishTransitions(tweens);
+  assert.deepEqual(totals(done), before);
+  assert.match(root.innerHTML, /is-settled[^>]*data-rt-panel="task-k#1"/);
+  assert.match(root.innerHTML, /data-rt-node="task-k#1"/);
+  assert.ok(!elements.get('panel:task-k#1').removed);
+  ctl.destroy();
+});
+
+test('selection follows a panel when a parent appears above it', (t) => {
+  const { tweens } = motionHarness(t);
+  const tree = settleTree('running', 'running');
+  const child = 'task-k#1';
+  const alone = { ...tree, nodes: [V.nodeById(tree, child)], edges: [] };
+  const { root } = motionMount();
+  const ctl = V.createController({ getTree: () => alone, getSelected: () => child });
+  ctl.mount(root);
+  const selected = /data-rt-node="task-k#1"[^>]*aria-selected="true"/;
+  assert.match(root.innerHTML, selected);
+  assert.ok(L.orgLayout(tree).boxes[child].y > L.orgLayout(alone).boxes[child].y);
+  ctl.update(tree);
+  finishTransitions(tweens);
+  assert.match(root.innerHTML, /data-rt-node="task-p#1"[^>]*aria-selected="false"/);
+  assert.match(root.innerHTML, selected);
+  ctl.destroy();
+});
+
+test('reduced motion keeps the hidden worker’s reviewer tabbable and linked', (t) => {
+  const { tweens } = motionHarness(t, { reduced: true });
+  const { tasks } = fixtureInput();
+  tasks['task-r'].reviewOf = { taskId: 'task-c', attemptId: 'task-c#1' };
+  const tree = fixtureTree({ tasks });
+  const collapsed = {};
+  const { root } = motionMount();
+  const ctl = V.createController({ getTree: () => tree, getCollapsed: () => collapsed, getSelected: () => 'task-r#1' });
+  ctl.mount(root);
+  assert.match(root.innerHTML, /data-rt-node="task-c#1"/);
+  collapsed['task-a'] = true;
+  ctl.update(tree);
+  assert.doesNotMatch(root.innerHTML, /data-rt-node="task-c#1"/);
+  assert.match(root.innerHTML, /<button[^>]*data-rt-node="task-r#1"[^>]*tabindex="0"/);
+  assert.match(V.attemptInspector(V.nodeById(tree, 'task-r#1'), tree), /<span>reviews<\/span><b[^>]*>task-c#1<\/b>/);
+  assert.equal(tweens.length, 0);
+  ctl.destroy();
+});
+
+test('org panel tones use theme tokens without standalone colour literals', () => {
+  const sheet = fs.readFileSync(path.join(ROOT, 'public', 'run-tree.css'), 'utf8');
+  for (const node of fixtureTree().nodes) {
+    const [, tone] = V.renderPanel(node).match(/rt-org-panel (tone-[\w-]+)/);
+    assert.match(sheet, new RegExp(String.raw`\.rt-org-panel\.${tone}\s*\{[^}]*--rt-tone:\s*var\(--`));
+  }
+  const outsideFallbacks = sheet.replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/var\(\s*--[\w-]+\s*,(?:[^()]|\([^()]*\))*\)/gi, '');
+  assert.doesNotMatch(outsideFallbacks, /#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})\b|\b(?:rgb|hsl)a?\(/i);
+});
+
+test('a refresh mid-settle keeps the dimmed panel without replaying the effect', (t) => {
+  const { tweens } = motionHarness(t);
+  const running = settleTree('running', 'running');
+  const done = settleTree('completed', 'completed');
+  const { root, elements } = motionMount();
+  const ctl = V.createController({ getTree: () => running });
+  ctl.mount(root);
+  const start = tweens.length;
+  ctl.update(done);
+  const ring = elements.get('fx:task-k#1');
+  const settle = tweens.slice(start).find(({ vars }) => vars.repeat !== -1);
+  settle.advance(.5);
+  ctl.update(done);
+  assert.ok(settle.killed && ring.removed);
+  assert.ok(!elements.has('fx:task-k#1'));
+  assert.match(root.innerHTML, /is-settled[^>]*data-rt-panel="task-k#1"/);
+  ctl.destroy();
+});
+
 test('a stopped panel lifts after its link retracts and remaining panels glide', (t) => {
   const { tweens } = motionHarness(t);
   const running = fixtureTree();
