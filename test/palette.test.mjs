@@ -474,30 +474,134 @@ test('fix2: focusin on another modal closes the palette without moving focus', (
   });
 });
 
-test('fix2: the palette and wait traps settle in at most 2 moves', () => {
+// ---------- T5a fix 3: close when another modal appears without focus ----------
+
+test('fix3 B1: a modal appearing without focus closes the palette via MutationObserver', () => {
+  withStubDoc((doc) => {
+    const prevMO = globalThis.MutationObserver;
+    const watches = [];
+    function StubMO(cb) { this.cb = cb; this.disconnected = false; watches.push(this); }
+    StubMO.prototype.observe = function (target, options) { this.target = target; this.options = options; };
+    StubMO.prototype.disconnect = function () { this.disconnected = true; };
+    globalThis.MutationObserver = StubMO;
+    try {
+      const { ctl, outside, input } = openStubPalette(doc);
+      assert.equal(watches.length, 1);
+      const watch = watches[0];
+      assert.equal(watch.target, doc.body);
+      assert.deepEqual(watch.options, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['hidden', 'aria-modal']
+      });
+      // Another modal becomes visible with no focus change at all.
+      const modal = addStubModal(doc);
+      assert.equal(doc.activeElement, input);
+      watch.cb();
+      assert.equal(ctl.isOpen(), false);
+      assert.equal(doc.activeElement, input);
+      assert.equal(watch.disconnected, true);
+      // Hiding the modal lets the palette open again, which observes again.
+      modal.wrap.hidden = true;
+      assert.equal(ctl.open(), true);
+      assert.equal(watches.length, 2);
+      assert.equal(watches[1].disconnected, false);
+      // close() disconnects the observer.
+      ctl.close();
+      assert.equal(ctl.isOpen(), false);
+      assert.equal(watches[1].disconnected, true);
+      assert.equal(outside.hidden, false);
+    } finally {
+      if (prevMO === undefined) delete globalThis.MutationObserver;
+      else globalThis.MutationObserver = prevMO;
+    }
+  });
+});
+
+// A stub focus() that behaves like a real one for trap testing: it moves
+// activeElement and synchronously dispatches focusin to the document
+// listeners with that element as the target, so both traps actually run.
+// A fight fails instead of hanging: the 11th focus() call throws.
+function installCountingFocus(doc, els) {
+  const calls = { total: 0, per: new Map() };
+  for (const el of els) {
+    const prev = el.focus.bind(el);
+    el.focus = () => {
+      calls.total++;
+      calls.per.set(el, (calls.per.get(el) || 0) + 1);
+      if (calls.total > 10) throw new Error('focus fight: more than 10 focus() calls');
+      prev();
+      fireDocStub(doc, 'focusin', { target: el });
+    };
+  }
+  return calls;
+}
+
+// The wait dialog's keep handler, copied verbatim from public/app.js
+// openWaitModal (lines 10930-10959): `keep` is lines 10954-10957 and its
+// `document.addEventListener('focusin', keep)` is line 10959. `el` stands
+// in for $('#wait-modal'); `.wait-panel` resolves to the stub panel.
+function installWaitKeep(wrap, waitPanel) {
+  const el = wrap;
+  el.querySelector = (sel) => (sel === '.wait-panel' ? waitPanel : null);
+  const keep = (ev) => {
+    const panel = el && el.querySelector('.wait-panel');
+    if (panel && !panel.contains(ev.target)) panel.focus();
+  };
+  document.addEventListener('focusin', keep);
+}
+
+// The three tests below replace the removed fix2 test
+// 'fix2: the palette and wait traps settle in at most 2 moves', whose stub
+// focus() never dispatched focusin, so both traps could never run.
+
+test('fix3 B2 case 1: wait dialog visible first, then the open shortcut: palette stays closed', () => {
+  withStubDoc((doc) => {
+    const { ctl, outside, input } = openStubPalette(doc);
+    ctl.close();
+    const modal = addStubModal(doc);
+    installWaitKeep(modal.wrap, modal.panel);
+    const calls = installCountingFocus(doc, [input, modal.panel, outside]);
+    assert.equal(ctl.open(), false);
+    assert.equal(ctl.isOpen(), false);
+    assert.equal(calls.total, 0);
+    assert.equal(doc.activeElement, outside);
+  });
+});
+
+test('fix3 B2 case 2: palette open first, wait dialog appears and focuses: 1 move, palette closed', () => {
   withStubDoc((doc) => {
     const { ctl, input } = openStubPalette(doc);
-    const { panel } = addStubModal(doc);
-    // The wait dialog's keep handler, as written in public/app.js.
-    const keep = (ev) => {
-      if (panel && !panel.contains(ev.target)) panel.focus();
-    };
-    doc.addEventListener('focusin', keep);
-    let moves = 0;
-    for (const el of [input, panel]) {
-      const focus = el.focus.bind(el);
-      el.focus = () => { moves++; focus(); };
-    }
+    const modal = addStubModal(doc);
+    installWaitKeep(modal.wrap, modal.panel);
+    const calls = installCountingFocus(doc, [input, modal.panel]);
     // The wait dialog appears and takes focus while the palette is open.
-    panel.focus();
-    fireDocStub(doc, 'focusin', { target: panel });
-    assert.ok(moves <= 2, 'focus moved ' + moves + ' times');
-    assert.equal(doc.activeElement, panel);
+    modal.panel.focus();
+    assert.equal(calls.total, 1);
     assert.equal(ctl.isOpen(), false);
+    assert.equal(doc.activeElement, modal.panel);
     // A repeated focusin on the wait panel moves nothing further.
-    fireDocStub(doc, 'focusin', { target: panel });
-    assert.ok(moves <= 2, 'focus moved ' + moves + ' times');
-    assert.equal(doc.activeElement, panel);
+    fireDocStub(doc, 'focusin', { target: modal.panel });
+    assert.equal(calls.total, 1);
+    assert.equal(doc.activeElement, modal.panel);
+  });
+});
+
+test('fix3 B2 case 3: palette closed, focus moving outside both triggers no palette calls', () => {
+  withStubDoc((doc) => {
+    const { ctl, outside, input } = openStubPalette(doc);
+    ctl.close();
+    const modal = addStubModal(doc);
+    installWaitKeep(modal.wrap, modal.panel);
+    const second = doc.createElement('button');
+    doc.body.appendChild(second);
+    const calls = installCountingFocus(doc, [input, modal.panel, outside, second]);
+    outside.focus();
+    second.focus();
+    assert.equal(calls.per.get(input) || 0, 0);
+    assert.ok(calls.total <= 4);
+    assert.equal(ctl.isOpen(), false);
   });
 });
 

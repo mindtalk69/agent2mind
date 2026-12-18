@@ -250,8 +250,43 @@
     // steal it back and fight the other dialog's own focus trap.
     function closeQuiet() {
       if (!state.backdrop || state.backdrop.hidden) return;
+      stopModalWatch();
       state.backdrop.hidden = true;
       state.opener = null;
+    }
+
+    // Fix 3: another modal dialog can become visible without taking focus
+    // (openServiceModal unhides an aria-modal dialog without focusing it),
+    // so the focusin guard alone never fires. While the palette is open,
+    // one MutationObserver watches the body; its callback is cheap on
+    // purpose: the only read is otherModalOpen().
+    var modalWatch = null;
+
+    function startModalWatch() {
+      if (modalWatch) return;
+      try {
+        var MO = root && root.MutationObserver;
+        if (typeof MO !== 'function') return;
+        var target = root.document && root.document.body;
+        if (!target) return;
+        modalWatch = new MO(function () {
+          if (otherModalOpen()) closeQuiet();
+        });
+        modalWatch.observe(target, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['hidden', 'aria-modal']
+        });
+      } catch (err) {
+        modalWatch = null;
+      }
+    }
+
+    function stopModalWatch() {
+      if (!modalWatch) return;
+      try { modalWatch.disconnect(); } catch (err) { /* observing is a nicety */ }
+      modalWatch = null;
     }
 
     function dialogContains(node) {
@@ -515,11 +550,13 @@
       state.input.value = '';
       render('');
       state.backdrop.hidden = false;
+      startModalWatch();
       try { state.input.focus(); } catch (err) { /* focus is a nicety */ }
       return true;
     }
 
     function close() {
+      stopModalWatch();
       if (!state.backdrop || state.backdrop.hidden) return;
       state.backdrop.hidden = true;
       var opener = state.opener;
