@@ -12,7 +12,8 @@ Orchestrator change, not a worker's.
 | switch | starts only when `A2M_A2A_GATEWAY=on`; otherwise exits 0 with one line, no listener |
 | bind | `127.0.0.1:7318` by default (`A2M_A2A_HOST`, `A2M_A2A_PORT`); a non-loopback host requires at least one caller token (GW2), else refuse to start |
 | binding | JSON-RPC 2.0 over HTTP POST only; `HTTP+JSON` and gRPC are not offered |
-| version | requests may send `A2A-Version: 1.0`; any other value → `VersionNotSupportedError` (-32009) |
+| version | `A2A-Version: 1.0` is accepted; any other value → `VersionNotSupportedError` (-32009). A missing header means 0.3 in the spec (§3.6.2), so with `A2M_A2A_REQUIRE_VERSION=on` it is also -32009. While the switch is off (default, 14-day grace from 2026-12-18) a missing header is accepted and the audit entry carries `versionHeader: "missing"` |
+| error details | every A2A-specific error (-32001, -32002, -32004, -32005, -32009) carries `error.data` = `[{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "<UPPER_SNAKE>", "domain": "a2a-protocol.org" }]` with reasons `TASK_NOT_FOUND`, `TASK_NOT_CANCELABLE`, `UNSUPPORTED_OPERATION`, `CONTENT_TYPE_NOT_SUPPORTED`, `VERSION_NOT_SUPPORTED`; no `metadata` (non-disclosure). Standard JSON-RPC errors (-32600..-32603, -32700) have no `data` |
 
 ## 2. Endpoints
 
