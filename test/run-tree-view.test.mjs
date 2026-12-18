@@ -1263,10 +1263,16 @@ test('settling preserves node, failed and attempt totals', (t) => {
   ctl.mount(root);
   const totals = (tree) => [tree.nodes.length, tree.summary.failed, tree.summary.cost.attemptsTotal];
   const before = totals(running);
+  const beforeSummary = V.renderSummary(running);
   assert.deepEqual(before, [2, 0, 2]);
   ctl.update(done);
   finishTransitions(tweens);
   assert.deepEqual(totals(done), before);
+  for (const summary of [beforeSummary, V.renderSummary(done)]) {
+    assert.match(summary, /<b>2<\/b><span>Agents · 2 attempts<\/span>/);
+    assert.match(summary, /<b>0<\/b><span>Failed<\/span>/);
+    assert.match(summary, /\b0 of 2 attempts\)/);
+  }
   assert.match(root.innerHTML, /is-settled[^>]*data-rt-panel="task-k#1"/);
   assert.match(root.innerHTML, /data-rt-node="task-k#1"/);
   assert.ok(!elements.get('panel:task-k#1').removed);
@@ -1308,6 +1314,16 @@ test('reduced motion keeps the hidden worker’s reviewer tabbable and linked', 
   assert.match(V.attemptInspector(V.nodeById(tree, 'task-r#1'), tree), /<span>reviews<\/span><b[^>]*>task-c#1<\/b>/);
   assert.equal(tweens.length, 0);
   ctl.destroy();
+});
+
+test('org agent logos use model tile theme tokens', () => {
+  const sheet = fs.readFileSync(path.join(ROOT, 'public', 'run-tree.css'), 'utf8');
+  const rule = sheet.match(/^\.rt-org-logo\s*\{([^}]*)\}/m)?.[1];
+  assert.ok(rule, 'org agent logo rule exists');
+  assert.match(rule, /^\s*background:\s*var\(--model-tile-bg\);/m);
+  assert.match(rule, /^\s*border:\s*1px solid var\(--model-tile-border\);/m);
+  assert.match(rule, /^\s*color:\s*var\(--model-tile-color\);/m);
+  assert.doesNotMatch(rule, /--surface-raised/);
 });
 
 test('org panel tones use theme tokens without standalone colour literals', () => {

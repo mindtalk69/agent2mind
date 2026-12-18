@@ -132,9 +132,10 @@ button.rt-org-button:focus-visible {
   place-items: center;
   flex: 0 0 22px;
   height: 22px;
-  border: 1px solid var(--line-soft);
+  border: 1px solid var(--model-tile-border);
   border-radius: 50%;
-  background: var(--surface-raised);
+  background: var(--model-tile-bg);
+  color: var(--model-tile-color);
   font-weight: 700;
 }
 
